@@ -29,23 +29,23 @@ impl Item {
 /// AppProfile.icube_items 参数指向，backup/restore 不再依赖单一常量）
 pub(crate) const TRAE_ICUBE_ITEMS: &[Item] = &[
     Item::File("User\\globalStorage\\storage.json"), // 1. 设备标识/遥测/认证信息
-    Item::File("User\\globalStorage\\state.vscdb"), // 2. 登录令牌数据库
+    Item::File("User\\globalStorage\\state.vscdb"),  // 2. 登录令牌数据库
     // 2b. WAL/SHM 边车随主库快照（审查修复 2026-09-15）：优雅关闭超时强杀是常态
     //（switcher.log 实测 TRAE 每次切换都强杀），最新登录写入可能尚未 checkpoint 进
     // 主库——漏拷丢数据，且恢复侧依赖边车与主库成对回放（见 restore_icube）
     Item::File("User\\globalStorage\\state.vscdb-wal"),
     Item::File("User\\globalStorage\\state.vscdb-shm"),
     Item::File("User\\globalStorage\\state.vscdb.backup"),
-    Item::File("machineid"),                        // 3. 机器标识
-    Item::Dir("aha"),                               // 4. 设备认证数据
-    Item::File("Preferences"),                      // 5.
+    Item::File("machineid"),   // 3. 机器标识
+    Item::Dir("aha"),          // 4. 设备认证数据
+    Item::File("Preferences"), // 5.
     Item::File("Local State"),
-    Item::Dir("Local Storage\\leveldb"),            // 6. web 侧登录/偏好 KV
+    Item::Dir("Local Storage\\leveldb"), // 6. web 侧登录/偏好 KV
     Item::File("Local Storage\\config.db"),
-    Item::Dir("Network"),                           // 7. Cookie
-    Item::Dir("Partitions\\trae-webview"),          // 8.
+    Item::Dir("Network"),                  // 7. Cookie
+    Item::Dir("Partitions\\trae-webview"), // 8.
     Item::Dir("Partitions\\icube-web-crawler-shared-session-v1.0"),
-    Item::Dir("Session Storage"),                   // 9.
+    Item::Dir("Session Storage"), // 9.
 ];
 
 /// Qoder CN IDE 白名单（F-80 M3 实测 2026-09-27：%APPDATA%\QoderCN）：与 TRAE 同构
@@ -68,8 +68,8 @@ pub(crate) const QODER_IDE_ITEMS: &[Item] = &[
     Item::Dir("Session Storage"),
     Item::File("SharedClientCache\\cache\\id"), // 客户端身份 id
     Item::File("SharedClientCache\\cache\\machine_token.json"), // 设备令牌
-    Item::File("SharedClientCache\\cache\\client.json"),        // 客户端注册信息
-    Item::File("SharedClientCache\\cache\\status.json"),        // 登录/激活状态
+    Item::File("SharedClientCache\\cache\\client.json"), // 客户端注册信息
+    Item::File("SharedClientCache\\cache\\status.json"), // 登录/激活状态
 ];
 
 /// 精准备份：仅复制登录态关键文件（参考旧版 PS 切换器）
@@ -113,7 +113,11 @@ pub fn backup_icube(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> Resu
 
 /// 精准恢复：仅恢复登录态关键文件（与备份对称）。恢复项计数写入
 /// Session.last_restored_count（Switch 恢复后校验用）。
-pub fn restore_icube(sess: &mut Session, slot: &str, sink: &dyn ProgressSink) -> Result<(), String> {
+pub fn restore_icube(
+    sess: &mut Session,
+    slot: &str,
+    sink: &dyn ProgressSink,
+) -> Result<(), String> {
     let (src, slot_label) = copy::resolve_slot(sess, slot, sink)?;
     warn_if_slot_identity_mismatch(sess, &src, slot, sink);
     let dest = sess.prof.data_dir.clone();
@@ -172,12 +176,7 @@ pub fn restore_icube(sess: &mut Session, slot: &str, sink: &dyn ProgressSink) ->
 /// 提前 Warn 提醒。仅主槽校验（.bak 是覆盖前的旧代，sidecar 代际不对应，无法
 /// 比对）；mismatch 只 Warn 不阻断——拦死会封死「切回该账号重新登录自救」的路；
 /// 旧快照无 sidecar 时静默放行。
-fn warn_if_slot_identity_mismatch(
-    sess: &Session,
-    src: &Path,
-    slot: &str,
-    sink: &dyn ProgressSink,
-) {
+fn warn_if_slot_identity_mismatch(sess: &Session, src: &Path, slot: &str, sink: &dyn ProgressSink) {
     if src.file_name() != Some(std::ffi::OsStr::new(slot)) {
         return; // 回退自 .bak：不做代际比对
     }
@@ -188,7 +187,11 @@ fn warn_if_slot_identity_mismatch(
     };
     let Some(saved) = serde_json::from_str::<serde_json::Value>(&text)
         .ok()
-        .and_then(|v| v.get("detectedUid").and_then(|x| x.as_str()).map(String::from))
+        .and_then(|v| {
+            v.get("detectedUid")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+        })
     else {
         return;
     };
@@ -301,7 +304,10 @@ pub(crate) fn probe_live_uid(app_data_dir: &Path) -> LiveUidProbe {
     }
     // 0 字节空日志 ≠「确凿未登录」（强杀时日志缓冲可能整体丢失，已登录会话同样
     // 产生空日志）→ 判 NoEvidence 维持 fail-open，避免「已登录却存不了」误拒
-    if std::fs::metadata(&log).map(|m| m.len() == 0).unwrap_or(true) {
+    if std::fs::metadata(&log)
+        .map(|m| m.len() == 0)
+        .unwrap_or(true)
+    {
         return LiveUidProbe::NoEvidence;
     }
     match extract_last_log_uid(&log) {
@@ -328,10 +334,13 @@ fn is_session_dir(p: &std::path::PathBuf) -> bool {
         Some(name) => {
             name.len() == 15
                 && name.as_bytes()[8] == b'T'
-                && name
-                    .bytes()
-                    .enumerate()
-                    .all(|(i, b)| if i == 8 { b == b'T' } else { b.is_ascii_digit() })
+                && name.bytes().enumerate().all(|(i, b)| {
+                    if i == 8 {
+                        b == b'T'
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                })
         }
         None => false,
     }
@@ -386,7 +395,10 @@ pub(crate) fn confirm_switch_uid(
 /// IDE 窗口；写回 Agent 使所有路径（切换恢复/顶部打开）恒开 Agent 窗口。
 /// storage.json 缺失时 Ok（客户端首启缺省即 Agent，无需修正）。
 pub(crate) fn apply_agent_window_fixup(data_dir: &Path) -> Result<(), String> {
-    let path = data_dir.join("User").join("globalStorage").join("storage.json");
+    let path = data_dir
+        .join("User")
+        .join("globalStorage")
+        .join("storage.json");
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(());
     };
@@ -516,8 +528,16 @@ mod tests {
         // 造 Live 数据：storage.json / state.vscdb / machineid / aha dir / Network dir
         let dd = sess.prof.data_dir.clone();
         std::fs::create_dir_all(dd.join("User").join("globalStorage")).unwrap();
-        std::fs::write(dd.join("User").join("globalStorage").join("storage.json"), "{}").unwrap();
-        std::fs::write(dd.join("User").join("globalStorage").join("state.vscdb"), "db").unwrap();
+        std::fs::write(
+            dd.join("User").join("globalStorage").join("storage.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(
+            dd.join("User").join("globalStorage").join("state.vscdb"),
+            "db",
+        )
+        .unwrap();
         std::fs::write(dd.join("machineid"), "M").unwrap();
         std::fs::create_dir_all(dd.join("aha")).unwrap();
         std::fs::write(dd.join("aha").join("t"), "a").unwrap();
@@ -526,7 +546,11 @@ mod tests {
 
         backup_icube(&sess, "2117003799429594", &sink).unwrap();
         let slot = sess.prof.profiles_dir.join("2117003799429594");
-        assert!(slot.join("User").join("globalStorage").join("storage.json").exists());
+        assert!(slot
+            .join("User")
+            .join("globalStorage")
+            .join("storage.json")
+            .exists());
         assert!(slot.join("machineid").exists());
         assert!(slot.join("aha").join("t").exists());
         assert!(slot.join("Network").join("Cookies").exists());
@@ -618,17 +642,11 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&appdata);
         // NoEvidence：无 logs 目录
-        assert!(matches!(
-            probe_live_uid(&appdata),
-            LiveUidProbe::NoEvidence
-        ));
+        assert!(matches!(probe_live_uid(&appdata), LiveUidProbe::NoEvidence));
         // NoEvidence：最新会话无 dynamicConfig.log
         let logs = appdata.join("logs");
         std::fs::create_dir_all(logs.join("20261014T090000")).unwrap();
-        assert!(matches!(
-            probe_live_uid(&appdata),
-            LiveUidProbe::NoEvidence
-        ));
+        assert!(matches!(probe_live_uid(&appdata), LiveUidProbe::NoEvidence));
         // Uid：会话日志带 uid
         std::fs::write(
             logs.join("20261014T090000").join("dynamicConfig.log"),
@@ -673,8 +691,8 @@ mod tests {
         )
         .unwrap();
         apply_agent_window_fixup(&dir).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&sg).unwrap())
-            .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&sg).unwrap()).unwrap();
         assert_eq!(v["runtimeWindow.lastTask"]["windowType"], "Agent");
         assert!(v["runtimeWindow.lastTask"]["startedAt"].as_i64().unwrap() > 0);
         assert_eq!(v["theme"], "vs-dark");
@@ -689,12 +707,7 @@ mod tests {
         let dir = std::env::temp_dir().join("sw-icube-confirm-zero");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(
-            confirm_switch_uid(
-                &dir,
-                "2328112497170937",
-                None,
-                std::time::Duration::ZERO
-            ),
+            confirm_switch_uid(&dir, "2328112497170937", None, std::time::Duration::ZERO),
             SwitchVerify::Timeout
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -707,13 +720,20 @@ mod tests {
         let sink = QuietSink;
         let dd = sess.prof.data_dir.clone();
         std::fs::create_dir_all(dd.join("User").join("globalStorage")).unwrap();
-        std::fs::write(dd.join("User").join("globalStorage").join("storage.json"), "{}").unwrap();
+        std::fs::write(
+            dd.join("User").join("globalStorage").join("storage.json"),
+            "{}",
+        )
+        .unwrap();
 
         // 模拟守卫探测到身份一致后备份：sidecar 记录该身份
         let mut with_uid = sess;
         with_uid.detected_live_uid = Some("2117003799429594".into());
         backup_icube(&with_uid, "2117003799429594", &sink).unwrap();
-        let sidecar = with_uid.prof.profiles_dir.join("2117003799429594.meta.json");
+        let sidecar = with_uid
+            .prof
+            .profiles_dir
+            .join("2117003799429594.meta.json");
         assert!(std::fs::read_to_string(&sidecar)
             .unwrap()
             .contains(r#""detectedUid":"2117003799429594""#));

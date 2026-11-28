@@ -61,7 +61,12 @@ impl ApiLogger {
                 .spawn(move || flusher_loop(state2, cv2, dir2))
                 .is_err()
         };
-        Self { dir, state, cv, sync_mode }
+        Self {
+            dir,
+            state,
+            cv,
+            sync_mode,
+        }
     }
 
     /// 查询/列表专用实例（审查 P4 修复）：不 spawn flusher 线程——若沿用 `new`，
@@ -83,7 +88,12 @@ impl ApiLogger {
     fn today_filename() -> String {
         // 使用 chrono 本地时间获取精确日期
         let now = Local::now();
-        format!("api_{:04}-{:02}-{:02}.log", now.year(), now.month(), now.day())
+        format!(
+            "api_{:04}-{:02}-{:02}.log",
+            now.year(),
+            now.month(),
+            now.day()
+        )
     }
 
     /// 行内时间戳 HH:MM:SS，取本地时区（与文件名 today_filename 同源）。
@@ -134,7 +144,11 @@ impl ApiLogger {
             Some(body) => format!("[DEBUG] {}", sanitize_log_value(body)),
             None => sanitize_log_value(&line),
         };
-        let line = if line.ends_with('\n') { line } else { format!("{line}\n") };
+        let line = if line.ends_with('\n') {
+            line
+        } else {
+            format!("{line}\n")
+        };
         self.enqueue(line);
     }
 
@@ -157,7 +171,23 @@ impl ApiLogger {
         acct_name: &str,
         error: Option<&str>,
     ) {
-        self.log_request_inner(pool, method, path, model, stream, status, uid, duration_ms, None, key_name, acct_name, error, None, None, None)
+        self.log_request_inner(
+            pool,
+            method,
+            path,
+            model,
+            stream,
+            status,
+            uid,
+            duration_ms,
+            None,
+            key_name,
+            acct_name,
+            error,
+            None,
+            None,
+            None,
+        )
     }
 
     /// 记录一条 API 请求日志（流式请求带 TTFB 首字耗时字段）
@@ -178,7 +208,23 @@ impl ApiLogger {
         acct_name: &str,
         error: Option<&str>,
     ) {
-        self.log_request_inner(pool, method, path, model, stream, status, uid, duration_ms, ttfb_ms, key_name, acct_name, error, None, None, None)
+        self.log_request_inner(
+            pool,
+            method,
+            path,
+            model,
+            stream,
+            status,
+            uid,
+            duration_ms,
+            ttfb_ms,
+            key_name,
+            acct_name,
+            error,
+            None,
+            None,
+            None,
+        )
     }
 
     /// 记录一条 API 请求日志（带上游积分双口径，Qoder 池用）：
@@ -204,8 +250,21 @@ impl ApiLogger {
         original_credits: Option<f64>,
     ) {
         self.log_request_inner(
-            pool, method, path, model, stream, status, uid, duration_ms, ttfb_ms,
-            key_name, acct_name, error, None, credits, original_credits,
+            pool,
+            method,
+            path,
+            model,
+            stream,
+            status,
+            uid,
+            duration_ms,
+            ttfb_ms,
+            key_name,
+            acct_name,
+            error,
+            None,
+            credits,
+            original_credits,
         )
     }
 
@@ -227,7 +286,23 @@ impl ApiLogger {
         stage: Option<&str>,
         error: Option<&str>,
     ) {
-        self.log_request_inner(pool, method, path, model, stream, status, uid, duration_ms, None, key_name, acct_name, error, stage, None, None)
+        self.log_request_inner(
+            pool,
+            method,
+            path,
+            model,
+            stream,
+            status,
+            uid,
+            duration_ms,
+            None,
+            key_name,
+            acct_name,
+            error,
+            stage,
+            None,
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -279,8 +354,16 @@ impl ApiLogger {
             None => String::new(),
         };
         // 空名称（匿名 Key / 无可用账号）统一显示 "-"，保持字段可检索
-        let key_disp = if key_name.is_empty() { "-".to_string() } else { sanitize_log_value(key_name) };
-        let acct_disp = if acct_name.is_empty() { "-".to_string() } else { sanitize_log_value(acct_name) };
+        let key_disp = if key_name.is_empty() {
+            "-".to_string()
+        } else {
+            sanitize_log_value(key_name)
+        };
+        let acct_disp = if acct_name.is_empty() {
+            "-".to_string()
+        } else {
+            sanitize_log_value(acct_name)
+        };
         let model = sanitize_log_value(model);
 
         let line = format!(
@@ -300,7 +383,10 @@ impl ApiLogger {
         // B-7/M-3：message 含 [SCHED]/字段锚字面量时清洗，防行级锚 contains 误匹配
         let line = format!(
             "[{:02}:{:02}:{:02}] [SCHED] {}\n",
-            h, m, s, sanitize_log_value(event)
+            h,
+            m,
+            s,
+            sanitize_log_value(event)
         );
         self.enqueue(line);
     }
@@ -332,7 +418,11 @@ impl ApiLogger {
             req_body
         };
         let req_str = String::from_utf8_lossy(req_preview);
-        lines.push(format!("--- Request Body ({} bytes, preview {}B) ---", req_body.len(), req_preview.len()));
+        lines.push(format!(
+            "--- Request Body ({} bytes, preview {}B) ---",
+            req_body.len(),
+            req_preview.len()
+        ));
         lines.push(sanitize_log_value(&req_str));
 
         // 响应体（截取前 8KB）
@@ -343,7 +433,11 @@ impl ApiLogger {
                 resp
             };
             let resp_str = String::from_utf8_lossy(resp_preview);
-            lines.push(format!("--- Response Body ({} bytes, preview {}B) ---", resp.len(), resp_preview.len()));
+            lines.push(format!(
+                "--- Response Body ({} bytes, preview {}B) ---",
+                resp.len(),
+                resp_preview.len()
+            ));
             lines.push(sanitize_log_value(&resp_str));
         }
 
@@ -520,7 +614,11 @@ impl ApiLogger {
         // 不再静默放行显示全量，直接返回空结果
         if let Some(r) = result {
             if r != "ok" && r != "fail" {
-                return ApiLogRecentResult { rows: Vec::new(), total: 0, truncated: false };
+                return ApiLogRecentResult {
+                    rows: Vec::new(),
+                    total: 0,
+                    truncated: false,
+                };
             }
         }
         self.flush_pending();
@@ -547,7 +645,9 @@ impl ApiLogger {
                     continue;
                 }
             }
-            let Some(content) = self.read_log(d) else { continue };
+            let Some(content) = self.read_log(d) else {
+                continue;
+            };
             for line in content.lines() {
                 if all.len() >= MAX_RECENT_SCAN_LINES {
                     truncated = true;
@@ -579,7 +679,11 @@ impl ApiLogger {
         let page = page.max(1) as usize;
         let start = (page - 1).saturating_mul(page_size);
         let rows = filtered.into_iter().skip(start).take(page_size).collect();
-        ApiLogRecentResult { rows, total, truncated }
+        ApiLogRecentResult {
+            rows,
+            total,
+            truncated,
+        }
     }
 }
 
@@ -643,8 +747,20 @@ const PARSE_TOKENS: [&str; 8] = [
 /// + ttfb/stage 2 个空格前缀字段锚 + 积分双字段 credits/orig_credits 2 个空格前缀锚
 /// + [DEBUG]/[SCHED] 2 个行级块锚（无前缀空格）
 const LOG_PARSE_TOKENS: [&str; 14] = [
-    " key=", " pool=", " model=", " acct=", " uid=", " stream=", " status=", " error=",
-    " ttfb=", " stage=", " credits=", " orig_credits=", "[DEBUG]", "[SCHED]",
+    " key=",
+    " pool=",
+    " model=",
+    " acct=",
+    " uid=",
+    " stream=",
+    " status=",
+    " error=",
+    " ttfb=",
+    " stage=",
+    " credits=",
+    " orig_credits=",
+    "[DEBUG]",
+    "[SCHED]",
 ];
 
 /// 清洗用户可控值（key 名/账号名/模型名/错误消息/uid/日志正文）中与解析锚冲突的
@@ -762,8 +878,8 @@ pub fn parse_log_line(line: &str, date: &str) -> Option<ApiLogEntry> {
     let tail_raw = &rest[status_pos + PARSE_TOKENS[6].len()..search_end];
     let mut seg_parts = tail_raw.split_whitespace();
     let status: u16 = seg_parts.next()?.parse().ok()?;
-    let duration_ms: u64 = seg_parts
-        .find_map(|p| p.strip_suffix("ms").and_then(|n| n.parse().ok()))?;
+    let duration_ms: u64 =
+        seg_parts.find_map(|p| p.strip_suffix("ms").and_then(|n| n.parse().ok()))?;
     // error 取到行尾（可能含空格与 token 字样）
     let error = err_tok.map(|p| rest[p + " error=".len()..].trim().to_string());
     // ttfb/stage 在 status 段之后的剩余文本里找
@@ -1104,7 +1220,19 @@ mod tests {
     fn read_log_rejects_non_date_input() {
         let dir = tmp_dir("traversal");
         let logger = ApiLogger::new(dir.clone());
-        logger.log_request("buddy", "POST", "/v1/chat/completions", "m", false, 200, "u", 5, "k", "a", None);
+        logger.log_request(
+            "buddy",
+            "POST",
+            "/v1/chat/completions",
+            "m",
+            false,
+            200,
+            "u",
+            5,
+            "k",
+            "a",
+            None,
+        );
         let today = today();
         logger.flush_pending();
 
@@ -1123,7 +1251,10 @@ mod tests {
             "",
         ] {
             assert!(logger.read_log(bad).is_none(), "非法输入应拒绝: {bad:?}");
-            assert!(logger.search_log(bad, "", "", "").is_none(), "search 应拒绝: {bad:?}");
+            assert!(
+                logger.search_log(bad, "", "", "").is_none(),
+                "search 应拒绝: {bad:?}"
+            );
         }
     }
 
@@ -1132,7 +1263,19 @@ mod tests {
     fn list_dates_filters_malformed_filenames() {
         let dir = tmp_dir("dates");
         let logger = ApiLogger::new(dir.clone());
-        logger.log_request("buddy", "POST", "/v1/chat/completions", "m", false, 200, "u", 5, "k", "a", None);
+        logger.log_request(
+            "buddy",
+            "POST",
+            "/v1/chat/completions",
+            "m",
+            false,
+            200,
+            "u",
+            5,
+            "k",
+            "a",
+            None,
+        );
         let today = today();
         logger.flush_pending();
         // 模拟外来畸形文件混入日志目录（用户手动备份等）
@@ -1140,7 +1283,10 @@ mod tests {
         std::fs::write(dir.join("api_20260814.log"), "x").unwrap();
         let dates = logger.list_dates(30);
         assert!(dates.contains(&today), "合法日期应在列表: {dates:?}");
-        assert!(dates.iter().all(|d| valid_date(d)), "列表不得混入畸形日期: {dates:?}");
+        assert!(
+            dates.iter().all(|d| valid_date(d)),
+            "列表不得混入畸形日期: {dates:?}"
+        );
     }
 
     /// F-84：recent_entries 分页 + result 筛选（写线程异步落盘，用 flush_pending 兜底）
@@ -1194,8 +1340,8 @@ mod tests {
     }
 
     fn tmp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("api_logger_test_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("api_logger_test_{tag}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
@@ -1205,20 +1351,53 @@ mod tests {
         let dir = tmp_dir("pool");
         let logger = ApiLogger::new(dir.clone());
         logger.log_request(
-            "buddy", "POST", "/v1/chat/completions", "glm-5.3", true, 200,
-            "user-1234567890abcdef", 42, "测试Key", "账号A", None,
+            "buddy",
+            "POST",
+            "/v1/chat/completions",
+            "glm-5.3",
+            true,
+            200,
+            "user-1234567890abcdef",
+            42,
+            "测试Key",
+            "账号A",
+            None,
         );
         logger.log_request(
-            "trae", "POST", "/v1/chat/completions", "glm-5.2", false, 503,
-            "none", 8, "", "", Some("no healthy account"),
+            "trae",
+            "POST",
+            "/v1/chat/completions",
+            "glm-5.2",
+            false,
+            503,
+            "none",
+            8,
+            "",
+            "",
+            Some("no healthy account"),
         );
         let content = logger.read_log(&today()).expect("log written");
-        assert!(content.contains("pool=buddy model=glm-5.3"), "buddy 行需含资源标识与模型: {content}");
-        assert!(content.contains("pool=trae model=glm-5.2"), "trae 行需含资源标识与模型: {content}");
-        assert!(content.contains("key=测试Key"), "需含 API Key 名: {content}");
+        assert!(
+            content.contains("pool=buddy model=glm-5.3"),
+            "buddy 行需含资源标识与模型: {content}"
+        );
+        assert!(
+            content.contains("pool=trae model=glm-5.2"),
+            "trae 行需含资源标识与模型: {content}"
+        );
+        assert!(
+            content.contains("key=测试Key"),
+            "需含 API Key 名: {content}"
+        );
         assert!(content.contains("acct=账号A"), "需含账号名: {content}");
-        assert!(content.contains("key=- "), "空名称 Key 需显示占位符: {content}");
-        assert!(content.contains(" acct=- "), "空名称账号需显示占位符: {content}");
+        assert!(
+            content.contains("key=- "),
+            "空名称 Key 需显示占位符: {content}"
+        );
+        assert!(
+            content.contains(" acct=- "),
+            "空名称账号需显示占位符: {content}"
+        );
         assert!(content.contains("error=no healthy account"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1291,7 +1470,19 @@ mod tests {
     fn recent_entries_natural_day_window_filters_old_dates() {
         let dir = tmp_dir("window");
         let logger = ApiLogger::new(dir.clone());
-        logger.log_request("buddy", "POST", "/v1/chat/completions", "m", false, 200, "u", 5, "k", "a", None);
+        logger.log_request(
+            "buddy",
+            "POST",
+            "/v1/chat/completions",
+            "m",
+            false,
+            200,
+            "u",
+            5,
+            "k",
+            "a",
+            None,
+        );
         logger.flush_pending();
         let old_date = (Local::now().date_naive() - chrono::Duration::days(40))
             .format("%Y-%m-%d")
@@ -1303,7 +1494,8 @@ mod tests {
         .unwrap();
         let r = logger.recent_entries(3, 1, 50, None, None);
         assert_eq!(
-            r.total, 1,
+            r.total,
+            1,
             "自然日窗口应过滤 40 天前文件，仅剩今日 1 条: {:?}",
             r.rows.iter().map(|e| e.date.as_str()).collect::<Vec<_>>()
         );

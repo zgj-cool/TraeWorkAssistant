@@ -85,12 +85,19 @@ fn wb_round_busy_detail(data_dir: &std::path::Path) -> String {
         );
     }
     // 撞锁多发生在持有初期（最常见场景）：不足 1 分钟显示「刚启动」，避免「已运行 0 分钟」
-    let ran = if mins < 1 { "刚启动".to_string() } else { format!("已运行 {mins} 分钟") };
+    let ran = if mins < 1 {
+        "刚启动".to_string()
+    } else {
+        format!("已运行 {mins} 分钟")
+    };
     format!("已有签到/成长任务在执行中（{holder_tag}，{ran}），请等待当前轮次完成")
 }
 
 /// 进程内 tokio 锁获取 + 持有者登记（UI local 路径共用）
-fn try_tokio_round(tag: &str, data_dir: &std::path::Path) -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
+fn try_tokio_round(
+    tag: &str,
+    data_dir: &std::path::Path,
+) -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
     let Ok(round) = WB_ROUND_LOCK.try_lock() else {
         return Err(wb_round_busy_detail(data_dir));
     };
@@ -125,7 +132,10 @@ fn wb_cross_round_guard(
 ///（RAII：正常结束与 panic 展开均可靠释放，防泄漏）。
 /// pub(crate)：应用内调度器（tasks/scheduler.rs）、启动补签、托盘、CLI 任务
 ///（tasks/mod.rs）到点跑签到/成长轮次时同样抢锁互斥。
-pub(crate) fn try_acquire_wb_round(tag: &str, data_dir: &std::path::Path) -> Result<WbRoundGuard, String> {
+pub(crate) fn try_acquire_wb_round(
+    tag: &str,
+    data_dir: &std::path::Path,
+) -> Result<WbRoundGuard, String> {
     let cross = wb_cross_round_guard(data_dir).map_err(|(why, busy)| {
         // 仅机制性失败（CreateFailed/WaitFailed）落日志供人工排查；Busy（他方持有）
         // 不落——调度器每 tick 撞锁时与调用方 skipped_busy 日志语义重复，纯刷屏
@@ -140,14 +150,22 @@ pub(crate) fn try_acquire_wb_round(tag: &str, data_dir: &std::path::Path) -> Res
         return Err(wb_round_busy_detail(data_dir));
     };
     *wb_holder_lock() = Some((tag.to_string(), std::time::Instant::now(), false));
-    Ok(WbRoundGuard { _local: WbRoundLocalGuard { _round: round }, _cross: Some(cross) })
+    Ok(WbRoundGuard {
+        _local: WbRoundLocalGuard { _round: round },
+        _cross: Some(cross),
+    })
 }
 
 /// 仅进程内锁版（UI command 线程专用，issue #134 方案4 配套）：不碰跨进程锁——
 /// Windows mutex 所有权线程亲和，command 线程取得的跨进程锁不能随 tokio 守卫移交
 /// 工作线程；跨进程锁由 spawn_wb_round 在工作线程内正式获取（command 线程另行预检）
-fn try_acquire_wb_round_local(tag: &str, data_dir: &std::path::Path) -> Result<WbRoundLocalGuard, String> {
-    Ok(WbRoundLocalGuard { _round: try_tokio_round(tag, data_dir)? })
+fn try_acquire_wb_round_local(
+    tag: &str,
+    data_dir: &std::path::Path,
+) -> Result<WbRoundLocalGuard, String> {
+    Ok(WbRoundLocalGuard {
+        _round: try_tokio_round(tag, data_dir)?,
+    })
 }
 
 /// WB 自动签到开关（应用内调度器 wb-checkin 任务的启用判定，与启动补签同源设置）
@@ -298,7 +316,11 @@ where
 /// 启动 WorkBuddy 签到（tasks::wb_checkin 直调），
 /// NDJSON → `wb-checkin-progress` 事件（独立管线，避免与 Trae checkin 状态串扰）。
 #[tauri::command(async)]
-pub fn workbuddy_checkin_start(app: AppHandle, state: State<AppState>, opts: WbCheckinOpts) -> Result<(), String> {
+pub fn workbuddy_checkin_start(
+    app: AppHandle,
+    state: State<AppState>,
+    opts: WbCheckinOpts,
+) -> Result<(), String> {
     // 先取进程内锁：同进程调度器/托盘/启动补签持锁时报错携带持有者标签与已运行
     // 时长，避免把同进程占用误报为「其他进程」（跨进程预检放在其后——此时失败
     // 才是真他方进程 CLI 计划任务在跑，即时报错避免白等一整轮，issue #134 方案4）
@@ -353,7 +375,10 @@ pub struct WbCheckinRecord {
 
 /// 签到日志（90 天存储，UI 默认展示 30 天）
 #[tauri::command]
-pub fn workbuddy_checkin_results(state: State<AppState>, days: Option<i64>) -> Result<Vec<WbCheckinRecord>, String> {
+pub fn workbuddy_checkin_results(
+    state: State<AppState>,
+    days: Option<i64>,
+) -> Result<Vec<WbCheckinRecord>, String> {
     let days = days.unwrap_or(30).clamp(1, 90);
     let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(days))
         .format("%Y-%m-%d")
@@ -370,10 +395,22 @@ pub fn workbuddy_checkin_results(state: State<AppState>, days: Option<i64>) -> R
             out.push(WbCheckinRecord {
                 date: date.into(),
                 time: r.get("time").and_then(|v| v.as_str()).unwrap_or("").into(),
-                user_id: r.get("user_id").and_then(|v| v.as_str()).unwrap_or("").into(),
+                user_id: r
+                    .get("user_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
                 name: r.get("name").and_then(|v| v.as_str()).unwrap_or("").into(),
-                status: r.get("status").and_then(|v| v.as_str()).unwrap_or("").into(),
-                message: r.get("message").and_then(|v| v.as_str()).unwrap_or("").into(),
+                status: r
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
+                message: r
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
                 reward: r.get("reward").and_then(|v| v.as_f64()),
             });
         }
@@ -400,7 +437,9 @@ fn run_schtasks(args: &[&str]) -> Result<(bool, String, String), String> {
 }
 
 fn task_exists(name: &str) -> bool {
-    run_schtasks(&["/Query", "/TN", name, "/FO", "LIST"]).map(|(ok, _, _)| ok).unwrap_or(false)
+    run_schtasks(&["/Query", "/TN", name, "/FO", "LIST"])
+        .map(|(ok, _, _)| ok)
+        .unwrap_or(false)
 }
 
 /// 按任务名前缀枚举本功能全部签到任务（兼容任意 _HHMM 后缀，不再硬编码 _0900/_2100/_1200）
@@ -413,7 +452,10 @@ fn wb_checkin_task_names() -> Vec<String> {
 }
 
 #[tauri::command(async)]
-pub fn workbuddy_checkin_task_register(state: State<AppState>, times: Vec<String>) -> Result<(), String> {
+pub fn workbuddy_checkin_task_register(
+    state: State<AppState>,
+    times: Vec<String>,
+) -> Result<(), String> {
     if times.is_empty() {
         return Err("至少需要一个触发时间（如 09:00 / 21:00）".into());
     }
@@ -471,10 +513,18 @@ pub fn workbuddy_checkin_task_unregister(state: State<AppState>) -> Result<(), S
 
 /// token 每周兜底续期任务（F-09；python --renew-only 惰性刷新）
 #[tauri::command(async)]
-pub fn workbuddy_renew_task_register(state: State<AppState>, day: String, time: String) -> Result<(), String> {
+pub fn workbuddy_renew_task_register(
+    state: State<AppState>,
+    day: String,
+    time: String,
+) -> Result<(), String> {
     // day: MON..SUN（schtasks /SC WEEKLY /D）；默认 SUN。
     // 审查修复（命令注入）：白名单校验（此前仅大写化，"mon&calc" → "MON&CALC" 仍可注入）
-    let d = if day.is_empty() { "SUN".to_string() } else { day.to_uppercase() };
+    let d = if day.is_empty() {
+        "SUN".to_string()
+    } else {
+        day.to_uppercase()
+    };
     if !["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].contains(&d.as_str()) {
         return Err(format!("星期无效: {day}（应为 MON..SUN）"));
     }
@@ -484,7 +534,18 @@ pub fn workbuddy_renew_task_register(state: State<AppState>, day: String, time: 
     crate::commands::misc::validate_hhmm(t)?;
     let tr = build_wb_task_tr("wb-renew")?;
     let (ok, _, stderr) = run_schtasks(&[
-        "/Create", "/TN", WB_RENEW_TASK_NAME, "/TR", &tr, "/SC", "WEEKLY", "/D", &d, "/ST", t, "/F",
+        "/Create",
+        "/TN",
+        WB_RENEW_TASK_NAME,
+        "/TR",
+        &tr,
+        "/SC",
+        "WEEKLY",
+        "/D",
+        &d,
+        "/ST",
+        t,
+        "/F",
     ])?;
     if !ok {
         return Err(format!("注册续期任务失败: {}", stderr.trim()));
@@ -528,10 +589,15 @@ pub fn workbuddy_ui_click_capture(state: State<AppState>) -> Result<serde_json::
 pub fn workbuddy_ui_click_checkin(state: State<AppState>) -> Result<serde_json::Value, String> {
     let s = load_settings(&state);
     if !s.ui_click_enabled {
-        return Err("UI 坐标点击兜底未启用：请在设置中显式开启（F-18 仅作 API 不可用时的最后手段）".to_string());
+        return Err(
+            "UI 坐标点击兜底未启用：请在设置中显式开启（F-18 仅作 API 不可用时的最后手段）"
+                .to_string(),
+        );
     }
     if s.ui_click_x <= 0 || s.ui_click_y <= 0 {
-        return Err("签到按钮坐标未配置：请先在客户端打开签到页，再用「取点」记录按钮位置".to_string());
+        return Err(
+            "签到按钮坐标未配置：请先在客户端打开签到页，再用「取点」记录按钮位置".to_string(),
+        );
     }
     // settings 坐标字段为 i64，屏幕坐标恒在 i32 范围；防御性转换杜绝截断回绕
     let Ok(x) = i32::try_from(s.ui_click_x) else {
@@ -606,7 +672,13 @@ pub fn tray_checkin_all(app: &AppHandle, state: &AppState) {
     let Ok(_round) = try_acquire_wb_round("托盘一键签到", &state.data_dir) else {
         let msg = "已有签到/成长任务在执行中，一键签到已跳过";
         fs_utils::app_log(&state.data_dir, msg);
-        push_notify(Some(app), &state.data_dir, "一键签到", msg, crate::notify::NotifyEvent::Other);
+        push_notify(
+            Some(app),
+            &state.data_dir,
+            "一键签到",
+            msg,
+            crate::notify::NotifyEvent::Other,
+        );
         return;
     };
     let s = load_settings(state);
@@ -625,7 +697,13 @@ pub fn tray_checkin_all(app: &AppHandle, state: &AppState) {
     };
     let msg = format!("WorkBuddy 签到: {summary}");
     fs_utils::app_log(&state.data_dir, &msg);
-    push_notify(Some(app), &state.data_dir, "一键签到", &msg, crate::notify::NotifyEvent::CheckinDone);
+    push_notify(
+        Some(app),
+        &state.data_dir,
+        "一键签到",
+        &msg,
+        crate::notify::NotifyEvent::CheckinDone,
+    );
     // 阶段 2：成长计划（旅行/盲盒/任务开关随设置）——同接入事件管线（issue #134 方案1）
     let flags = GrowthOpts {
         travel: s.growth_travel,
@@ -637,7 +715,13 @@ pub fn tray_checkin_all(app: &AppHandle, state: &AppState) {
     });
     let msg = "WorkBuddy 成长计划: 完成";
     fs_utils::app_log(&state.data_dir, msg);
-    push_notify(Some(app), &state.data_dir, "一键签到", msg, crate::notify::NotifyEvent::CheckinDone);
+    push_notify(
+        Some(app),
+        &state.data_dir,
+        "一键签到",
+        msg,
+        crate::notify::NotifyEvent::CheckinDone,
+    );
 }
 
 #[cfg(test)]

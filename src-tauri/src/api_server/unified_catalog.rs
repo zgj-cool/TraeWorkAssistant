@@ -477,9 +477,9 @@ pub fn unified_models_whitelisted_ex(
         buddy_ai,
         qoder_flash_free,
     )
-        .into_iter()
-        .filter(|m| whitelist_allows(&wl, &m.id))
-        .collect()
+    .into_iter()
+    .filter(|m| whitelist_allows(&wl, &m.id))
+    .collect()
 }
 
 // ==================== 统一目录聚合（§3.1/§3.3） ====================
@@ -742,7 +742,11 @@ pub fn unified_models_ex(
                     // issue #145：L1 meta.enabled=false → 源级静态禁用
                     disabled: t_meta.and_then(|l| l.enabled).map_or(false, |e| !e),
                     // 源级窗口字段：池级页面按本池源判断「闲时」
-                    rate_base: if t.rate_window.is_some() { t.rate_base } else { None },
+                    rate_base: if t.rate_window.is_some() {
+                        t.rate_base
+                    } else {
+                        None
+                    },
                     rate_window: t.rate_window.clone(),
                 }],
                 manual: l1.contains_key(&canonical),
@@ -757,8 +761,16 @@ pub fn unified_models_ex(
             continue;
         }
         let wrate = wb_rate(m);
-        let wctx = if m.context_length > 0 { Some(m.context_length) } else { None };
-        let wmt = if m.max_tokens > 0 { Some(m.max_tokens) } else { None };
+        let wctx = if m.context_length > 0 {
+            Some(m.context_length)
+        } else {
+            None
+        };
+        let wmt = if m.max_tokens > 0 {
+            Some(m.max_tokens)
+        } else {
+            None
+        };
         // 池级人工覆盖（buddy）：基准倍率/时段规则/展示名/单模型开关——
         // 人工 rate 覆盖上游同步值，窗口命中时取折后价（与 Trae 同语义）
         let bmeta = pool_meta.get(&pool_meta_key("buddy", &canonical));
@@ -951,8 +963,16 @@ pub fn unified_models_ex(
         if canonical.is_empty() {
             continue;
         }
-        let cctx = if m.context_length > 0 { Some(m.context_length) } else { None };
-        let cmt = if m.max_tokens > 0 { Some(m.max_tokens) } else { None };
+        let cctx = if m.context_length > 0 {
+            Some(m.context_length)
+        } else {
+            None
+        };
+        let cmt = if m.max_tokens > 0 {
+            Some(m.max_tokens)
+        } else {
+            None
+        };
         match custom_idx.get(&canonical) {
             Some(&i) => {
                 let g = &mut custom_groups[i].1;
@@ -1197,10 +1217,7 @@ pub fn unified_models_ex(
         }
     }
 
-    let mut out: Vec<UnifiedModel> = order
-        .into_iter()
-        .filter_map(|c| acc.remove(&c))
-        .collect();
+    let mut out: Vec<UnifiedModel> = order.into_iter().filter_map(|c| acc.remove(&c)).collect();
 
     // 顶层字段按当前调度策略命中来源侧选定（§3.1/§3.3 #2）：
     // per_model 覆盖优先 → 全局 priority；命中侧未声明时退可用源，最后退首源
@@ -1226,14 +1243,12 @@ pub fn unified_models_ex(
             .find(|s| s.pool == "custom" && s.enabled && !s.disabled)
             .map(|s| s.pool)
             .or_else(|| {
-                pools
-                    .iter()
-                    .find_map(|p| {
-                        u.sources
-                            .iter()
-                            .find(|s| s.pool == p.as_str() && s.enabled && !s.disabled)
-                            .map(|s| s.pool)
-                    })
+                pools.iter().find_map(|p| {
+                    u.sources
+                        .iter()
+                        .find(|s| s.pool == p.as_str() && s.enabled && !s.disabled)
+                        .map(|s| s.pool)
+                })
             })
             .or_else(|| {
                 super::dispatch::POOL_FIXED_ORDER.iter().find_map(|p| {
@@ -1340,7 +1355,8 @@ pub fn unified_models_ex(
     out.sort_by(|a, b| {
         let ka = if a.sources.len() >= 2 { 0 } else { 1 };
         let kb = if b.sources.len() >= 2 { 0 } else { 1 };
-        ka.cmp(&kb).then_with(|| a.id.to_lowercase().cmp(&b.id.to_lowercase()))
+        ka.cmp(&kb)
+            .then_with(|| a.id.to_lowercase().cmp(&b.id.to_lowercase()))
     });
     out
 }
@@ -1429,11 +1445,7 @@ mod tests {
     /// 双源合并：sources 双侧、WB 结构化元数据为主源、目录序双源在前
     #[test]
     fn t02_dual_source_merge_prefers_wb_values() {
-        let f = fixture(
-            &[("DeepSeek-V4-Flash", None)],
-            &["deepseek-v4-flash"],
-            None,
-        );
+        let f = fixture(&[("DeepSeek-V4-Flash", None)], &["deepseek-v4-flash"], None);
         let list = unified_models(&f.dir, true, true, true);
         assert_eq!(list.len(), 1);
         let m = &list[0];
@@ -1502,7 +1514,11 @@ mod tests {
             vec!["low".to_string(), "medium".to_string(), "high".to_string()]
         );
         // Trae-only 模型 L1 全链生效
-        let f2 = fixture(&[("my-model", None)], &[], Some(json!({"my-model": {"label": "人工", "rate": 0.33}})));
+        let f2 = fixture(
+            &[("my-model", None)],
+            &[],
+            Some(json!({"my-model": {"label": "人工", "rate": 0.33}})),
+        );
         let list2 = unified_models(&f2.dir, true, true, true);
         let m2 = find(&list2, "my-model");
         assert!(m2.manual);
@@ -1531,9 +1547,16 @@ mod tests {
         let list = unified_models(&f.dir, true, true, true);
         assert_eq!(find(&list, "glm-5.3").rate, Some(0.42));
         assert!(meta_clear(&f.dir, "glm-5.3").unwrap());
-        assert!(!meta_clear(&f.dir, "glm-5.3").unwrap(), "重复清除返回 false");
+        assert!(
+            !meta_clear(&f.dir, "glm-5.3").unwrap(),
+            "重复清除返回 false"
+        );
         let list = unified_models(&f.dir, true, true, true);
-        assert_eq!(find(&list, "glm-5.3").rate, Some(0.78), "清除后回 L3 参考值");
+        assert_eq!(
+            find(&list, "glm-5.3").rate,
+            Some(0.78),
+            "清除后回 L3 参考值"
+        );
     }
 
     /// 运行时派生 enabled：wb_enabled=false → Buddy 源剔除标记；池不健康同理
@@ -1546,7 +1569,13 @@ mod tests {
         assert!(!h.sources[0].enabled, "wb_enabled=false → buddy 源不可用");
         let g = find(&list, "glm-5.3");
         assert!(g.sources.iter().find(|s| s.pool == "trae").unwrap().enabled);
-        assert!(!g.sources.iter().find(|s| s.pool == "buddy").unwrap().enabled);
+        assert!(
+            !g.sources
+                .iter()
+                .find(|s| s.pool == "buddy")
+                .unwrap()
+                .enabled
+        );
         // Trae 池无可选账号 → trae 源不可用
         let list = unified_models(&f.dir, true, false, true);
         let g = find(&list, "glm-5.3");
@@ -1562,7 +1591,11 @@ mod tests {
         let list = unified_models_ex(&f.dir, true, true, true, None, Some((true, true)), false);
         // Intl 专属 id：deepseek-v4.1-flash 新条目，来源 buddy-ai 且 enabled
         let d = find(&list, "deepseek-v4.1-flash");
-        let ds = d.sources.iter().find(|s| s.pool == "buddy-ai").expect("Intl 专属条目应带 buddy-ai 源");
+        let ds = d
+            .sources
+            .iter()
+            .find(|s| s.pool == "buddy-ai")
+            .expect("Intl 专属条目应带 buddy-ai 源");
         assert!(ds.enabled);
         assert_eq!(d.rate, None, "静态占位倍率不进展示（未声明显示 —）");
         // CN 已有条目：buddy + buddy-ai 双来源标记
@@ -1572,11 +1605,19 @@ mod tests {
         // 开关关闭 → 徽章置灰，条目仍在
         let list2 = unified_models_ex(&f.dir, true, true, true, None, Some((false, true)), false);
         let d2 = find(&list2, "deepseek-v4.1-flash");
-        assert!(!d2.sources.iter().find(|s| s.pool == "buddy-ai").unwrap().enabled);
+        assert!(
+            !d2.sources
+                .iter()
+                .find(|s| s.pool == "buddy-ai")
+                .unwrap()
+                .enabled
+        );
         // 未提供旗标（旧签名包装语义）→ 不合并
         let list3 = unified_models(&f.dir, true, true, true);
         assert!(
-            list3.iter().all(|m| canonical_id(&m.id) != "deepseek-v4.1-flash"),
+            list3
+                .iter()
+                .all(|m| canonical_id(&m.id) != "deepseek-v4.1-flash"),
             "未提供旗标不得合并 buddy-ai 目录"
         );
     }
@@ -1637,8 +1678,11 @@ mod tests {
         assert_eq!(find(&list, "glm-5.3").rate, Some(0.79));
         // per_model 覆盖为 trae 优先 → Trae 源倍率（L3 参考值 0.78）
         crate::store::db(&f.dir)
-            .kv_set("dispatch_policy", &json!({"priority": ["buddy", "trae"],
-                   "per_model": {"glm-5.3": ["trae", "buddy"]}, "fallback": true}))
+            .kv_set(
+                "dispatch_policy",
+                &json!({"priority": ["buddy", "trae"],
+                   "per_model": {"glm-5.3": ["trae", "buddy"]}, "fallback": true}),
+            )
             .unwrap();
         super::super::config_cache::invalidate(&f.dir, "dispatch_policy");
         let list = unified_models(&f.dir, true, true, true);
@@ -1646,8 +1690,10 @@ mod tests {
         // 命中侧 WB rate=0 = 免费声明（与调度层同语义）→ 顶层透传免费，不再退 Trae 源
         //（恢复默认 buddy 优先：第二段 per_model 仍生效会使命中侧停留在 trae）
         crate::store::db(&f.dir)
-            .kv_set("dispatch_policy",
-                    &json!({"priority": ["buddy", "trae"], "per_model": {}, "fallback": true}))
+            .kv_set(
+                "dispatch_policy",
+                &json!({"priority": ["buddy", "trae"], "per_model": {}, "fallback": true}),
+            )
             .unwrap();
         super::super::config_cache::invalidate(&f.dir, "dispatch_policy");
         crate::store::db(&f.dir)
@@ -1661,7 +1707,11 @@ mod tests {
             .unwrap();
         super::super::config_cache::invalidate(&f.dir, "wb_model_catalog");
         let list = unified_models(&f.dir, true, true, true);
-        assert_eq!(find(&list, "glm-5.3").rate, Some(0.0), "WB rate=0 = 免费声明（命中 buddy 侧透传）");
+        assert_eq!(
+            find(&list, "glm-5.3").rate,
+            Some(0.0),
+            "WB rate=0 = 免费声明（命中 buddy 侧透传）"
+        );
     }
 
     /// 同 canonical 重复 Trae 条目去重（首条胜出）
@@ -1724,7 +1774,11 @@ mod tests {
         assert_eq!(g.display, "人工名");
         assert_eq!(g.context_length, Some(999_999));
         assert!(g.manual);
-        assert_eq!(find(&list, "new-official-model").id, "new-official-model", "同步新增条目可见");
+        assert_eq!(
+            find(&list, "new-official-model").id,
+            "new-official-model",
+            "同步新增条目可见"
+        );
         // meta 文件未被同步重写触碰（文件隔离）
         assert!(load_meta(&f.dir).contains_key("glm-5.3"));
     }
@@ -1756,7 +1810,10 @@ mod tests {
         // 命中 trae 且 Trae 侧未声明图片（glm-5.3 L4 无推断）→ 退 WB 声明兜底
         let f2 = fixture(&[("glm-5.3", None)], &["glm-5.3"], None);
         crate::store::db(&f2.dir)
-            .kv_set("dispatch_policy", &json!({"priority": ["trae", "buddy"], "fallback": true}))
+            .kv_set(
+                "dispatch_policy",
+                &json!({"priority": ["trae", "buddy"], "fallback": true}),
+            )
             .unwrap();
         super::super::config_cache::invalidate(&f2.dir, "dispatch_policy");
         let list2 = unified_models(&f2.dir, true, true, true);
@@ -1881,7 +1938,11 @@ mod tests {
         let m = hits[0];
         let custom_sources: Vec<_> = m.sources.iter().filter(|s| s.pool == "custom").collect();
         assert_eq!(custom_sources.len(), 1, "单 custom 源标记（非多条）");
-        assert_eq!(custom_sources[0].rate, Some(0.01), "倍率取组内 enabled 最小（disabled 免费(0) 条目不污染）");
+        assert_eq!(
+            custom_sources[0].rate,
+            Some(0.01),
+            "倍率取组内 enabled 最小（disabled 免费(0) 条目不污染）"
+        );
         assert!(custom_sources[0].enabled, "任一条 enabled 即整体可命中");
         assert_eq!(m.rate, Some(0.01), "顶层展示倍率随聚合倍率");
     }
@@ -1894,11 +1955,19 @@ mod tests {
         let f = fixture(&[("glm-5.3", None)], &[], None);
         let saved = save_whitelist(
             &f.dir,
-            &["  GLM-5.3 ".into(), "".into(), "glm-5.3".into(), "DeepSeek-V4-Flash".into()],
+            &[
+                "  GLM-5.3 ".into(),
+                "".into(),
+                "glm-5.3".into(),
+                "DeepSeek-V4-Flash".into(),
+            ],
         )
         .unwrap();
         // 归一 + 去空 + 去重保序
-        assert_eq!(saved, vec!["glm-5.3".to_string(), "deepseek-v4-flash".to_string()]);
+        assert_eq!(
+            saved,
+            vec!["glm-5.3".to_string(), "deepseek-v4-flash".to_string()]
+        );
         assert_eq!(load_whitelist(&f.dir), saved, "回读与保存值一致");
         // 命中：canonical 化匹配（大小写/空白不敏感）
         assert!(whitelist_allows(&saved, "glm-5.3"));
@@ -2304,7 +2373,13 @@ mod tests {
         assert_eq!(g.rate, Some(0.78), "buddy 源被禁 → 顶层倍率回落 Trae 源");
         // 无人工值条目不受影响
         let h = find(&list, "hy4");
-        assert!(!h.sources.iter().find(|s| s.pool == "buddy").unwrap().disabled);
+        assert!(
+            !h.sources
+                .iter()
+                .find(|s| s.pool == "buddy")
+                .unwrap()
+                .disabled
+        );
     }
 
     /// 池级覆盖（qoder）：人工倍率覆盖目录 credits 解析值；enabled=false → 源级禁用。
@@ -2324,7 +2399,8 @@ mod tests {
         super::super::config_cache::invalidate(&f.dir, "pool_model_meta");
         let map = load_pool_meta(&f.dir);
         assert_eq!(
-            map.get(&pool_meta_key("qoder", "Step-5-Preview")).and_then(|m| m.rate),
+            map.get(&pool_meta_key("qoder", "Step-5-Preview"))
+                .and_then(|m| m.rate),
             Some(0.42),
             "键 canonical 归一（大小写不敏感）"
         );
@@ -2369,7 +2445,10 @@ mod tests {
         let after: Vec<String> = after_list.iter().map(|m| canonical_id(&m.id)).collect();
         assert_eq!(before, after, "配置同义组不得增减/改写任何目录条目");
         // 两边的真实条目各自保留（Trae 官方名与 Buddy 自身名不互相吞掉）
-        assert_eq!(find(&after_list, "DeepSeek-V4-Pro-Official").id, "DeepSeek-V4-Pro-Official");
+        assert_eq!(
+            find(&after_list, "DeepSeek-V4-Pro-Official").id,
+            "DeepSeek-V4-Pro-Official"
+        );
         assert_eq!(find(&after_list, "deepseek-v4-pro").id, "deepseek-v4-pro");
     }
 

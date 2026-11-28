@@ -165,9 +165,11 @@ fn port_pids(_port: u16) -> Vec<String> {
 /// 托盘 / 前端命令 / 开机自启三条路径都汇聚到 proxy_start/proxy_stop，此处统一覆盖
 fn sync_tray_proxy_text(app: &tauri::AppHandle, running: bool) {
     if let Some(tray) = app.try_state::<crate::TrayMenu>() {
-        let _ = tray
-            .proxy_item
-            .set_text(if running { "停止代理" } else { "启动代理" });
+        let _ = tray.proxy_item.set_text(if running {
+            "停止代理"
+        } else {
+            "启动代理"
+        });
     }
 }
 
@@ -180,8 +182,14 @@ fn proxy_snapshot_path(data_dir: &std::path::Path) -> PathBuf {
 }
 
 /// 写上游代理快照；失败仅落 app_log（快照是兜底手段，失败不阻断启动）
-fn write_proxy_snapshot(data_dir: &std::path::Path, enabled: bool, server: &str, override_list: &str) {
-    let body = serde_json::json!({ "enabled": enabled, "server": server, "override": override_list });
+fn write_proxy_snapshot(
+    data_dir: &std::path::Path,
+    enabled: bool,
+    server: &str,
+    override_list: &str,
+) {
+    let body =
+        serde_json::json!({ "enabled": enabled, "server": server, "override": override_list });
     if let Err(e) = std::fs::write(proxy_snapshot_path(data_dir), body.to_string()) {
         fs_utils::app_log(data_dir, &format!("上游代理快照写入失败: {e}"));
     }
@@ -194,7 +202,10 @@ fn read_proxy_snapshot(data_dir: &std::path::Path) -> Option<(bool, String, Stri
     Some((
         v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(true),
         v.get("server").and_then(|s| s.as_str())?.to_string(),
-        v.get("override").and_then(|o| o.as_str()).unwrap_or("").to_string(),
+        v.get("override")
+            .and_then(|o| o.as_str())
+            .unwrap_or("")
+            .to_string(),
     ))
 }
 
@@ -214,7 +225,9 @@ fn probe_snapshot_alive(server: &str) -> bool {
         let Some((host, port)) = hp.rsplit_once(':') else {
             continue;
         };
-        let Ok(port) = port.parse::<u16>() else { continue };
+        let Ok(port) = port.parse::<u16>() else {
+            continue;
+        };
         let host = host.trim_start_matches('[').trim_end_matches(']');
         let alive = (host, port)
             .to_socket_addrs()
@@ -232,11 +245,7 @@ fn probe_snapshot_alive(server: &str) -> bool {
 }
 
 /// 启动代理核心逻辑（对齐 Python 桌面端注入的环境变量集合，但全部改为进程内配置）
-pub async fn do_start(
-    app: &AppHandle,
-    state: &AppState,
-    port: u16,
-) -> Result<ProxyStatus, String> {
+pub async fn do_start(app: &AppHandle, state: &AppState, port: u16) -> Result<ProxyStatus, String> {
     // 标记「非主动停止」，供看门狗区分崩溃与用户停止
     PROXY_INTENTIONAL_STOP.store(false, Ordering::Relaxed);
     {
@@ -267,7 +276,11 @@ pub async fn do_start(
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             // PID 诊断（对齐 Python 绑定失败时列出占用进程）
             let pids = port_pids(port);
-            let pid_info = if pids.is_empty() { "未知".to_string() } else { pids.join(",") };
+            let pid_info = if pids.is_empty() {
+                "未知".to_string()
+            } else {
+                pids.join(",")
+            };
             return Err(format!(
                 "端口 {port} 被其他程序占用（PID: {pid_info}），请修改代理端口或手动结束后重试"
             ));
@@ -290,9 +303,8 @@ pub async fn do_start(
                     // 供下次「残留自指」时恢复（issue #209）
                     write_proxy_snapshot(&state.data_dir, en, &sv, &ov);
                     let upstream = sv.clone();
-                    *PREV_SYSTEM_PROXY
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some((en, sv, ov));
+                    *PREV_SYSTEM_PROXY.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((en, sv, ov));
                     Some(upstream)
                 }
                 _ => {
@@ -314,9 +326,7 @@ pub async fn do_start(
                             // 停止时清空即可），快照 VPN 仅作本次上游——原实现把 PREV 覆盖为快照
                             // 值，「用户已关 VPN 系统代理但进程存活」场景下 stop 会替用户把系统
                             // 代理改写为 VPN 地址（还原点从当前真实状态漂移为历史快照）
-                            *PREV_SYSTEM_PROXY
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner()) = None;
+                            *PREV_SYSTEM_PROXY.lock().unwrap_or_else(|e| e.into_inner()) = None;
                             Some(sv)
                         }
                         // 快照指向的 VPN 已不可达（已关闭/过期）：跳过恢复并删除快照，
@@ -327,15 +337,11 @@ pub async fn do_start(
                                 &format!("快照上游代理 {sv} 不可达（VPN 已关闭或快照过期），跳过恢复并删除快照"),
                             );
                             let _ = std::fs::remove_file(proxy_snapshot_path(&state.data_dir));
-                            *PREV_SYSTEM_PROXY
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner()) = None;
+                            *PREV_SYSTEM_PROXY.lock().unwrap_or_else(|e| e.into_inner()) = None;
                             None
                         }
                         None => {
-                            *PREV_SYSTEM_PROXY
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner()) = None;
+                            *PREV_SYSTEM_PROXY.lock().unwrap_or_else(|e| e.into_inner()) = None;
                             None
                         }
                     }
@@ -373,7 +379,9 @@ pub async fn do_start(
                 .clone()
                 .unwrap_or_else(|| state.logs_dir().to_string_lossy().to_string()),
         ),
-        upstream: upstream_proxy.as_deref().and_then(crate::device_proxy::upstream::parse_upstream),
+        upstream: upstream_proxy
+            .as_deref()
+            .and_then(crate::device_proxy::upstream::parse_upstream),
     };
 
     let gen = PROXY_GEN.fetch_add(1, Ordering::Relaxed) + 1;
@@ -382,23 +390,33 @@ pub async fn do_start(
         .map_err(|e| {
             // 审查修复（H2）：启动失败路径清理本轮已捕获的系统代理快照，不留脏状态——
             // 此时尚未接管系统代理，快照残留会让下次 proxy_stop 用「别人的快照」还原
-            *PREV_SYSTEM_PROXY
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = None;
+            *PREV_SYSTEM_PROXY.lock().unwrap_or_else(|e| e.into_inner()) = None;
             fs_utils::app_log(&state.data_dir, &format!("代理启动失败: {e}"));
             e
         })?;
     let started_at = now_secs();
 
     // 看门狗：代理任务异常退出（崩溃）时还原系统代理并报警（详见 spawn_watchdog）
-    spawn_watchdog(app.clone(), state.data_dir.clone(), gen, server.exit_signal());
+    spawn_watchdog(
+        app.clone(),
+        state.data_dir.clone(),
+        gen,
+        server.exit_signal(),
+    );
 
     {
         let mut g = proxy_handle_lock();
-        *g = Some(ProxyHandle { server, started_at, gen });
+        *g = Some(ProxyHandle {
+            server,
+            started_at,
+            gen,
+        });
     }
 
-    fs_utils::app_log(&state.data_dir, &format!("代理已启动: port={port}, 进程内代理"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("代理已启动: port={port}, 进程内代理"),
+    );
 
     // 同步把 Windows 系统代理指向本机端口，使 TRAE 鉴权请求(api.trae.cn)汇入本代理
     match set_win_proxy(&proxy_addr) {
@@ -463,7 +481,12 @@ fn spawn_watchdog(app: AppHandle, data_dir: PathBuf, gen: u64, mut exit_rx: watc
             }
         }
         // 关键通知（前端弹「代理异常退出」）：emit 失败落日志（issue #44 遗留项）
-        crate::events::emit_logged(&app, "proxy-crashed", serde_json::Value::String(String::new()), Some(&data_dir));
+        crate::events::emit_logged(
+            &app,
+            "proxy-crashed",
+            serde_json::Value::String(String::new()),
+            Some(&data_dir),
+        );
         sync_tray_proxy_text(&app, false);
     });
 }
@@ -489,10 +512,7 @@ pub(crate) fn start_proxy_blocking(
 }
 
 #[tauri::command]
-pub fn proxy_stop(
-    app: AppHandle,
-    state: State<AppState>,
-) -> Result<ProxyStatus, String> {
+pub fn proxy_stop(app: AppHandle, state: State<AppState>) -> Result<ProxyStatus, String> {
     let mut g = proxy_handle_lock();
     let (port, captured) = match &*g {
         Some(h) => (h.server.port, h.server.captured.load(Ordering::Relaxed)),
@@ -535,7 +555,10 @@ pub fn proxy_stop(
 /// 同步停止代理（调度器任务线程用，2026-11-06 方案 A）：proxy_stop 命令的核心抽取，
 /// 事件/托盘同步在 app=None 时跳过（仅 app_log）。语义与命令层完全一致：
 /// 仅「确曾接管」才还原系统代理，重复调用幂等安全。
-pub(crate) fn stop_proxy_blocking(state: &AppState, app: Option<&AppHandle>) -> Result<ProxyStatus, String> {
+pub(crate) fn stop_proxy_blocking(
+    state: &AppState,
+    app: Option<&AppHandle>,
+) -> Result<ProxyStatus, String> {
     let mut g = proxy_handle_lock();
     let (port, captured) = match &*g {
         Some(h) => (h.server.port, h.server.captured.load(Ordering::Relaxed)),
@@ -570,10 +593,7 @@ pub(crate) fn stop_proxy_blocking(state: &AppState, app: Option<&AppHandle>) -> 
 }
 
 #[tauri::command]
-pub fn proxy_status(
-    _app: AppHandle,
-    _state: State<AppState>,
-) -> ProxyStatus {
+pub fn proxy_status(_app: AppHandle, _state: State<AppState>) -> ProxyStatus {
     let g = proxy_handle_lock();
     match &*g {
         Some(h) => ProxyStatus {
@@ -598,7 +618,12 @@ pub fn proxy_status(
 #[cfg(target_os = "windows")]
 fn apply_proxy(enable: bool, server: &str, override_: &str) -> Result<(), String> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-    run_reg(key, "ProxyEnable", "REG_DWORD", if enable { "1" } else { "0" })?;
+    run_reg(
+        key,
+        "ProxyEnable",
+        "REG_DWORD",
+        if enable { "1" } else { "0" },
+    )?;
     if enable {
         run_reg(key, "ProxyServer", "REG_SZ", server)?;
         // ProxyOverride 一律原样写回：还原路径（proxy_stop/看门狗）必须保留捕获到的
@@ -626,9 +651,7 @@ pub(crate) fn clear_win_proxy() -> Result<(), String> {
 /// `consume=false` 仅窥视（看门狗崩溃路径不消费，保留给后续 proxy_stop 继续还原）。
 pub(crate) fn restore_system_proxy(consume: bool) -> Result<(), String> {
     let prev = {
-        let mut g = PREV_SYSTEM_PROXY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut g = PREV_SYSTEM_PROXY.lock().unwrap_or_else(|e| e.into_inner());
         if consume {
             g.take()
         } else {
@@ -682,7 +705,9 @@ pub(crate) fn cleanup_stale_local_proxy(state: &AppState) {
         // 审查修复：本地代理仍在监听时系统代理是有效在用状态，不得清除——
         // 否则代理运行中直开应用会掐断正在工作的抓包链路。150ms TCP 探测判活。
         if let Ok(addr) = format!("127.0.0.1:{port}").parse::<std::net::SocketAddr>() {
-            if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(150)).is_ok() {
+            if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(150))
+                .is_ok()
+            {
                 return;
             }
         }

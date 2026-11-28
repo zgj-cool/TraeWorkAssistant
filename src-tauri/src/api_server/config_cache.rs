@@ -76,7 +76,10 @@ fn refill<T: serde::Serialize>(cache_key: (PathBuf, &'static str), gen: u64, v: 
     let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
     let slot = reg.entry(cache_key).or_default();
     if slot.gen == gen {
-        slot.entry = Some(Entry { val: std::sync::Arc::new(json), at: Instant::now() });
+        slot.entry = Some(Entry {
+            val: std::sync::Arc::new(json),
+            at: Instant::now(),
+        });
     }
 }
 
@@ -155,11 +158,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let mut n = 0;
-        let v1 = get_or_load(&dir, "t1", || { n += 1; n });
-        let v2 = get_or_load(&dir, "t1", || { n += 1; n });
+        let v1 = get_or_load(&dir, "t1", || {
+            n += 1;
+            n
+        });
+        let v2 = get_or_load(&dir, "t1", || {
+            n += 1;
+            n
+        });
         assert_eq!((v1, v2), (1, 1), "TTL 内命中缓存不重载");
         invalidate(&dir, "t1");
-        let v3 = get_or_load(&dir, "t1", || { n += 1; n });
+        let v3 = get_or_load(&dir, "t1", || {
+            n += 1;
+            n
+        });
         assert_eq!(v3, 2, "失效后重载");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -168,8 +180,13 @@ mod tests {
     /// 再放读线程回填：迟到的旧快照不得挂回缓存
     fn late_refill_after_invalidate(fallible: bool) {
         use std::sync::mpsc;
-        let dir = std::env::temp_dir().join(format!("cfgcache_late_{fallible}_{}", std::process::id()));
-        let key: &'static str = if fallible { "t_late_fallible" } else { "t_late" };
+        let dir =
+            std::env::temp_dir().join(format!("cfgcache_late_{fallible}_{}", std::process::id()));
+        let key: &'static str = if fallible {
+            "t_late_fallible"
+        } else {
+            "t_late"
+        };
         let (loaded_tx, loaded_rx) = mpsc::channel::<()>();
         let (go_tx, go_rx) = mpsc::channel::<()>();
         let d = dir.clone();

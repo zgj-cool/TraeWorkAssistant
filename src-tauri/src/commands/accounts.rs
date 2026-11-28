@@ -4,9 +4,9 @@ use tauri::State;
 use crate::fs_utils;
 use crate::jwt;
 use crate::models::{
-    AccountView, AccountsFile, DeviceMap, DeviceEntry, GroupsFile, RawAccount,
-    CreditsFile, CreditsDailyFile, CreditsDailySnapshot, CheckinSummary, RemainingCreditsFile, AccountCooldownsFile,
-    CreditDetail, CreditPackDetail,
+    AccountCooldownsFile, AccountView, AccountsFile, CheckinSummary, CreditDetail,
+    CreditPackDetail, CreditsDailyFile, CreditsDailySnapshot, CreditsFile, DeviceEntry, DeviceMap,
+    GroupsFile, RawAccount, RemainingCreditsFile,
 };
 
 use crate::state::AppState;
@@ -82,9 +82,7 @@ pub fn derive_device(uid: &str) -> DeviceEntry {
 /// 参数为 &AppState（tauri State 经 Deref 自动传入，测试也可直接构造）
 pub fn resolve_device(state: &crate::state::AppState, uid: &str) -> DeviceEntry {
     let map: DeviceMap = crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
-    map.get(uid)
-        .cloned()
-        .unwrap_or_else(|| derive_device(uid))
+    map.get(uid).cloned().unwrap_or_else(|| derive_device(uid))
 }
 
 /// 套餐查询 Agent：总超时 60s（原 query_pay_status 用的独立短超时 agent）
@@ -120,7 +118,10 @@ pub fn ide_query_post(
         .set("content-type", "application/json")
         .set("user-agent", "VSCode 1.107.1 (TRAE SOLO CN)")
         .set("x-market-client-id", "VSCode 1.107.1")
-        .set("x-market-user-id", dev.market_user_id.as_deref().unwrap_or(""))
+        .set(
+            "x-market-user-id",
+            dev.market_user_id.as_deref().unwrap_or(""),
+        )
         .set("x-user-region", "CN")
         .set("x-device-id", &dev.device_id)
         .set("x-lgw-req-sdk-type", "3")
@@ -160,7 +161,8 @@ pub fn accounts_list(state: State<AppState>) -> Vec<AccountView> {
 pub fn accounts_export_raw(state: State<AppState>) -> Result<serde_json::Value, String> {
     let accounts = crate::vault::load_accounts(&state);
     let groups: GroupsFile = crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
-    let device_map: DeviceMap = crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
+    let device_map: DeviceMap =
+        crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
     let views = build_account_views(&state);
 
     let merged: Vec<serde_json::Value> = views
@@ -308,11 +310,15 @@ pub fn accounts_import(
     // 增删/移动/导入互相覆盖丢更新。内部标签落库保持 raw account_tags_set 调用——
     // 不得改走 account_tags_set_inner（其内部再取 group_defs_lock，同线程重入
     // 死锁）；raw 调用仅嵌套 docs 层 org_defs_lock，锁序单向
-    let _defs_guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _defs_guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (accounts_arr, groups_arr) = parse_import_file(&content)?;
 
     let mut accounts = crate::vault::load_accounts(&state);
-    let mut groups: GroupsFile = crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
+    let mut groups: GroupsFile =
+        crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
 
     // 已有 uid 集合（user_id 字段 + JWT 解析），与自动发现共用同一去重口径
     let mut known: std::collections::HashSet<String> = build_known_uids(&accounts);
@@ -331,9 +337,8 @@ pub fn accounts_import(
         groups.groups.push(crate::models::Group {
             id: id.clone(),
             // 按字符截断（字节切片在多字节 UTF-8 边界处会 panic）
-            name: pick_str(g, &["name"]).unwrap_or_else(|| {
-                format!("分组 {}", id.chars().take(4).collect::<String>())
-            }),
+            name: pick_str(g, &["name"])
+                .unwrap_or_else(|| format!("分组 {}", id.chars().take(4).collect::<String>())),
             color: pick_str(g, &["color"]).unwrap_or_else(|| "#6366f1".into()),
             order: g.get("order").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
         });
@@ -394,11 +399,19 @@ pub fn accounts_import(
 
         let name = pick_str(entry, &["name"]).unwrap_or_else(|| {
             // 按字符取尾部（字节切片在多字节 UTF-8 边界处会 panic）
-            let tail: String = uid.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+            let tail: String = uid
+                .chars()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
             format!("导入-…{tail}")
         });
         // 分组映射：仅当目标分组存在（原有或本次导入）才记录
-        let group_id = pick_str(entry, &["groupId", "group_id"]).filter(|gid| group_ids.contains(gid));
+        let group_id =
+            pick_str(entry, &["groupId", "group_id"]).filter(|gid| group_ids.contains(gid));
         if let Some(gid) = &group_id {
             groups.membership.insert(uid.clone(), gid.clone());
         }
@@ -408,7 +421,13 @@ pub fn accounts_import(
         // 只收集不落库：主体（账号+分组）落库成功后统一批量写（2026-10-12 审查
         // 修复：原循环内写库带 ?，单条失败中断导入且部分绑定已落库成半成品）
         let mut ignored = 0usize;
-        crate::commands::tags::collect_import_tags(entry, &uid, &tag_defs, &mut pending_tags, &mut ignored);
+        crate::commands::tags::collect_import_tags(
+            entry,
+            &uid,
+            &tag_defs,
+            &mut pending_tags,
+            &mut ignored,
+        );
         report.tags_ignored += ignored;
         accounts.accounts.push(RawAccount {
             name,
@@ -449,14 +468,21 @@ pub fn accounts_import(
         if tag_fail > 0 {
             fs_utils::app_log(
                 &state.data_dir,
-                &format!("导入账号: 标签绑定落库失败 {} 条（账号已入池，重新导入可补齐）", tag_fail),
+                &format!(
+                    "导入账号: 标签绑定落库失败 {} 条（账号已入池，重新导入可补齐）",
+                    tag_fail
+                ),
             );
         }
         fs_utils::app_log(
             &state.data_dir,
             &format!(
                 "导入账号: 新增 {} 跳过 {} 新增分组 {}；标签绑定恢复 {}（未知标签忽略 {}）",
-                report.added, report.skipped, report.groups_added, report.tags_restored, report.tags_ignored
+                report.added,
+                report.skipped,
+                report.groups_added,
+                report.tags_restored,
+                report.tags_ignored
             ),
         );
         crate::api_server::org_index::invalidate(&state.data_dir);
@@ -558,9 +584,8 @@ pub fn accounts_import_preview(
                 return None;
             }
             Some(crate::models::Group {
-                name: pick_str(g, &["name"]).unwrap_or_else(|| {
-                    format!("分组 {}", id.chars().take(4).collect::<String>())
-                }),
+                name: pick_str(g, &["name"])
+                    .unwrap_or_else(|| format!("分组 {}", id.chars().take(4).collect::<String>())),
                 id,
                 color: pick_str(g, &["color"]).unwrap_or_else(|| "#6366f1".into()),
                 order: g.get("order").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
@@ -603,10 +628,7 @@ pub fn accounts_import_preview(
 #[tauri::command]
 pub fn account_add_manual(
     state: State<AppState>,
-    runtime: State<
-        '_,
-        std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>,
-    >,
+    runtime: State<'_, std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>,
     name: String,
     jwt: String,
     group_id: Option<String>,
@@ -639,8 +661,12 @@ pub fn account_add_manual(
         // 持 group_defs_lock：membership RMW（load→改→save）与并发分组增删/导入
         // 互斥防丢更新（groups_save 为 groups+group_members 整删全写）；
         // invalidate 在锁 drop 后执行
-        let _defs = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut groups: GroupsFile = crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
+        let _defs = state
+            .group_defs_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut groups: GroupsFile =
+            crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
         groups.membership.insert(uid, g);
         crate::store::docs::groups_save(&crate::store::db(&state.data_dir), &groups)?;
         drop(_defs);
@@ -696,16 +722,26 @@ pub fn account_delete(
     // 持 group_defs_lock：membership RMW（load→改→save）与并发分组增删/导入
     // 互斥防丢更新；invalidate 在锁 drop 后执行
     {
-        let _defs = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut groups: GroupsFile = crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
+        let _defs = state
+            .group_defs_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut groups: GroupsFile =
+            crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
         groups.membership.remove(&user_id);
         crate::store::docs::groups_save(&crate::store::db(&state.data_dir), &groups)?;
     }
 
     // 共享标签绑定清理（审查修复）：防幽灵绑定污染标签计数与 Key 组/标签展开；
     // 失败不阻断删除（数据卫生问题，落日志可重试）
-    if let Err(e) = crate::store::docs::account_tags_remove_account(&crate::store::db(&state.data_dir), &user_id) {
-        fs_utils::app_log(&state.data_dir, &format!("账号 {user_id} 标签绑定清理失败: {e}"));
+    if let Err(e) = crate::store::docs::account_tags_remove_account(
+        &crate::store::db(&state.data_dir),
+        &user_id,
+    ) {
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("账号 {user_id} 标签绑定清理失败: {e}"),
+        );
     }
     crate::api_server::org_index::invalidate(&state.data_dir);
 
@@ -738,7 +774,9 @@ pub fn account_get_jwt(state: State<AppState>, user_id: String) -> Result<String
         .ok_or_else(|| format!("账号 {user_id} 不在账号池中"))?;
     let jwt = account.jwt.trim();
     if jwt.is_empty() {
-        return Err(format!("账号 {user_id} 无有效 JWT（可能未被 vault 解密回填）"));
+        return Err(format!(
+            "账号 {user_id} 无有效 JWT（可能未被 vault 解密回填）"
+        ));
     }
     Ok(jwt.to_string())
 }
@@ -871,14 +909,21 @@ pub fn group_move(
     // ② 防丢更新：membership「load→save」与持同一把锁的并发写方
     //   （accounts_import / oauth_login / account_delete）整体互斥，
     //   否则旧快照整文档覆盖会丢失他人刚写入的成员关系
-    let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // 目标分组校验：group_id 传了非空值但共享分组已删除/不存在时直接拒绝，防幽灵分组
     if let Some(gid) = group_id.as_deref().filter(|g| !g.is_empty()) {
-        if !super::shared_groups::defs_load(&state).iter().any(|g| g.id == gid) {
+        if !super::shared_groups::defs_load(&state)
+            .iter()
+            .any(|g| g.id == gid)
+        {
             return Err(format!("目标分组不存在: {gid}"));
         }
     }
-    let mut groups: GroupsFile = crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
+    let mut groups: GroupsFile =
+        crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
     match group_id {
         Some(g) => {
             groups.membership.insert(user_id, g);
@@ -1076,7 +1121,12 @@ fn classify_source(pack: &serde_json::Value) -> String {
 /// 单个积分包 → 明细条目（parse_credit_stats 与 fetch_credit_detail 共用口径）：
 /// 仅剩余 > 0 且未过期的包产生明细；无 expire_time 视为长期有效，
 /// 以 2100-01-01 哨兵时间戳 4102444800 参与排序/落盘，前端识别显示「长期有效」
-fn pack_to_detail(pack: &serde_json::Value, limit: f64, remaining: f64, now_ts: i64) -> Option<CreditPackDetail> {
+fn pack_to_detail(
+    pack: &serde_json::Value,
+    limit: f64,
+    remaining: f64,
+    now_ts: i64,
+) -> Option<CreditPackDetail> {
     if remaining <= 0.0 {
         return None;
     }
@@ -1131,8 +1181,14 @@ fn parse_credit_stats(packs: &[serde_json::Value], now_ts: i64) -> CreditStats {
         // ---- 会员套餐到期时间（不限积分包，扫描全部权益包）----
         // 实测（2026-09）：连续包月会员包 display_desc="会员 Lite 连续包月"、
         // group_name="会员积分"，end_time/expire_time=到期日，next_billing_time=下次扣款日。
-        let group_name = pack.get("group_name").and_then(|v| v.as_str()).unwrap_or("");
-        let display_desc = pack.get("display_desc").and_then(|v| v.as_str()).unwrap_or("");
+        let group_name = pack
+            .get("group_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let display_desc = pack
+            .get("display_desc")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if group_name.contains("会员") || display_desc.contains("会员") {
             let end = pack
                 .get("entitlement_base_info")
@@ -1188,9 +1244,7 @@ fn parse_credit_stats(packs: &[serde_json::Value], now_ts: i64) -> CreditStats {
             }
 
             // expire_time 在 pack 顶层，取最近的（仅统计仍有剩余且未过期的包）
-            let expire = pack
-                .get("expire_time")
-                .and_then(|v| v.as_i64());
+            let expire = pack.get("expire_time").and_then(|v| v.as_i64());
             if let Some(exp) = expire {
                 if exp > now_ts && remaining > 0.0 {
                     earliest_expire = Some(earliest_expire.map_or(exp, |e| e.min(exp)));
@@ -1227,7 +1281,11 @@ fn parse_credit_stats(packs: &[serde_json::Value], now_ts: i64) -> CreditStats {
     // 保留 2 位小数；结果为 0 时归一为 +0.0，避免序列化成 -0.0 导致前端显示 "-0"
     let r2 = |v: f64| {
         let r = (v * 100.0).round() / 100.0;
-        if r == 0.0 { 0.0 } else { r }
+        if r == 0.0 {
+            0.0
+        } else {
+            r
+        }
     };
     // 明细按到期时间升序（长期有效哨兵排最后）
     detail_packs.sort_by_key(|p| p.expire_time);
@@ -1249,7 +1307,10 @@ fn parse_credit_stats(packs: &[serde_json::Value], now_ts: i64) -> CreditStats {
 /// 仅返回剩余 > 0 且未过期的积分包，按过期时间升序。
 /// async 派发：内部走网络请求（最长 120s），同步命令跑主线程会冻住 UI。
 #[tauri::command(async)]
-pub fn fetch_credit_detail(state: State<AppState>, user_id: String) -> Result<CreditDetail, String> {
+pub fn fetch_credit_detail(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<CreditDetail, String> {
     let accounts = crate::vault::load_accounts(&state);
     let account = accounts
         .accounts
@@ -1293,7 +1354,11 @@ pub fn fetch_credit_detail(state: State<AppState>, user_id: String) -> Result<Cr
     // 保留 2 位小数；结果为 0 时归一为 +0.0，避免序列化成 -0.0 导致前端显示 "-0"
     let r2 = |v: f64| {
         let r = (v * 100.0).round() / 100.0;
-        if r == 0.0 { 0.0 } else { r }
+        if r == 0.0 {
+            0.0
+        } else {
+            r
+        }
     };
     let general = r2(general);
     let work = r2(work);
@@ -1319,7 +1384,8 @@ pub fn fetch_remaining_credits(state: State<AppState>, user_id: String) -> Resul
     let dev = resolve_device(&state, &user_id);
     let stats = calc_remaining_credits(jwt, &dev)?;
     // 写入缓存
-    let mut rc: RemainingCreditsFile = crate::store::docs::remaining_credits_load(&crate::store::db(&state.data_dir));
+    let mut rc: RemainingCreditsFile =
+        crate::store::docs::remaining_credits_load(&crate::store::db(&state.data_dir));
     rc.credits.insert(user_id.clone(), stats.total);
     rc.general.insert(user_id.clone(), stats.general);
     rc.work.insert(user_id.clone(), stats.work);
@@ -1381,17 +1447,21 @@ pub fn refresh_remaining_credits_impl(
     runtime: Option<&std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>,
 ) -> Result<usize, String> {
     let accounts = crate::vault::load_accounts(state);
-    let mut rc: RemainingCreditsFile = crate::store::docs::remaining_credits_load(&crate::store::db(&state.data_dir));
+    let mut rc: RemainingCreditsFile =
+        crate::store::docs::remaining_credits_load(&crate::store::db(&state.data_dir));
     // C4（审查）：本快照仅作解冻判定只读源（不持锁、不回写）；解冻回写改两阶段，
     // 落库前锁内重读最新表（见函数尾部），防查询窗口内他方写入的冷却条目被覆盖
-    let cd: AccountCooldownsFile = crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
+    let cd: AccountCooldownsFile =
+        crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
     let mut ok_count = 0usize;
     // (uid, 快照条目)：回写阶段仅移除与快照一致的条目，防扫描窗口内他方重写的新冷却被误清（见函数尾部）
     let mut thawed_uids: Vec<(String, crate::models::CooldownEntry)> = Vec::new();
     // issue #82 问题4-1：按账号保留 pack_earned_daily（uid → date → earned），
     // 供 credits_daily 快照写入逐账号维度；跨账号合并由 record_daily_snapshot 完成
-    let mut pack_earned_by_uid: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>> =
-        Default::default();
+    let mut pack_earned_by_uid: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, f64>,
+    > = Default::default();
     // issue #82 审查修复 C：本轮成功扫描的 uid 集合（Err 分支缺席），
     // 供今日快照区分「成功且无 earned」与「失败未见」，防误清上轮明细
     let mut synced_uids: std::collections::BTreeSet<String> = Default::default();
@@ -1489,7 +1559,13 @@ pub fn refresh_remaining_credits_impl(
     }
 
     // 记录每日积分快照（total / earned / consumed + 逐账号 earned 维度）
-    record_daily_snapshot(state, &rc, &pack_earned_by_uid, &synced_uids, &attempted_uids);
+    record_daily_snapshot(
+        state,
+        &rc,
+        &pack_earned_by_uid,
+        &synced_uids,
+        &attempted_uids,
+    );
 
     if !thawed_uids.is_empty() {
         // C4（审查）：解冻回写两阶段第二段——锁内重读最新表、仅移除本次解冻的
@@ -1530,13 +1606,18 @@ pub fn refresh_remaining_credits_impl(
 fn record_daily_snapshot(
     state: &AppState,
     rc: &RemainingCreditsFile,
-    pack_earned_by_uid: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+    pack_earned_by_uid: &std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, f64>,
+    >,
     synced_uids: &std::collections::BTreeSet<String>,
     attempted_uids: &std::collections::BTreeSet<String>,
 ) {
     // 逐账号 earned（uid → date → earned）展平为 date → uid → earned（供今日/历史 accounts 维度写入）
-    let mut pack_earned_by_date: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>> =
-        Default::default();
+    let mut pack_earned_by_date: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, f64>,
+    > = Default::default();
     for (uid, per_date) in pack_earned_by_uid {
         for (d, e) in per_date {
             pack_earned_by_date
@@ -1549,7 +1630,8 @@ fn record_daily_snapshot(
     let total: f64 = rc.credits.values().sum();
     let total = (total * 100.0).round() / 100.0;
 
-    let mut file: CreditsDailyFile = crate::store::docs::credits_daily_load(&crate::store::db(&state.data_dir));
+    let mut file: CreditsDailyFile =
+        crate::store::docs::credits_daily_load(&crate::store::db(&state.data_dir));
 
     // 昨日积分总数：取 today 之前最近一条快照
     let yesterday_total = file
@@ -1585,7 +1667,11 @@ fn record_daily_snapshot(
 
     let r2 = |v: f64| {
         let r = (v * 100.0).round() / 100.0;
-        if r == 0.0 { 0.0 } else { r }
+        if r == 0.0 {
+            0.0
+        } else {
+            r
+        }
     };
 
     // 今日逐账号维度：按本轮成功集合合并旧值（issue #82 审查修复 C——失败/无可见包的
@@ -1670,7 +1756,8 @@ fn record_daily_snapshot(
 /// 获取每日积分快照列表
 #[tauri::command]
 pub fn credits_daily_list(state: State<AppState>) -> Vec<CreditsDailySnapshot> {
-    let file: CreditsDailyFile = crate::store::docs::credits_daily_load(&crate::store::db(&state.data_dir));
+    let file: CreditsDailyFile =
+        crate::store::docs::credits_daily_load(&crate::store::db(&state.data_dir));
     file.snapshots
 }
 
@@ -1682,7 +1769,8 @@ pub fn cooldown_clear(state: State<AppState>, user_id: String) -> Result<(), Str
     let _g = crate::store::docs::ACCOUNT_COOLDOWNS_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let mut cd: AccountCooldownsFile = crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
+    let mut cd: AccountCooldownsFile =
+        crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
     if cd.cooldowns.remove(&user_id).is_some() {
         cd.updated_at = Some(fs_utils::now_iso());
         crate::store::docs::account_cooldowns_save(&crate::store::db(&state.data_dir), &cd)?;
@@ -1703,7 +1791,8 @@ pub fn cooldown_clear_all(
         let _g = crate::store::docs::ACCOUNT_COOLDOWNS_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let mut cd: AccountCooldownsFile = crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
+        let mut cd: AccountCooldownsFile =
+            crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
         let n = cd.cooldowns.len();
         if n > 0 {
             cd.cooldowns.clear();
@@ -1718,9 +1807,7 @@ pub fn cooldown_clear_all(
     // 与 WB/BuddyAi 池账号级冷却、两池模型级冷却均不在覆盖面，用户点「清除冷却」
     // 后 429 冷却的账号×模型对依然生效（只能等 TTL 最长 7 天或重启网关）
     let mem_count = {
-        let guard = runtime
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_ref() {
             Some(rt) => {
                 let mut n = rt.shared.pool.clear_cooldowns();
@@ -1849,13 +1936,15 @@ pub fn renew_jwt_preflight(state: State<AppState>, user_id: String) -> Result<()
 /// refresh 失败短冷却（D，60s）：同账号刷新失败后 60s 内直接拒绝重试，
 /// 消除重试风暴与 vault 写放大（app.log 实证 19s 内 4 连败 + 4 次全量加密写盘）。
 /// 进程内态即可：重启清零无害，冷却目的仅是限频。
-static REFRESH_COOLDOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static REFRESH_COOLDOWN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 const REFRESH_COOLDOWN_SECS: u64 = 60;
 /// 401 自愈并发去重窗：force 刷新成功后记录时刻，窗内同账号 force 直接复用 vault 现有 JWT
 const FORCE_REFRESH_DEDUP_SECS: u64 = 5;
-static LAST_SUCCESS_REFRESH: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static LAST_SUCCESS_REFRESH: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// 惰性刷新门阈值（优化 2）：JWT 剩余有效期超过 48h（且 refresh_token 未临近过期）
 /// 时不发 ExchangeToken。JWT 全量寿命约 13 天——把刷新压到最后 48h，每次刷新都是
@@ -1966,7 +2055,8 @@ pub fn refresh_jwt_impl(state: &AppState, user_id: &str, force: bool) -> Result<
             .unwrap_or_else(|e| e.into_inner())
             .get(user_id)
             .map(|t: &std::time::Instant| t.elapsed());
-        if matches!(recent, Some(e) if e < std::time::Duration::from_secs(FORCE_REFRESH_DEDUP_SECS)) {
+        if matches!(recent, Some(e) if e < std::time::Duration::from_secs(FORCE_REFRESH_DEDUP_SECS))
+        {
             if let Some(acct) = accounts
                 .accounts
                 .iter()
@@ -2183,11 +2273,8 @@ pub fn refresh_jwt_impl(state: &AppState, user_id: &str, force: bool) -> Result<
     // issue #76：按账号绑定设备匹配凭证做 DeviceProof（登录回写 device_map 后
     // 与登录设备同源）；伪设备条目/无本机凭证时内部回退首个凭证（历史行为）
     let bound_device = resolve_device(state, user_id).device_id;
-    let exchange = crate::commands::oauth::exchange_token_refresh(
-        state,
-        &refresh_token,
-        Some(&bound_device),
-    );
+    let exchange =
+        crate::commands::oauth::exchange_token_refresh(state, &refresh_token, Some(&bound_device));
     let (new_access_token, new_refresh_token, body) = match exchange {
         Ok(t) => t,
         Err(e) => {
@@ -2218,10 +2305,7 @@ pub fn refresh_jwt_impl(state: &AppState, user_id: &str, force: bool) -> Result<
     if let Some(ref new_uid) = new_info.user_id {
         if new_uid.as_str() != user_id {
             // 换发 token 归属他人：refresh_token 已不可信，立即置 invalid（F-78 批次 3）
-            let err = format!(
-                "刷新后 user_id 不匹配: 期望={}, 实际={}",
-                user_id, new_uid
-            );
+            let err = format!("刷新后 user_id 不匹配: 期望={}, 实际={}", user_id, new_uid);
             record_refresh_failure(state, user_id, true, &err);
             // D：异常 token 同样进入冷却
             REFRESH_COOLDOWN
@@ -2263,8 +2347,11 @@ pub fn refresh_jwt_impl(state: &AppState, user_id: &str, force: bool) -> Result<
         )
         .and_then(|v| v.as_i64());
         if let Some(exp) = rt_exp {
-            account.refresh_token_expires_at =
-                Some(if exp > 10_000_000_000 { exp / 1000 } else { exp });
+            account.refresh_token_expires_at = Some(if exp > 10_000_000_000 {
+                exp / 1000
+            } else {
+                exp
+            });
         } else if body.is_object() {
             let top_keys: Vec<&str> = body
                 .as_object()
@@ -2338,7 +2425,8 @@ pub fn refresh_jwt_impl(state: &AppState, user_id: &str, force: bool) -> Result<
         let _g = crate::store::docs::ACCOUNT_COOLDOWNS_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let mut cd: AccountCooldownsFile = crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
+        let mut cd: AccountCooldownsFile =
+            crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
         let removed = cd.cooldowns.remove(user_id);
         if removed.is_some() {
             cd.updated_at = Some(fs_utils::now_iso());
@@ -2349,7 +2437,10 @@ pub fn refresh_jwt_impl(state: &AppState, user_id: &str, force: bool) -> Result<
     if let Some(entry) = thaw_entry {
         fs_utils::app_log(
             &state.data_dir,
-            &format!("JWT 刷新成功自动解冻 [{}]（原冷却类型={}）", log_name, entry.error_type),
+            &format!(
+                "JWT 刷新成功自动解冻 [{}]（原冷却类型={}）",
+                log_name, entry.error_type
+            ),
         );
     }
 
@@ -2384,7 +2475,11 @@ pub fn renew_due_accounts_impl(state: &AppState) -> Result<serde_json::Value, St
         let Some(uid) = a.user_id.as_deref().filter(|s| !s.is_empty()) else {
             continue;
         };
-        let has_rt = a.refresh_token.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
+        let has_rt = a
+            .refresh_token
+            .as_ref()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
         if !has_rt {
             no_rt += 1; // 本机捕获/导入账号：无刷新前提（UI 已有「无 RT」徽标提示）
             continue;
@@ -2445,7 +2540,10 @@ fn record_refresh_failure(state: &AppState, user_id: &str, rejected: bool, err_m
         acct.updated_at = Some(fs_utils::now_iso());
         let (name, fails) = (acct.name.clone(), acct.refresh_token_fails);
         if let Err(e) = crate::vault::save_accounts(state, &mut accounts) {
-            fs_utils::app_log(&state.data_dir, &format!("refresh_token 失败计数写入失败: {e}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("refresh_token 失败计数写入失败: {e}"),
+            );
         }
         fs_utils::app_log(
             &state.data_dir,
@@ -2459,10 +2557,16 @@ fn record_refresh_failure(state: &AppState, user_id: &str, rejected: bool, err_m
     acct.refresh_token_fails = acct.refresh_token_fails.saturating_add(1);
     acct.refresh_token_invalid = true;
     acct.updated_at = Some(fs_utils::now_iso());
-    let (name, fails, invalid) =
-        (acct.name.clone(), acct.refresh_token_fails, acct.refresh_token_invalid);
+    let (name, fails, invalid) = (
+        acct.name.clone(),
+        acct.refresh_token_fails,
+        acct.refresh_token_invalid,
+    );
     if let Err(e) = crate::vault::save_accounts(state, &mut accounts) {
-        fs_utils::app_log(&state.data_dir, &format!("refresh_token 失败计数写入失败: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("refresh_token 失败计数写入失败: {e}"),
+        );
     }
     fs_utils::app_log(
         &state.data_dir,
@@ -2486,10 +2590,14 @@ fn record_refresh_failure(state: &AppState, user_id: &str, rejected: bool, err_m
 pub fn build_account_views(state: &AppState) -> Vec<AccountView> {
     let accounts = crate::vault::load_accounts(&state);
     let groups: GroupsFile = crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
-    let device_map: DeviceMap = crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
-    let credits: CreditsFile = crate::store::docs::credits_history_load(&crate::store::db(&state.data_dir));
-    let rc: RemainingCreditsFile = crate::store::docs::remaining_credits_load(&crate::store::db(&state.data_dir));
-    let cd: AccountCooldownsFile = crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
+    let device_map: DeviceMap =
+        crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
+    let credits: CreditsFile =
+        crate::store::docs::credits_history_load(&crate::store::db(&state.data_dir));
+    let rc: RemainingCreditsFile =
+        crate::store::docs::remaining_credits_load(&crate::store::db(&state.data_dir));
+    let cd: AccountCooldownsFile =
+        crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
     let pay: crate::commands::trae_apps::PayStatusFile =
         crate::store::docs::pay_status_load(&crate::store::db(&state.data_dir));
     let summary: CheckinSummary = crate::store::db(&state.data_dir).kv_get("checkin_summary");
@@ -2524,11 +2632,9 @@ pub fn build_account_views(state: &AppState) -> Vec<AccountView> {
 
     let now_ts = chrono::Local::now().timestamp();
     // 客户端快照 sidecar（profiles_trae/<uid>.meta.json）：保存时间 + 最近一次切换验证失败
-    let profiles_dir = crate::switcher::profile::profile_for(
-        crate::switcher::TargetApp::Trae,
-        &state.data_dir,
-    )
-    .profiles_dir;
+    let profiles_dir =
+        crate::switcher::profile::profile_for(crate::switcher::TargetApp::Trae, &state.data_dir)
+            .profiles_dir;
     let tag_map = crate::store::docs::account_tags_map(&crate::store::db(&state.data_dir));
     let mut out = Vec::new();
     for a in &accounts.accounts {
@@ -2577,7 +2683,11 @@ pub fn build_account_views(state: &AppState) -> Vec<AccountView> {
                 (
                     Some(entry.error_type.clone()),
                     Some(entry.until),
-                    if entry.reason.is_empty() { None } else { Some(entry.reason.clone()) },
+                    if entry.reason.is_empty() {
+                        None
+                    } else {
+                        Some(entry.reason.clone())
+                    },
                 )
             } else {
                 (None, None, None)
@@ -2591,11 +2701,7 @@ pub fn build_account_views(state: &AppState) -> Vec<AccountView> {
             .map(|s| !s.is_empty())
             .unwrap_or(false);
         // 自动刷新条件：有 refresh_token 且 JWT 24h 内过期或已过期
-        let need_refresh = has_rt
-            && info
-                .exp_hours
-                .map(|h| h <= 24.0)
-                .unwrap_or(true);
+        let need_refresh = has_rt && info.exp_hours.map(|h| h <= 24.0).unwrap_or(true);
         // JWT 归属一致性（issue #55）：user_id 与 JWT data.id 均非空且不同 → 警示。
         // user_id 为空时视图 uid 本就回退 JWT id（既有语义），不算 mismatch
         let raw_user_id = a.user_id.clone().unwrap_or_default();
@@ -2630,10 +2736,7 @@ pub fn build_account_views(state: &AppState) -> Vec<AccountView> {
             general_credits: rc.general.get(&uid).copied(),
             work_credits: rc.work.get(&uid).copied(),
             total_credits: rc.total_limit.get(&uid).copied(),
-            pay_identity: pay
-                .statuses
-                .get(&uid)
-                .map(|p| p.identity_str.clone()),
+            pay_identity: pay.statuses.get(&uid).map(|p| p.identity_str.clone()),
             membership_expire: rc.membership_expire.get(&uid).copied(),
             membership_next_billing: rc.membership_next_billing.get(&uid).copied(),
             // 积分包明细（无缓存为空数组 → 前端回退账号级汇总口径）
@@ -2818,17 +2921,32 @@ mod tests {
             .find(|a| a.name == "liu_1676")
             .expect("账号列表中未找到 liu_1676");
         let uid = target.user_id.clone().expect("liu_1676 无 user_id");
-        assert!(!target.jwt.trim().is_empty(), "liu_1676 JWT 为空（vault 被锁或未保存）");
+        assert!(
+            !target.jwt.trim().is_empty(),
+            "liu_1676 JWT 为空（vault 被锁或未保存）"
+        );
         let dev = resolve_device(&state, &uid);
         println!("uid = {}", uid);
-        println!("device_id = {} (device_map={})", dev.device_id, state.path("device_map.json").display());
+        println!(
+            "device_id = {} (device_map={})",
+            dev.device_id,
+            state.path("device_map.json").display()
+        );
         // 解码 JWT claims（不打印完整 token）：核对 user_id 是否串号、exp 判断时效
         let info = crate::jwt::parse(&target.jwt);
         println!("jwt.user_id = {:?}", info.user_id);
         println!("jwt.exp = {:?}", info.exp_timestamp);
         println!(
             "refresh_token = {}",
-            if target.refresh_token.as_deref().map_or(true, |s| s.is_empty()) { "无" } else { "有" }
+            if target
+                .refresh_token
+                .as_deref()
+                .map_or(true, |s| s.is_empty())
+            {
+                "无"
+            } else {
+                "有"
+            }
         );
         match query_ent_packs(&target.jwt, &dev) {
             Ok(list) => println!("RESULT: OK，{} 个积分包（旧 JWT 仍有效）", list.len()),
@@ -2918,7 +3036,11 @@ mod tests {
     #[test]
     fn test_lazy_refresh_needed_missing_exp_forces_refresh() {
         assert!(lazy_refresh_needed("not-a-jwt", Some(T0 + 96 * 3600), T0));
-        assert!(lazy_refresh_needed(&jwt_with_exp(None), Some(T0 + 96 * 3600), T0));
+        assert!(lazy_refresh_needed(
+            &jwt_with_exp(None),
+            Some(T0 + 96 * 3600),
+            T0
+        ));
     }
 
     /// JWT 已过期（exp - now 为负）：触发刷新
@@ -2942,8 +3064,8 @@ mod tests {
     // （无 rt / 已失效 / JWT 新鲜）；网络刷新成功路径不入单测（联调覆盖）。
     #[test]
     fn test_renew_due_accounts_skip_branches_and_counts() {
-        let dir = std::env::temp_dir()
-            .join(format!("aiwork_renew_orch_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aiwork_renew_orch_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(dir.join("data"));
         let state = crate::state::AppState {
             data_dir: dir,
@@ -2970,19 +3092,30 @@ mod tests {
         let mut f = AccountsFile {
             accounts: vec![
                 // JWT 剩余 7 天（>48h）且 rt 未临期 → 惰性门跳过
-                acc("fresh", Some("uid-fresh"), now + 7 * 24 * 3600, Some("rt-fresh"), false),
+                acc(
+                    "fresh",
+                    Some("uid-fresh"),
+                    now + 7 * 24 * 3600,
+                    Some("rt-fresh"),
+                    false,
+                ),
                 // JWT 已过期但无 refresh_token → 无法刷新，计 no_refresh_token
                 acc("nort", Some("uid-nort"), now - 3600, None, false),
                 // 已判失效 → 刷新前拦截，计 skipped 并出明细（不发网络请求）
-                acc("invalid", Some("uid-invalid"), now - 3600, Some("rt-invalid"), true),
+                acc(
+                    "invalid",
+                    Some("uid-invalid"),
+                    now - 3600,
+                    Some("rt-invalid"),
+                    true,
+                ),
                 // 无 user_id → 无法定位设备/刷新，编排层直接忽略
                 acc("nouid", None, now - 3600, Some("rt-nouid"), false),
             ],
         };
         crate::vault::save_accounts(&state, &mut f).unwrap();
 
-        let v =
-            serde_json::to_value(renew_due_accounts_impl(&state).unwrap()).unwrap();
+        let v = serde_json::to_value(renew_due_accounts_impl(&state).unwrap()).unwrap();
         assert_eq!(v["refreshed"], 0, "三种可离线分支均不应调用 ExchangeToken");
         assert_eq!(v["skipped"], 2, "新鲜账号 + 已失效账号计入 skipped");
         assert_eq!(v["no_refresh_token"], 1, "无 rt 账号单列计数");

@@ -24,11 +24,7 @@ use super::routes::Protocol;
 /// 跨池移交落 [SCHED] 行（逐请求口径，对齐落池日志先例）。
 /// 在移交发起点调用（目标池执行前）；若目标池执行仍耗尽，该 [SCHED] 行不撤销，
 /// 后续结果见落池日志
-fn log_cross_pool(
-    state: &std::sync::Arc<super::ApiSharedState>,
-    from: &str,
-    to: &PoolCandidate,
-) {
+fn log_cross_pool(state: &std::sync::Arc<super::ApiSharedState>, from: &str, to: &PoolCandidate) {
     state.logger.log_sched_event(&format!(
         "cross_pool_retry: from={} to={} model={}（池内耗尽移交发起）",
         from,
@@ -45,7 +41,11 @@ fn prepare_wb_body(
 ) -> Vec<u8> {
     let explicit = serde_json::from_slice::<serde_json::Value>(body_vec)
         .ok()
-        .and_then(|v| v.get("reasoning_effort").and_then(|x| x.as_str()).map(|_| ()))
+        .and_then(|v| {
+            v.get("reasoning_effort")
+                .and_then(|x| x.as_str())
+                .map(|_| ())
+        })
         .is_some();
     let hint = super::routes::effective_effort_hint(shared, head.effort_hint.clone(), explicit);
     super::routes::apply_effort_hint(body_vec.to_vec(), hint)

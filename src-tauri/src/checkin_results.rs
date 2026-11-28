@@ -8,7 +8,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-
 /// 历史数据保留天数（超出部分读写时裁剪）
 pub const RETENTION_DAYS: i64 = 90;
 
@@ -90,10 +89,7 @@ static RECORD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// 跨进程互斥（审查修复）：GUI 与 schtasks CLI 双进程并发落库同此丢行问题，
 /// 命名互斥体串行化（对齐 wb_common/credits 锁语义）；抢锁失败降级仅进程内锁
 /// 继续写（SQLite 单事务写丢失窗口极小，落日志可查）
-pub fn record_today(
-    data_dir: &Path,
-    entries: impl IntoIterator<Item = (String, String, String)>,
-) {
+pub fn record_today(data_dir: &Path, entries: impl IntoIterator<Item = (String, String, String)>) {
     let _g = RECORD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _cross = match crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(
         data_dir,
@@ -172,10 +168,13 @@ mod tests {
         let mut f = ResultsFile::default();
         let today = today_key();
         // 第 0 轮：u1 成功、u2 失败
-        f.record_day(&today, [
-            ("u1".into(), "账号1".into(), "success".into()),
-            ("u2".into(), "账号2".into(), "fail".into()),
-        ]);
+        f.record_day(
+            &today,
+            [
+                ("u1".into(), "账号1".into(), "success".into()),
+                ("u2".into(), "账号2".into(), "fail".into()),
+            ],
+        );
         // 重试轮：u2 转为成功（同 uid 以最后一次为准）
         f.record_day(&today, [("u2".into(), "账号2".into(), "success".into())]);
         let day = f.days.get(&today).unwrap();
@@ -222,7 +221,10 @@ mod tests {
     fn results_file_roundtrip() {
         let dir = std::env::temp_dir().join(format!("twa_checkin_results_{}", std::process::id()));
         let mut f = ResultsFile::default();
-        f.record_day(&today_key(), [("u1".into(), "账号1".into(), "already".into())]);
+        f.record_day(
+            &today_key(),
+            [("u1".into(), "账号1".into(), "already".into())],
+        );
         save(&dir, &f);
         let loaded = load(&dir);
         let day = loaded.days.get(&today_key()).expect("应能读回当日数据");

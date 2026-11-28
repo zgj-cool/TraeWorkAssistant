@@ -233,7 +233,11 @@ fn read_current_uid(state: &State<AppState>) -> Option<String> {
     let path = profiles_root(state).join("current_account.txt");
     let raw = std::fs::read_to_string(path).ok()?;
     let uid = raw.trim().trim_start_matches('\u{feff}').trim().to_string();
-    if uid.is_empty() { None } else { Some(uid) }
+    if uid.is_empty() {
+        None
+    } else {
+        Some(uid)
+    }
 }
 
 /// 豆包账号合并视图：账号池 ∪ 快照槽目录，标注当前账号。
@@ -252,7 +256,11 @@ pub fn doubao_accounts_list(state: State<AppState>) -> Result<Vec<DoubaoAccountV
         .iter()
         .map(|a| DoubaoAccountView {
             user_id: a.user_id.clone(),
-            name: if a.name.is_empty() { a.user_id.clone() } else { a.name.clone() },
+            name: if a.name.is_empty() {
+                a.user_id.clone()
+            } else {
+                a.name.clone()
+            },
             note: a.note.clone(),
             group_id: a.group_id.clone(),
             has_snapshot: false,
@@ -260,7 +268,11 @@ pub fn doubao_accounts_list(state: State<AppState>) -> Result<Vec<DoubaoAccountV
             file_count: 0,
             last_modified: String::new(),
             is_current: current.as_deref() == Some(a.user_id.as_str()),
-            added_at: if a.added_at.is_empty() { None } else { Some(a.added_at.clone()) },
+            added_at: if a.added_at.is_empty() {
+                None
+            } else {
+                Some(a.added_at.clone())
+            },
             session_state: session_state_of(a),
             // 审查 P1：凭证等同密码，列表全程掩码展示；完整值走 doubao_account_get_credential 按需获取
             session_id: a.session_id.as_deref().map(fs_utils::mask_secret),
@@ -310,7 +322,9 @@ pub fn doubao_accounts_list(state: State<AppState>) -> Result<Vec<DoubaoAccountV
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| {
-                    let dt = chrono::DateTime::<chrono::Local>::from(std::time::SystemTime::UNIX_EPOCH + d);
+                    let dt = chrono::DateTime::<chrono::Local>::from(
+                        std::time::SystemTime::UNIX_EPOCH + d,
+                    );
                     dt.format("%Y-%m-%d %H:%M:%S").to_string()
                 })
                 .unwrap_or_default();
@@ -329,7 +343,8 @@ pub fn doubao_accounts_list(state: State<AppState>) -> Result<Vec<DoubaoAccountV
                     size_bytes,
                     file_count,
                     last_modified,
-                    is_current: current.as_deref() == Some(entry.file_name().to_string_lossy().as_ref()),
+                    is_current: current.as_deref()
+                        == Some(entry.file_name().to_string_lossy().as_ref()),
                     added_at: None,
                     session_state: "none".to_string(),
                     session_id: None,
@@ -382,7 +397,10 @@ pub fn doubao_account_save(
     fs_utils::ensure_uid_safe(&user_id)?;
     let group_norm = group_id.map(|g| g.trim().to_string());
     // 读-改-写互斥：罩住 load→改→save 段，防命令/巡检/保活线程旧副本整文档覆盖
-    let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .doubao_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_pool(&state);
     if let Some(acc) = pool.accounts.iter_mut().find(|a| a.user_id == user_id) {
         if let Some(n) = name {
@@ -396,7 +414,10 @@ pub fn doubao_account_save(
         }
     } else {
         pool.accounts.push(DoubaoAccount {
-            name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| user_id.clone()),
+            name: name
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| user_id.clone()),
             note: note.map(|n| n.trim().to_string()).unwrap_or_default(),
             group_id: group_norm,
             user_id,
@@ -429,7 +450,10 @@ pub fn doubao_account_remove(state: State<AppState>, user_id: String) -> Result<
     // uid 是快照槽/备份目录名的唯一键，入口先做防路径注入校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     // 读-改-写互斥：罩住 load→retain→save 段，防旧副本整文档覆盖复活已删账号
-    let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .doubao_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_pool(&state);
     let before = pool.accounts.len();
     pool.accounts.retain(|a| a.user_id != user_id);
@@ -457,11 +481,12 @@ pub fn doubao_detect_uid(state: State<AppState>) -> Result<Option<String>, Strin
     // leveldb client_device_info 只在客户端启动时重写——若其 currentLaunchTime
     // 早于最近一次切换，说明切换后客户端尚未重启（或手动重登未重启），此时
     // leveldb/抓包/Local State 全部只能反映切换前的旧会话，直接采信切换标记。
-    let switched_at_ms = std::fs::read_to_string(profiles_root(&state).join("current_account.meta.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("switchedAtMs").and_then(serde_json::Value::as_i64))
-        .unwrap_or(0);
+    let switched_at_ms =
+        std::fs::read_to_string(profiles_root(&state).join("current_account.meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("switchedAtMs").and_then(serde_json::Value::as_i64))
+            .unwrap_or(0);
     let ls_probe = crate::tasks::doubao_chats::detect_uid(&state);
     let ls_uid = ls_probe
         .get("user_id")
@@ -470,7 +495,10 @@ pub fn doubao_detect_uid(state: State<AppState>) -> Result<Option<String>, Strin
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     // currentLaunchTime 为 epoch ms（与抓包 captured_at 秒级比较处同口径）；非 epoch ms 视为不可比
-    let ls_ts_ms = ls_probe.get("launch_ts_ms").and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let ls_ts_ms = ls_probe
+        .get("launch_ts_ms")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
     let ls_ts_valid = ls_ts_ms >= 1_000_000_000_000;
     let switch_fresher = switched_at_ms > 0 && (!ls_ts_valid || switched_at_ms > ls_ts_ms);
     if switch_fresher {
@@ -536,7 +564,10 @@ fn analyze_login_sessions(user_data: &std::path::Path) -> LoginSessionAnalysis {
     let mut any_err = false;
     let mut total_cookies = 0i64;
     for p in profiles {
-        let name = p.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let name = p
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?");
         let err = p
             .get("error")
             .and_then(serde_json::Value::as_str)
@@ -668,7 +699,11 @@ pub(crate) fn probe_slot_session_alive(
         main_slot
     } else {
         let bak = profiles.join(format!("{user_id}.bak"));
-        if bak.exists() { bak } else { return Ok(()); } // 无快照 → 交给桥报「无快照」
+        if bak.exists() {
+            bak
+        } else {
+            return Ok(());
+        } // 无快照 → 交给桥报「无快照」
     };
     if probe_user_data_session_raw(&slot, user_id) == "expired" {
         Err(format!(
@@ -705,7 +740,10 @@ pub(crate) fn probe_live_session_alive(user_id: &str) -> Result<(), String> {
 /// 返回 Err(原因) = 确认无登录会话/游客态；Ok(()) = 放行（含检测不可用 fail-open）。
 pub(crate) fn ensure_live_has_login_session() -> Result<(), String> {
     let Some(dir) = doubao_live_user_data_dir() else {
-        return Err("未找到豆包客户端数据目录（%LOCALAPPDATA%\\Doubao\\User Data），请先安装并登录豆包".to_string());
+        return Err(
+            "未找到豆包客户端数据目录（%LOCALAPPDATA%\\Doubao\\User Data），请先安装并登录豆包"
+                .to_string(),
+        );
     };
     match analyze_login_sessions(&dir) {
         LoginSessionAnalysis::LoggedIn => Ok(()),
@@ -753,8 +791,8 @@ pub(crate) fn read_captured_credentials(data_dir: &std::path::Path) -> serde_jso
 /// 来源①：从 User Data/Local State 的 profile.info_cache 取最近活跃 Profile 的 saman.user_id。
 /// 文件缺失/无 saman 块/解析失败返回 Ok(None)。
 fn detect_uid_from_local_state() -> Result<Option<String>, String> {
-    let localappdata =
-        std::env::var("LOCALAPPDATA").map_err(|e| format!("读取 LOCALAPPDATA 环境变量失败: {e}"))?;
+    let localappdata = std::env::var("LOCALAPPDATA")
+        .map_err(|e| format!("读取 LOCALAPPDATA 环境变量失败: {e}"))?;
     let path = PathBuf::from(localappdata)
         .join("Doubao")
         .join("User Data")
@@ -830,12 +868,16 @@ fn pick_uid_from_info_cache(v: &serde_json::Value) -> Option<String> {
 
 /// 从 public_config.json 全树递归收集 uid 候选并择优。文件缺失/解析失败返回 Ok(None)。
 fn detect_uid_from_public_config() -> Result<Option<String>, String> {
-    let appdata = std::env::var("APPDATA").map_err(|e| format!("读取 APPDATA 环境变量失败: {e}"))?;
-    let path = PathBuf::from(appdata).join("Doubao").join("public_config.json");
+    let appdata =
+        std::env::var("APPDATA").map_err(|e| format!("读取 APPDATA 环境变量失败: {e}"))?;
+    let path = PathBuf::from(appdata)
+        .join("Doubao")
+        .join("public_config.json");
     if !path.exists() {
         return Ok(None);
     }
-    let raw = std::fs::read_to_string(&path).map_err(|e| format!("读取 public_config.json 失败: {e}"))?;
+    let raw =
+        std::fs::read_to_string(&path).map_err(|e| format!("读取 public_config.json 失败: {e}"))?;
     let v: serde_json::Value = match serde_json::from_str(&raw) {
         Ok(v) => v,
         Err(e) => {
@@ -869,7 +911,11 @@ struct UidCandidate {
 const UID_KEYS: [&str; 3] = ["user_id", "uid", "user_id_str"];
 const UID_MAX_DEPTH: usize = 12;
 
-fn collect_uid_candidates(v: &serde_json::Value, in_current_user: bool, out: &mut Vec<UidCandidate>) {
+fn collect_uid_candidates(
+    v: &serde_json::Value,
+    in_current_user: bool,
+    out: &mut Vec<UidCandidate>,
+) {
     collect_uid_candidates_impl(v, in_current_user, 0, out);
 }
 
@@ -888,13 +934,19 @@ fn collect_uid_candidates_impl(
             let uid_val = UID_KEYS.iter().find_map(|k| map.get(*k));
             if let Some(uid_val) = uid_val {
                 if let Some(uid) = value_to_uid(uid_val) {
-                    let action_time = map
-                        .get("user_action_time")
-                        .and_then(|t| t.as_i64().or_else(|| t.as_str().and_then(|s| s.parse().ok())));
+                    let action_time = map.get("user_action_time").and_then(|t| {
+                        t.as_i64()
+                            .or_else(|| t.as_str().and_then(|s| s.parse().ok()))
+                    });
                     let numeric = matches!(uid_val, serde_json::Value::Number(_))
                         || uid.chars().all(|c| c.is_ascii_digit());
                     if !out.iter().any(|c| c.user_id == uid) {
-                        out.push(UidCandidate { user_id: uid, numeric, from_current_user: in_current_user, action_time });
+                        out.push(UidCandidate {
+                            user_id: uid,
+                            numeric,
+                            from_current_user: in_current_user,
+                            action_time,
+                        });
                     }
                 }
             }
@@ -963,12 +1015,21 @@ pub fn doubao_keepalive_run(app: AppHandle, state: State<AppState>) -> Result<()
             crate::switcher::run_action(args, &sink)
         }));
         let ok = matches!(&result, Ok(Ok(_)));
-        super::switch::finish_action_thread(&app2, "keepalive-done", &data_dir, result, serde_json::Value::Null);
+        super::switch::finish_action_thread(
+            &app2,
+            "keepalive-done",
+            &data_dir,
+            result,
+            serde_json::Value::Null,
+        );
         if ok {
             // 记录池级保活时间戳 + 运维历史（写入失败不影响保活结果；SQLite 化 P3 经 store）
             // 读-改-写互斥：后台线程写点持池锁，块作用域缩短临界区
             {
-                let _guard = st2.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+                let _guard = st2
+                    .doubao_pool_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let mut pool = load_pool(&st2);
                 pool.last_keepalive_at = Some(fs_utils::now_ts());
                 let _ = save_pool(&st2, &pool);
@@ -994,7 +1055,10 @@ pub fn doubao_keepalive_run(app: AppHandle, state: State<AppState>) -> Result<()
 
 /// 查询账号会员额度（Rust 直调 tasks::doubao_quota，网络请求可达数秒，async 派发避免阻塞 UI）
 #[tauri::command(async)]
-pub fn doubao_quota_fetch(state: State<AppState>, user_id: String) -> Result<serde_json::Value, String> {
+pub fn doubao_quota_fetch(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<serde_json::Value, String> {
     // uid 作为额度缓存/运维历史的账号键，入口先做防注入校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     let url = state
@@ -1036,7 +1100,11 @@ pub fn doubao_quota_fetch(state: State<AppState>, user_id: String) -> Result<ser
 /// 把额度查询解析结果回写账号池（quota_level/expire/summary/checked_at）。
 /// level 为空 = 免费或未识别，仍记录 checked_at，前端据此显示「免费」标识。
 /// 成功时返回一句话摘要（供运维历史事件复用）。
-fn update_quota_cache(state: &State<AppState>, uid: &str, parsed: &serde_json::Value) -> Result<Option<String>, String> {
+fn update_quota_cache(
+    state: &State<AppState>,
+    uid: &str,
+    parsed: &serde_json::Value,
+) -> Result<Option<String>, String> {
     // detail 只读探针（2026-10-28 解耦）：顺手回写累计获得额度/签到状态快照——
     // 额度数值与签到动作无关，会话有效即可查。探针失败不影响本函数主流程。
     // 审查修复（2026-10-28）：探针含网络调用，必须在锁外执行——
@@ -1051,11 +1119,20 @@ fn update_quota_cache(state: &State<AppState>, uid: &str, parsed: &serde_json::V
             .and_then(|a| a.session_id.clone().map(|sid| (sid, a.sid_guard.clone())))
             .and_then(|(sid, sg)| {
                 let agent = crate::tasks::http_agent(8);
-                crate::tasks::doubao_checkin::detail_probe(&agent, &state.data_dir, &sid, sg.as_deref(), None)
+                crate::tasks::doubao_checkin::detail_probe(
+                    &agent,
+                    &state.data_dir,
+                    &sid,
+                    sg.as_deref(),
+                    None,
+                )
             })
     };
     // 读-改-写互斥：罩住 load→改→save 段，防旧副本整文档覆盖
-    let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .doubao_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_pool(state);
     let Some(acc) = pool.accounts.iter_mut().find(|a| a.user_id == uid) else {
         // 未入池账号（仅快照）不缓存额度；入池后首次查询即可
@@ -1120,7 +1197,9 @@ fn append_history(state: &AppState, event: serde_json::Value) {
 #[tauri::command]
 pub fn doubao_history(state: State<AppState>) -> Result<Vec<serde_json::Value>, String> {
     // SQLite 化（P3）：doubao_health_events 表
-    Ok(crate::store::docs::doubao_health_load(&crate::store::db(&state.data_dir)))
+    Ok(crate::store::docs::doubao_health_load(&crate::store::db(
+        &state.data_dir,
+    )))
 }
 
 /// 从额度解析结果提取窗口数组（A2 趋势图数据点）
@@ -1158,7 +1237,9 @@ pub struct DoubaoCapturedCredential {
 }
 
 #[tauri::command]
-pub fn doubao_captured_credential(state: State<AppState>) -> Result<Option<DoubaoCapturedCredential>, String> {
+pub fn doubao_captured_credential(
+    state: State<AppState>,
+) -> Result<Option<DoubaoCapturedCredential>, String> {
     // 凭证收敛（P1-7）：vault 优先，回退旧明文 kv
     let v = read_captured_credentials(&state.data_dir);
     if v.is_null() {
@@ -1215,7 +1296,9 @@ fn apply_credential(
     // 仅快照、未入池的账号（PS 桥自动备份产生）允许直接补凭证：手动路径自动入池
     if !pool.accounts.iter().any(|a| a.user_id == user_id) {
         if !auto_create {
-            return Err(format!("账号 {user_id} 未入池，跳过代理回写（不自动创建账号）"));
+            return Err(format!(
+                "账号 {user_id} 未入池，跳过代理回写（不自动创建账号）"
+            ));
         }
         pool.accounts.push(DoubaoAccount {
             name: user_id.to_string(),
@@ -1247,8 +1330,12 @@ fn apply_credential(
         .iter_mut()
         .find(|a| a.user_id == user_id)
         .ok_or_else(|| format!("账号 {user_id} 入池失败"))?;
-    acc.session_id = session_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    acc.sid_guard = sid_guard.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    acc.session_id = session_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    acc.sid_guard = sid_guard
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     if let Some(t) = ttwid {
         acc.ttwid = Some(t.trim().to_string()).filter(|s| !s.is_empty());
     }
@@ -1275,9 +1362,21 @@ pub fn doubao_account_set_credential(
     ttwid: Option<String>,
 ) -> Result<(), String> {
     // 读-改-写互斥：罩住 load→apply_credential（内含 save）段，防旧副本整文档覆盖
-    let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .doubao_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_pool(&state);
-    apply_credential(&state, &mut pool, user_id.trim(), session_id, sid_guard, ttwid, "manual", true)
+    apply_credential(
+        &state,
+        &mut pool,
+        user_id.trim(),
+        session_id,
+        sid_guard,
+        ttwid,
+        "manual",
+        true,
+    )
 }
 
 /// 按 UserID 查询单账号完整会话凭证（session_id/sid_guard/ttwid）。
@@ -1343,7 +1442,10 @@ pub fn doubao_credential_auto_apply(state: State<AppState>) -> Result<Option<Str
         .to_string();
 
     // 读-改-写互斥：罩住 load→幂等检查→apply_credential（内含 save）段，防旧副本整文档覆盖
-    let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .doubao_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_pool(&state);
     // 目标账号 = 抓包文件自带的 uid（代理 MITM 层用该请求 Cookie 里的 multi_sids
     // 按 **同一条 sessionid** 匹配出的主人）——凭证与归属天然自洽，不允许跨来源拼装。
@@ -1354,7 +1456,10 @@ pub fn doubao_credential_auto_apply(state: State<AppState>) -> Result<Option<Str
     let uid = read_captured_uid(&state).unwrap_or_default();
     if uid.is_empty() {
         // 抓包未识别出 uid（无 multi_sids cookie 等）：无法可靠归属，不回写
-        fs_utils::app_log(&state.data_dir, "代理凭证自动回写跳过：抓包文件未携带 uid，无法可靠归属账号");
+        fs_utils::app_log(
+            &state.data_dir,
+            "代理凭证自动回写跳过：抓包文件未携带 uid，无法可靠归属账号",
+        );
         return Ok(None);
     }
     // 只回写已入池账号，绝不自动建号（新账号一律走「保存当前登录态」手动收录）
@@ -1375,7 +1480,16 @@ pub fn doubao_credential_auto_apply(state: State<AppState>) -> Result<Option<Str
         }
     }
     let ttwid_opt = if ttwid.is_empty() { None } else { Some(ttwid) };
-    apply_credential(&state, &mut pool, &uid, Some(session_id), Some(sid_guard), ttwid_opt, "proxy", false)?;
+    apply_credential(
+        &state,
+        &mut pool,
+        &uid,
+        Some(session_id),
+        Some(sid_guard),
+        ttwid_opt,
+        "proxy",
+        false,
+    )?;
     Ok(Some(format!("{uid}（{captured_at} 抓到）")))
 }
 
@@ -1435,7 +1549,10 @@ fn extract_hhmm(text: &str) -> String {
 /// schtasks /Create 失败的统一处理：记入 app_log（注册失败原本无任何痕迹）并转译常见错误。
 fn schtasks_create_failure(state: &State<AppState>, task: &str, stderr: &str) -> String {
     let detail = stderr.trim();
-    fs_utils::app_log(&state.data_dir, &format!("计划任务 {task} 注册失败: {detail}"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("计划任务 {task} 注册失败: {detail}"),
+    );
     let is_access_denied = detail.contains("Access is denied")
         || detail.contains("ERROR: Access is denied")
         || detail.contains("拒绝访问")
@@ -1473,7 +1590,10 @@ pub fn doubao_renew_task_register(state: State<AppState>, time: String) -> Resul
         return Err(schtasks_create_failure(&state, "豆包续期", &stderr));
     }
     crate::commands::misc::enable_task_wakeup_settings(crate::commands::misc::DOUBAO_TASK_NAME);
-    fs_utils::app_log(&state.data_dir, &format!("豆包续期定时任务已注册: {time}（直调主 exe）"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("豆包续期定时任务已注册: {time}（直调主 exe）"),
+    );
     Ok(())
 }
 
@@ -1535,8 +1655,13 @@ pub fn doubao_quota_task_register(state: State<AppState>, time: String) -> Resul
     if !ok {
         return Err(schtasks_create_failure(&state, "额度巡检", &stderr));
     }
-    crate::commands::misc::enable_task_wakeup_settings(crate::commands::misc::DOUBAO_QUOTA_TASK_NAME);
-    fs_utils::app_log(&state.data_dir, &format!("豆包额度巡检定时任务已注册: {time}（直调主 exe）"));
+    crate::commands::misc::enable_task_wakeup_settings(
+        crate::commands::misc::DOUBAO_QUOTA_TASK_NAME,
+    );
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("豆包额度巡检定时任务已注册: {time}（直调主 exe）"),
+    );
     Ok(())
 }
 
@@ -1583,7 +1708,11 @@ pub fn doubao_checkin_run(
     state: State<AppState>,
     user_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let uid = user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let uid = user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let state = state.inner().clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -1593,7 +1722,8 @@ pub fn doubao_checkin_run(
         };
         let _ = tx.send(r);
     });
-    rx.recv().unwrap_or_else(|_| Err("签到线程异常退出".to_string()))
+    rx.recv()
+        .unwrap_or_else(|_| Err("签到线程异常退出".to_string()))
 }
 
 /// 额度看板统计（需求④，参考 Trae 积分看板）：账号数 / 总额度 / 今日新增额度 / 趋势
@@ -1756,7 +1886,9 @@ pub fn doubao_checkin_task_register(state: State<AppState>, time: String) -> Res
     if !ok {
         return Err(schtasks_create_failure(&state, "每日签到", &stderr));
     }
-    crate::commands::misc::enable_task_wakeup_settings(crate::commands::misc::DOUBAO_CHECKIN_TASK_NAME);
+    crate::commands::misc::enable_task_wakeup_settings(
+        crate::commands::misc::DOUBAO_CHECKIN_TASK_NAME,
+    );
     // 单一时刻源（2026-10-31 修复）：Windows 计划任务注册成功后同步 settings.doubao_checkin_hhmm，
     // 否则应用内调度（默认 09:15）与计划任务（用户自定，如 15:00）双轨时刻漂移——
     // 前端「每日任务」输入框读 settings、徽标读 schtasks，会出现 09:15/15:00 各说各话
@@ -1779,10 +1911,16 @@ pub fn doubao_checkin_task_register(state: State<AppState>, time: String) -> Res
             }
             Ok::<_, String>(changed)
         }) {
-            fs_utils::app_log(&state.data_dir, &format!("签到时刻写入设置失败（计划任务已注册）: {e}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("签到时刻写入设置失败（计划任务已注册）: {e}"),
+            );
         }
     }
-    fs_utils::app_log(&state.data_dir, &format!("豆包每日签到定时任务已注册: {time}（直调主 exe）"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("豆包每日签到定时任务已注册: {time}（直调主 exe）"),
+    );
     Ok(())
 }
 
@@ -1866,7 +2004,10 @@ pub fn doubao_open_as_account(
     //（防止未登录态污染账号快照）
     let expected_uid = detect_guard_uid_strict(&state);
 
-    fs_utils::app_log(&state.data_dir, &format!("一键以账号打开豆包: user_id={uid}"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("一键以账号打开豆包: user_id={uid}"),
+    );
 
     let args = crate::switcher::RunArgs {
         action: crate::switcher::Action::Switch,
@@ -1888,7 +2029,13 @@ pub fn doubao_open_as_account(
             let sink = crate::switcher::TauriSink::new(&app2, "switch-progress", &data_dir);
             crate::switcher::run_action(args, &sink)
         }));
-        super::switch::finish_action_thread(&app2, "switch-done", &data_dir, result, serde_json::Value::Null);
+        super::switch::finish_action_thread(
+            &app2,
+            "switch-done",
+            &data_dir,
+            result,
+            serde_json::Value::Null,
+        );
     });
     Ok(())
 }
@@ -1905,7 +2052,10 @@ pub struct DoubaoSnapshotMeta {
 }
 
 #[tauri::command]
-pub fn doubao_snapshot_meta(state: State<AppState>, user_id: String) -> Result<Option<DoubaoSnapshotMeta>, String> {
+pub fn doubao_snapshot_meta(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<Option<DoubaoSnapshotMeta>, String> {
     // uid 直接拼进快照槽路径，先做防路径注入校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     let slot = profiles_root(&state).join(user_id.trim());
@@ -1944,7 +2094,10 @@ pub fn doubao_snapshot_meta(state: State<AppState>, user_id: String) -> Result<O
             .map(|s| s.to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or(chromium_version),
-        include_idb: v.get("includeIndexedDB").and_then(|b| b.as_bool()).unwrap_or(false),
+        include_idb: v
+            .get("includeIndexedDB")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
     }))
 }
 
@@ -1961,7 +2114,11 @@ fn doubao_user_data_dir() -> PathBuf {
 
 /// 对话数据备份根目录：data/doubao_chats/<uid>/
 fn chat_backup_dir(state: &State<AppState>, user_id: &str) -> PathBuf {
-    state.data_dir.join("data").join("doubao_chats").join(user_id)
+    state
+        .data_dir
+        .join("data")
+        .join("doubao_chats")
+        .join(user_id)
 }
 
 /// 收集 User Data 下各 Chromium Profile 的豆包对话相关目录（IndexedDB 子集 + DoubaoStorage）。
@@ -2002,12 +2159,17 @@ fn chat_source_dirs(user_data: &std::path::Path) -> Vec<(String, PathBuf)> {
 /// 备份当前豆包本地对话数据（自动先关闭豆包：leveldb 运行中复制易损坏）。
 /// 覆盖式备份（保留最新一份），结果 {ok, files, path}。
 #[tauri::command(async)]
-pub fn doubao_chatdata_backup(state: State<AppState>, user_id: String) -> Result<serde_json::Value, String> {
+pub fn doubao_chatdata_backup(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<serde_json::Value, String> {
     // uid 直接拼进备份根目录且本命令会整目录删除（remove_dir_all），必须先校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     let user_data = doubao_user_data_dir();
     if !user_data.is_dir() {
-        return Err("未找到豆包数据目录（%LOCALAPPDATA%\\Doubao\\User Data），请先安装并登录豆包".into());
+        return Err(
+            "未找到豆包数据目录（%LOCALAPPDATA%\\Doubao\\User Data），请先安装并登录豆包".into(),
+        );
     }
     let sources = chat_source_dirs(&user_data);
     if sources.is_empty() {
@@ -2032,18 +2194,30 @@ pub fn doubao_chatdata_backup(state: State<AppState>, user_id: String) -> Result
         "schemaVersion": 1, "user_id": user_id, "files": files,
         "backedAt": fs_utils::now_ts(),
     });
-    let _ = std::fs::write(dest_root.join("chat_backup_meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default());
-    fs_utils::app_log(&state.data_dir, &format!("doubao: 对话数据已备份 {user_id}（{files} 文件）"));
-    append_history(&state, serde_json::json!({
-        "ts": fs_utils::now_ts(), "kind": "chats", "ok": true,
-        "uid": user_id, "summary": format!("对话数据备份 {files} 文件"), "source": "app",
-    }));
+    let _ = std::fs::write(
+        dest_root.join("chat_backup_meta.json"),
+        serde_json::to_string_pretty(&meta).unwrap_or_default(),
+    );
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("doubao: 对话数据已备份 {user_id}（{files} 文件）"),
+    );
+    append_history(
+        &state,
+        serde_json::json!({
+            "ts": fs_utils::now_ts(), "kind": "chats", "ok": true,
+            "uid": user_id, "summary": format!("对话数据备份 {files} 文件"), "source": "app",
+        }),
+    );
     Ok(serde_json::json!({ "ok": true, "files": files, "path": dest_root.display().to_string() }))
 }
 
 /// 恢复对话数据备份到豆包 User Data（自动先关闭豆包）。
 #[tauri::command(async)]
-pub fn doubao_chatdata_restore(state: State<AppState>, user_id: String) -> Result<serde_json::Value, String> {
+pub fn doubao_chatdata_restore(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<serde_json::Value, String> {
     // uid 直接拼进备份目录路径，先做防路径注入校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     let backup = chat_backup_dir(&state, &user_id);
@@ -2053,9 +2227,14 @@ pub fn doubao_chatdata_restore(state: State<AppState>, user_id: String) -> Resul
     // 会话备份 schemaVersion 兼容门禁（审查 P1-5，语义对齐 chromium.rs 快照校验）：
     // 当前仅支持 1；未来版本备份（>1）明确拒绝，防旧版应用按 v1 布局静默错乱恢复。
     // 旧版备份无 meta / 无版本字段 → 兼容继续
-    let meta_raw = std::fs::read_to_string(backup.join("chat_backup_meta.json")).unwrap_or_default();
-    let meta: serde_json::Value = serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
-    if let Some(v) = meta.get("schemaVersion").and_then(serde_json::Value::as_i64) {
+    let meta_raw =
+        std::fs::read_to_string(backup.join("chat_backup_meta.json")).unwrap_or_default();
+    let meta: serde_json::Value =
+        serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
+    if let Some(v) = meta
+        .get("schemaVersion")
+        .and_then(serde_json::Value::as_i64)
+    {
         if v > 1 {
             return Err(format!(
                 "对话数据备份 schemaVersion={v}，当前版本仅支持 1：备份由更新版本的应用生成，请升级应用后再恢复"
@@ -2069,7 +2248,10 @@ pub fn doubao_chatdata_restore(state: State<AppState>, user_id: String) -> Resul
     crate::commands::process::graceful_kill_app("Doubao")?;
     let mut files = 0usize;
     // 遍历备份内的 profile 目录（Default / Profile N）
-    for entry in std::fs::read_dir(&backup).map_err(|e| format!("读取备份失败: {e}"))?.flatten() {
+    for entry in std::fs::read_dir(&backup)
+        .map_err(|e| format!("读取备份失败: {e}"))?
+        .flatten()
+    {
         let profile = entry.file_name().to_string_lossy().to_string();
         if profile == "chat_backup_meta.json" || !entry.path().is_dir() {
             continue;
@@ -2080,11 +2262,17 @@ pub fn doubao_chatdata_restore(state: State<AppState>, user_id: String) -> Resul
     if files == 0 {
         return Err("恢复失败（0 个文件）".into());
     }
-    fs_utils::app_log(&state.data_dir, &format!("doubao: 对话数据已恢复 {user_id}（{files} 文件）"));
-    append_history(&state, serde_json::json!({
-        "ts": fs_utils::now_ts(), "kind": "chats", "ok": true,
-        "uid": user_id, "summary": format!("对话数据恢复 {files} 文件"), "source": "app",
-    }));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("doubao: 对话数据已恢复 {user_id}（{files} 文件）"),
+    );
+    append_history(
+        &state,
+        serde_json::json!({
+            "ts": fs_utils::now_ts(), "kind": "chats", "ok": true,
+            "uid": user_id, "summary": format!("对话数据恢复 {files} 文件"), "source": "app",
+        }),
+    );
     Ok(serde_json::json!({ "ok": true, "files": files }))
 }
 
@@ -2096,7 +2284,10 @@ pub fn doubao_chatdata_restore(state: State<AppState>, user_id: String) -> Resul
 /// （同 doubao_accounts_list 惯例），dir_stats_cached 走 5 分钟 TTL + mtime
 /// 失效缓存（命中零遍历）
 #[tauri::command(async)]
-pub fn doubao_chatdata_info(state: State<AppState>, user_id: String) -> Result<serde_json::Value, String> {
+pub fn doubao_chatdata_info(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<serde_json::Value, String> {
     // uid 直接拼进备份目录路径，先做防路径注入校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     let dir = chat_backup_dir(&state, &user_id);
@@ -2105,7 +2296,8 @@ pub fn doubao_chatdata_info(state: State<AppState>, user_id: String) -> Result<s
     }
     let (size, files) = crate::commands::profile::dir_stats_cached(&dir, &state.data_dir);
     let meta_raw = std::fs::read_to_string(dir.join("chat_backup_meta.json")).unwrap_or_default();
-    let meta: serde_json::Value = serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
+    let meta: serde_json::Value =
+        serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
     Ok(serde_json::json!({
         "backed": true, "size_bytes": size, "files": files,
         "backed_at": meta.get("backedAt").and_then(|s| s.as_str()),
@@ -2117,16 +2309,22 @@ pub fn doubao_chatdata_info(state: State<AppState>, user_id: String) -> Result<s
 /// 导出豆包对话记录：走官方 IM API（recent_conv 列表 + chain/single 消息；Rust 实现，原 doubao_chats.py --export），
 /// 输出 markdown + json 到 data/exports/。需要账号已录入凭证（sessionid/sid_guard/ttwid）。
 #[tauri::command(async)]
-pub fn doubao_export_chats(state: State<AppState>, user_id: String) -> Result<serde_json::Value, String> {
+pub fn doubao_export_chats(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<serde_json::Value, String> {
     // uid 用于构造导出路径，入口先做防注入校验
     fs_utils::ensure_uid_safe(user_id.trim())?;
     let v = crate::tasks::doubao_chats::export_account(&state, user_id.trim(), 50, 10)?;
     if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         let convs = v.get("conversations").and_then(|n| n.as_i64()).unwrap_or(0);
-        append_history(&state, serde_json::json!({
-            "ts": fs_utils::now_ts(), "kind": "chats", "ok": true,
-            "uid": user_id, "summary": format!("导出对话 {convs} 个"), "source": "app",
-        }));
+        append_history(
+            &state,
+            serde_json::json!({
+                "ts": fs_utils::now_ts(), "kind": "chats", "ok": true,
+                "uid": user_id, "summary": format!("导出对话 {convs} 个"), "source": "app",
+            }),
+        );
     }
     Ok(v)
 }
@@ -2192,8 +2390,14 @@ mod tests {
 
     #[test]
     fn uid_value_filters_garbage() {
-        assert_eq!(value_to_uid(&serde_json::json!(" 12345 ")), Some("12345".into()));
-        assert_eq!(value_to_uid(&serde_json::json!(12345)), Some("12345".into()));
+        assert_eq!(
+            value_to_uid(&serde_json::json!(" 12345 ")),
+            Some("12345".into())
+        );
+        assert_eq!(
+            value_to_uid(&serde_json::json!(12345)),
+            Some("12345".into())
+        );
         assert_eq!(value_to_uid(&serde_json::json!("")), None);
         assert_eq!(value_to_uid(&serde_json::json!(true)), None);
     }
@@ -2212,7 +2416,10 @@ mod tests {
         )
         .unwrap();
         // Default 活跃时间更新 → 取 908645355226505（而不是字母序第一个 Profile 6）
-        assert_eq!(pick_uid_from_info_cache(&v).as_deref(), Some("908645355226505"));
+        assert_eq!(
+            pick_uid_from_info_cache(&v).as_deref(),
+            Some("908645355226505")
+        );
     }
 
     #[test]
@@ -2238,7 +2445,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pick_uid_from_info_cache(&v).as_deref(), Some("333"));
-        assert_eq!(pick_uid_from_info_cache(&serde_json::json!({"profile":{"info_cache":{}}})), None);
+        assert_eq!(
+            pick_uid_from_info_cache(&serde_json::json!({"profile":{"info_cache":{}}})),
+            None
+        );
         assert_eq!(pick_uid_from_info_cache(&serde_json::json!({})), None);
     }
 
@@ -2302,7 +2512,10 @@ mod tests {
         make_local_state(&td, "Default");
         std::fs::create_dir_all(td.join("Default").join("Network")).unwrap(); // 无 Cookies 库
         make_profile(&td, "Profile 1", None); // 可读但无会话
-        assert_eq!(analyze_login_sessions(&td), LoginSessionAnalysis::Unavailable);
+        assert_eq!(
+            analyze_login_sessions(&td),
+            LoginSessionAnalysis::Unavailable
+        );
         let _ = std::fs::remove_dir_all(&td);
     }
 
@@ -2332,7 +2545,10 @@ mod tests {
         // remaining 按分析时刻重算，会略小于构造时的 6h → 范围断言而非精确断言
         match analyze_login_sessions(&td) {
             LoginSessionAnalysis::GuestOnly { remaining } => {
-                assert!(remaining > 0 && remaining <= 6 * 3600, "remaining={remaining}");
+                assert!(
+                    remaining > 0 && remaining <= 6 * 3600,
+                    "remaining={remaining}"
+                );
             }
             other => panic!("期望 GuestOnly，实际 {other:?}"),
         }
@@ -2357,7 +2573,10 @@ mod tests {
         let td = std::env::temp_dir().join(format!("aw_analyze_t6_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&td);
         std::fs::create_dir_all(&td).unwrap();
-        assert_eq!(analyze_login_sessions(&td), LoginSessionAnalysis::Unavailable);
+        assert_eq!(
+            analyze_login_sessions(&td),
+            LoginSessionAnalysis::Unavailable
+        );
         let _ = std::fs::remove_dir_all(&td);
     }
 }

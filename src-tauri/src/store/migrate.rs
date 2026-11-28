@@ -32,16 +32,31 @@ const KV_ENTRIES: &[(&str, &str)] = &[
     ("data/wb_template_map.json", "wb_template_map"),
     ("data/checkin_summary.json", "checkin_summary"),
     ("data/workbuddy_settings.json", "workbuddy_settings"),
-    ("data/workbuddy_credits_cache.json", "workbuddy_credits_cache"),
-    ("data/workbuddy_usage_official_cache.json", "workbuddy_usage_official_cache"),
-    ("data/workbuddy_usage_official_all_cache.json", "workbuddy_usage_official_all_cache"),
-    ("data/workbuddy_activity_cache.json", "workbuddy_activity_cache"),
+    (
+        "data/workbuddy_credits_cache.json",
+        "workbuddy_credits_cache",
+    ),
+    (
+        "data/workbuddy_usage_official_cache.json",
+        "workbuddy_usage_official_cache",
+    ),
+    (
+        "data/workbuddy_usage_official_all_cache.json",
+        "workbuddy_usage_official_all_cache",
+    ),
+    (
+        "data/workbuddy_activity_cache.json",
+        "workbuddy_activity_cache",
+    ),
     ("data/wb_cli_rotate_state.json", "wb_cli_rotate_state"),
     ("data/token_stats_files.json", "token_stats_files"),
     ("data/doubao_renew_result.json", "doubao_renew_result"),
     ("data/oauth_device.json", "oauth_device"),
     ("data/scheduler_state.json", "scheduler_state"),
-    ("data/doubao_captured_credentials.json", "doubao_captured_credentials"),
+    (
+        "data/doubao_captured_credentials.json",
+        "doubao_captured_credentials",
+    ),
 ];
 // P6：workbuddy_credits_history / usage_history / wb_sticky_sessions 三键为流水型数据，
 // 已从 kv 组移出为表（wb_credits_history / usage_history_* / sticky_bindings），
@@ -64,10 +79,16 @@ const DOC_ENTRIES: &[(&str, fn(&Store, &Path) -> ImportStatus)] = &[
     ("data/credits_history.json", import_credits_history),
     ("data/credits_daily.json", import_credits_daily),
     ("data/checkin_results.json", import_checkin_results),
-    ("data/workbuddy_checkin_results.json", import_wb_checkin_results),
+    (
+        "data/workbuddy_checkin_results.json",
+        import_wb_checkin_results,
+    ),
     ("data/doubao_health_history.json", import_doubao_health),
     // P6 流水迁出
-    ("data/workbuddy_credits_history.json", import_wb_credits_history),
+    (
+        "data/workbuddy_credits_history.json",
+        import_wb_credits_history,
+    ),
     ("data/usage_history.json", import_usage_history),
     ("data/wb_sticky_sessions.json", import_sticky_bindings),
 ];
@@ -150,7 +171,9 @@ pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
                 }
                 Err(e) => {
                     failed += 1;
-                    items.push(json!({"file": rel, "result": "move_failed", "detail": e.to_string()}));
+                    items.push(
+                        json!({"file": rel, "result": "move_failed", "detail": e.to_string()}),
+                    );
                 }
             }
             continue;
@@ -216,7 +239,9 @@ pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
                 }
                 Err(e) => {
                     failed += 1;
-                    items.push(json!({"file": rel, "result": "move_failed", "detail": e.to_string()}));
+                    items.push(
+                        json!({"file": rel, "result": "move_failed", "detail": e.to_string()}),
+                    );
                 }
             }
             continue;
@@ -278,7 +303,9 @@ pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
                 }
                 Err(e) => {
                     failed += 1;
-                    items.push(json!({"file": name, "result": "move_failed", "detail": e.to_string()}));
+                    items.push(
+                        json!({"file": name, "result": "move_failed", "detail": e.to_string()}),
+                    );
                 }
             }
             continue;
@@ -293,7 +320,9 @@ pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
             if let Err(e) = move_legacy_root_to_backup(data_dir, name) {
                 // 垃圾清理失败无数据风险，计入 failed 让下轮重试
                 failed += 1;
-                items.push(json!({"file": name, "result": "stale_move_failed", "detail": e.to_string()}));
+                items.push(
+                    json!({"file": name, "result": "stale_move_failed", "detail": e.to_string()}),
+                );
             }
             continue;
         }
@@ -458,8 +487,7 @@ fn save_pending_move(
     store: &Store,
     set: &std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
-    let text =
-        serde_json::to_string(set).map_err(|e| format!("序列化失败: {e}"))?;
+    let text = serde_json::to_string(set).map_err(|e| format!("序列化失败: {e}"))?;
     store.kv_set_raw(MIGRATION_PENDING_MOVE, &text)
 }
 
@@ -472,10 +500,11 @@ fn move_to_backup(data_dir: &Path, rel: &str, corrupt: bool) -> std::io::Result<
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| rel.to_string());
-    let backup_dir = data_dir
-        .join("data")
-        .join("backup")
-        .join(if corrupt { "corrupt" } else { "" });
+    let backup_dir =
+        data_dir
+            .join("data")
+            .join("backup")
+            .join(if corrupt { "corrupt" } else { "" });
     let dst = backup_dir.join(rel);
     std::fs::create_dir_all(dst.parent().unwrap_or(&backup_dir))?;
     if dst.exists() {
@@ -568,10 +597,13 @@ fn import_api_keys(store: &Store, path: &Path) -> ImportStatus {
 
 fn import_custom_models(store: &Store, path: &Path) -> ImportStatus {
     match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<crate::api_server::custom_models::CustomModelsFile>(&text) {
-            Ok(f) => wrap(docs::custom_models_save(store, &f)),
-            Err(e) => ImportStatus::Corrupt(e.to_string()),
-        },
+        Ok(text) => {
+            match serde_json::from_str::<crate::api_server::custom_models::CustomModelsFile>(&text)
+            {
+                Ok(f) => wrap(docs::custom_models_save(store, &f)),
+                Err(e) => ImportStatus::Corrupt(e.to_string()),
+            }
+        }
         Err(e) => ImportStatus::Error(e.to_string()),
     }
 }
@@ -695,8 +727,8 @@ fn migrate_kv_flows_v1_to_v2(store: &Store) -> Result<(), String> {
         let Some(text) = store.kv_get_raw_checked(key)? else {
             continue; // v1 老库无此键（全新安装）→ 跳过
         };
-        let v: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("kv {key} 解析失败: {e}"))?;
+        let v: Value =
+            serde_json::from_str(&text).map_err(|e| format!("kv {key} 解析失败: {e}"))?;
         importer(store, &v)?;
         store.kv_delete(key)?;
     }
@@ -761,14 +793,13 @@ fn migrate_unified_groups(store: &Store) -> Result<usize, String> {
     };
     let wb: Vec<Group> = kv_groups("workbuddy_groups")?.unwrap_or_default();
     let qoder: Vec<Group> = kv_groups("qoder_groups")?.unwrap_or_default();
-    let member_rows: Vec<(String, String)> = store
-        .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT uid, group_id FROM group_members")?;
-            let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })?;
+    let member_rows: Vec<(String, String)> = store.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT uid, group_id FROM group_members")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })?;
     let members_before: std::collections::HashMap<String, String> =
         member_rows.iter().cloned().collect();
     // R1：备份判断走严格版——读失败上抛中止（kv_get_raw 把读失败折成 None，
@@ -804,10 +835,19 @@ fn migrate_unified_groups(store: &Store) -> Result<usize, String> {
             continue;
         }
         let rand = uuid::Uuid::new_v4().simple().to_string();
-        let nid = format!("shg_{}{}", chrono::Local::now().timestamp_millis(), &rand[..4]);
+        let nid = format!(
+            "shg_{}{}",
+            chrono::Local::now().timestamp_millis(),
+            &rand[..4]
+        );
         name_to_new.insert(g.name.clone(), nid.clone());
         id_map.insert(g.id.clone(), nid.clone());
-        new_defs.push(Group { id: nid, name: g.name.clone(), color: g.color.clone(), order: g.order });
+        new_defs.push(Group {
+            id: nid,
+            name: g.name.clone(),
+            color: g.color.clone(),
+            order: g.order,
+        });
     }
     // order 重排（合并后保持出现顺序 1..n）
     for (i, g) in new_defs.iter_mut().enumerate() {
@@ -1027,7 +1067,9 @@ fn migrate_traework_merge_inner(store: &Store, data_dir: &Path) -> Option<String
     let (moved_groups, legacy_groups) = match migrate_traework_pool(data_dir) {
         Ok((moved, legacy)) => {
             if moved > 0 || legacy > 0 {
-                notes.push(format!("快照槽迁入 profiles_trae {moved} 组、legacy 保留 {legacy} 组"))
+                notes.push(format!(
+                    "快照槽迁入 profiles_trae {moved} 组、legacy 保留 {legacy} 组"
+                ))
             }
             (moved, legacy)
         }
@@ -1119,7 +1161,10 @@ fn migrate_traework_settings(store: &Store) -> Result<Option<String>, String> {
     let mut note = "trae_path 键已删除".to_string();
     if let Some(p) = old.as_str() {
         if !p.trim().is_empty() {
-            let cn = obj.get("trae_cn_path").and_then(|v| v.as_str()).unwrap_or("");
+            let cn = obj
+                .get("trae_cn_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             if cn.trim().is_empty() && Path::new(p).is_file() {
                 // 承接守卫：trae_path 是退役 Trae Work 的专属键，其值可能指向未卸载的
                 // 旧客户端（TRAE SOLO CN.exe / 旧版 ...\Programs\Trae\Trae.exe）——承接会让
@@ -1131,7 +1176,8 @@ fn migrate_traework_settings(store: &Store) -> Result<Option<String>, String> {
                     .map(|n| n.to_string_lossy().to_lowercase())
                     .unwrap_or_default();
                 if fname.contains("solo") || fname == "trae.exe" {
-                    note = "trae_path 指向已退役的旧 Trae 客户端，已丢弃（不承接，走自动探测）".to_string();
+                    note = "trae_path 指向已退役的旧 Trae 客户端，已丢弃（不承接，走自动探测）"
+                        .to_string();
                 } else {
                     obj.insert("trae_cn_path".into(), json!(p));
                     note = "trae_path 已承接为 trae_cn_path（原键删除）".to_string();
@@ -1139,8 +1185,7 @@ fn migrate_traework_settings(store: &Store) -> Result<Option<String>, String> {
             }
         }
     }
-    let out =
-        serde_json::to_string(&Value::Object(obj)).map_err(|e| format!("序列化失败: {e}"))?;
+    let out = serde_json::to_string(&Value::Object(obj)).map_err(|e| format!("序列化失败: {e}"))?;
     store.kv_set_raw("app_settings", &out)?;
     Ok(Some(note))
 }
@@ -1158,7 +1203,8 @@ fn migrate_traework_pool(data_dir: &Path) -> Result<(usize, usize), String> {
     }
     let new_pool = data_dir.join("data").join("profiles_trae");
     let legacy_pool = data_dir.join("data").join("profiles_trae_work_legacy");
-    let mut groups: std::collections::BTreeMap<String, Vec<std::path::PathBuf>> = Default::default();
+    let mut groups: std::collections::BTreeMap<String, Vec<std::path::PathBuf>> =
+        Default::default();
     let rd = std::fs::read_dir(&old_pool).map_err(|e| format!("读取旧快照池失败: {e}"))?;
     for entry in rd.flatten() {
         let p = entry.path();
@@ -1180,15 +1226,21 @@ fn migrate_traework_pool(data_dir: &Path) -> Result<(usize, usize), String> {
         // 把同组拆散、孤儿 sidecar 散落新池根部。③ 主槽不在 items 且 legacy 无主槽
         // （上轮已迁入新池）才是真正的补齐：剩余 sidecar/代际迁入新池，
         // rename_no_clobber 防覆盖
-        let has_main = items
-            .iter()
-            .any(|p| p.file_name().map(|n| n.to_string_lossy() == base).unwrap_or(false));
-        let conflict = (has_main && new_pool.join(&base).exists())
-            || legacy_pool.join(&base).exists();
+        let has_main = items.iter().any(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy() == base)
+                .unwrap_or(false)
+        });
+        let conflict =
+            (has_main && new_pool.join(&base).exists()) || legacy_pool.join(&base).exists();
         let dst_root = if conflict { &legacy_pool } else { &new_pool };
         std::fs::create_dir_all(dst_root).map_err(|e| format!("创建目标池失败: {e}"))?;
         for src in &items {
-            let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = src
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             rename_no_clobber(src, &dst_root.join(&name))
                 .map_err(|e| format!("搬迁 {name} 失败: {e}"))?;
         }
@@ -1276,10 +1328,7 @@ fn try_remove_empty_pool(pool: &Path) {
 
 // ── 工具 ─────────────────────────────────────────────────────────────────────
 
-fn parse_then(
-    path: &Path,
-    f: impl FnOnce(Value) -> Result<(), String>,
-) -> ImportStatus {
+fn parse_then(path: &Path, f: impl FnOnce(Value) -> Result<(), String>) -> ImportStatus {
     match std::fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(v) => match f(v) {
@@ -1328,8 +1377,14 @@ mod tests {
     fn migrate_imports_moves_and_is_idempotent() {
         let dir = tmp_dir("full");
         // 造三类数据：KV、行文档、列化流水 + 一个损坏文件
-        write(&dir.join("conf/app_settings.json"), r#"{"theme":"dark","proxy_port":8899}"#);
-        write(&dir.join("data/api_pool.json"), r#"{"enabled_uids":["u1"],"strategy":"expire_first"}"#);
+        write(
+            &dir.join("conf/app_settings.json"),
+            r#"{"theme":"dark","proxy_port":8899}"#,
+        );
+        write(
+            &dir.join("data/api_pool.json"),
+            r#"{"enabled_uids":["u1"],"strategy":"expire_first"}"#,
+        );
         write(
             &dir.join("data/checkin_accounts.json"),
             r#"{"accounts":[{"name":"a1","UserID":"u1","jwt":"j1"},{"name":"a2","jwt":""}]}"#,
@@ -1338,11 +1393,20 @@ mod tests {
             &dir.join("data/credits_history.json"),
             r#"{"records":[{"date":"2026-09-15","user_id":"u1","credits":100,"delta":10}]}"#,
         );
-        write(&dir.join("data/device_map.json"), r#"{"u1":{"device_id":"924145245134852"}}"#);
+        write(
+            &dir.join("data/device_map.json"),
+            r#"{"u1":{"device_id":"924145245134852"}}"#,
+        );
         write(&dir.join("data/pay_status.json"), "not-json");
-        write(&dir.join("data/workbuddy_token_store.json"), r#"{"version":1,"tokens":{"a1":{"access_token":"t"}}}"#);
+        write(
+            &dir.join("data/workbuddy_token_store.json"),
+            r#"{"version":1,"tokens":{"a1":{"access_token":"t"}}}"#,
+        );
         // 遗留根路径兜底
-        write(&dir.join("workbuddy_token_store.json"), r#"{"version":1,"tokens":{"a2":{"access_token":"t2"}}}"#);
+        write(
+            &dir.join("workbuddy_token_store.json"),
+            r#"{"version":1,"tokens":{"a2":{"access_token":"t2"}}}"#,
+        );
 
         let summary = migrate_on_startup(&dir).expect("首次应触发迁移");
         assert!(summary.contains("导入"), "摘要应含导入数: {summary}");
@@ -1356,8 +1420,12 @@ mod tests {
 
         // 原文件移入 backup/（保留 conf/data 相对路径前缀）
         assert!(dir.join("data/backup/conf/app_settings.json").exists());
-        assert!(dir.join("data/backup/legacy_root/workbuddy_token_store.json").exists());
-        assert!(dir.join("data/backup/corrupt/data/pay_status.json").exists());
+        assert!(dir
+            .join("data/backup/legacy_root/workbuddy_token_store.json")
+            .exists());
+        assert!(dir
+            .join("data/backup/corrupt/data/pay_status.json")
+            .exists());
         assert!(!dir.join("data/checkin_accounts.json").exists());
         // manifest 落盘
         assert!(dir.join("data/backup/migration_manifest.json").exists());
@@ -1406,7 +1474,10 @@ mod tests {
                 {"name":"c","jwt":""}]}"#,
         );
         let summary = migrate_on_startup(&dir).expect("迁移应完成");
-        assert!(!summary.contains("失败 1"), "重复 uid 不得计为失败: {summary}");
+        assert!(
+            !summary.contains("失败 1"),
+            "重复 uid 不得计为失败: {summary}"
+        );
         let store = db(&dir);
         let acc = docs::accounts_load(&store);
         assert_eq!(acc.accounts.len(), 2, "重复 uid 去重，占位账号保留");
@@ -1452,7 +1523,10 @@ mod tests {
         let after = super::super::docs::accounts_load(&store);
         assert_eq!(after.accounts.len(), 1);
         assert_eq!(after.accounts[0].jwt, "", "jwt 必须被占位化抹除");
-        assert!(after.accounts[0].refresh_token.is_none(), "refresh_token 必须被抹除");
+        assert!(
+            after.accounts[0].refresh_token.is_none(),
+            "refresh_token 必须被抹除"
+        );
         assert_eq!(after.accounts[0].name, "a1", "非敏感字段保留");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1470,38 +1544,67 @@ mod tests {
         // Qoder qoderg_1「备用」；成员关系与 api_pool 引用齐全
         docs::group_defs_save(
             &store,
-            &[Group { id: "g_1".into(), name: "主号".into(), color: "#f00".into(), order: 1 }],
+            &[Group {
+                id: "g_1".into(),
+                name: "主号".into(),
+                color: "#f00".into(),
+                order: 1,
+            }],
         )
         .unwrap();
         store
             .kv_set(
                 "workbuddy_groups",
                 &vec![
-                    Group { id: "wbg_1".into(), name: "主号".into(), color: "#0f0".into(), order: 1 },
-                    Group { id: "wbg_2".into(), name: "备用".into(), color: "#00f".into(), order: 2 },
+                    Group {
+                        id: "wbg_1".into(),
+                        name: "主号".into(),
+                        color: "#0f0".into(),
+                        order: 1,
+                    },
+                    Group {
+                        id: "wbg_2".into(),
+                        name: "备用".into(),
+                        color: "#00f".into(),
+                        order: 2,
+                    },
                 ],
             )
             .unwrap();
         store
             .kv_set(
                 "qoder_groups",
-                &vec![Group { id: "qoderg_1".into(), name: "备用".into(), color: "#ff0".into(), order: 1 }],
+                &vec![Group {
+                    id: "qoderg_1".into(),
+                    name: "备用".into(),
+                    color: "#ff0".into(),
+                    order: 1,
+                }],
             )
             .unwrap();
         store
             .with_conn(|c| {
-                c.execute("INSERT INTO group_members(uid, group_id) VALUES('u1','g_1')", [])?;
+                c.execute(
+                    "INSERT INTO group_members(uid, group_id) VALUES('u1','g_1')",
+                    [],
+                )?;
                 Ok(())
             })
             .unwrap();
-        docs::wb_pool_save(&store, &json!({"accounts": [
-            {"id": "wb-1", "group_id": "wbg_1"},
-            {"id": "wb-2", "group_id": "wbg_2"}
-        ]}))
+        docs::wb_pool_save(
+            &store,
+            &json!({"accounts": [
+                {"id": "wb-1", "group_id": "wbg_1"},
+                {"id": "wb-2", "group_id": "wbg_2"}
+            ]}),
+        )
         .unwrap();
-        docs::qoder_pool_save(&store, &json!({"accounts": [
-            {"id": "qd-1", "group_id": "qoderg_1"}
-        ]}))
+        docs::qoder_pool_save(
+            &store,
+            &json!({"accounts": [
+                {"id": "qd-1", "group_id": "qoderg_1"}
+            ]}),
+        )
         .unwrap();
         store
             .kv_set_raw(
@@ -1517,7 +1620,11 @@ mod tests {
         // defs 全部 shg_ 前缀；私有 kv 清除
         let defs = docs::group_defs_load(&store);
         assert_eq!(defs.len(), 2);
-        assert!(defs.iter().all(|g| g.id.starts_with("shg_")), "统一新 ID: {:?}", defs);
+        assert!(
+            defs.iter().all(|g| g.id.starts_with("shg_")),
+            "统一新 ID: {:?}",
+            defs
+        );
         assert!(store.kv_get_raw("workbuddy_groups").is_none());
         assert!(store.kv_get_raw("qoder_groups").is_none());
         assert_eq!(store.kv_get::<bool>("unified_groups_migrated"), true);
@@ -1528,11 +1635,16 @@ mod tests {
         // 一次性启动通知已写入（前端 init 拉取 toast 后即清）
         let notice: Option<String> = store.kv_get("startup_notice");
         let notice = notice.unwrap();
-        assert!(notice.contains("2 条共享分组"), "通知应含合并结果: {notice}");
+        assert!(
+            notice.contains("2 条共享分组"),
+            "通知应含合并结果: {notice}"
+        );
 
         // 旧 id 引用零残留：group_members / WB / Qoder / api_pool 均重定向到对应新 id
-        let name_new: std::collections::HashMap<String, String> =
-            defs.iter().map(|g| (g.name.clone(), g.id.clone())).collect();
+        let name_new: std::collections::HashMap<String, String> = defs
+            .iter()
+            .map(|g| (g.name.clone(), g.id.clone()))
+            .collect();
         let main_new = &name_new["主号"];
         let alt_new = &name_new["备用"];
         let m: std::collections::HashMap<String, String> = store
@@ -1572,23 +1684,39 @@ mod tests {
         // 但旧 kv 定义仍在（上次 defs 全删全写失败）、迁移标记未置位
         docs::group_defs_save(
             &store,
-            &[Group { id: "shg_A".into(), name: "主号".into(), color: "#f00".into(), order: 1 }],
+            &[Group {
+                id: "shg_A".into(),
+                name: "主号".into(),
+                color: "#f00".into(),
+                order: 1,
+            }],
         )
         .unwrap();
         store
             .kv_set(
                 "workbuddy_groups",
-                &vec![Group { id: "wbg_1".into(), name: "主号".into(), color: "#0f0".into(), order: 1 }],
+                &vec![Group {
+                    id: "wbg_1".into(),
+                    name: "主号".into(),
+                    color: "#0f0".into(),
+                    order: 1,
+                }],
             )
             .unwrap();
         store
             .with_conn(|c| {
-                c.execute("INSERT INTO group_members(uid, group_id) VALUES('u1','shg_A')", [])?;
+                c.execute(
+                    "INSERT INTO group_members(uid, group_id) VALUES('u1','shg_A')",
+                    [],
+                )?;
                 Ok(())
             })
             .unwrap();
-        docs::wb_pool_save(&store, &json!({"accounts": [{"id": "wb-1", "group_id": "shg_A"}]}))
-            .unwrap();
+        docs::wb_pool_save(
+            &store,
+            &json!({"accounts": [{"id": "wb-1", "group_id": "shg_A"}]}),
+        )
+        .unwrap();
 
         // 重试迁移：应复用 shg_A（同名对齐），不生成新 id
         let n = migrate_unified_groups(&store).unwrap();
@@ -1608,7 +1736,11 @@ mod tests {
             .unwrap();
         assert_eq!(m, vec![("u1".into(), "shg_A".into())], "成员引用未悬空");
         let wb = docs::wb_pool_load(&store);
-        assert_eq!(wb["accounts"][0]["group_id"], json!("shg_A"), "WB 账号引用未悬空");
+        assert_eq!(
+            wb["accounts"][0]["group_id"],
+            json!("shg_A"),
+            "WB 账号引用未悬空"
+        );
         assert!(store.kv_get_raw("workbuddy_groups").is_none());
 
         // 幂等：二次调用跳过
@@ -1654,7 +1786,10 @@ mod tests {
         write_slot(&dir.join("data").join("profiles_trae"), "u2", "u2new");
 
         let summary = migrate_traework_merge_inner(&store, &dir).unwrap();
-        assert!(summary.contains("trae_cn_path"), "settings 承接摘要: {summary}");
+        assert!(
+            summary.contains("trae_cn_path"),
+            "settings 承接摘要: {summary}"
+        );
         assert!(summary.contains("1 组"), "搬迁计数摘要: {summary}");
 
         // settings：trae_path 删除、trae_cn_path 承接、其余键保留
@@ -1679,9 +1814,10 @@ mod tests {
         assert!(legacy.join("u2").join("meta.json").exists());
         assert!(legacy.join("u2.bak2").exists());
         assert!(legacy.join("u2.meta.json").exists());
-        let m_l: Value =
-            serde_json::from_str(&std::fs::read_to_string(legacy.join("u2").join("meta.json")).unwrap())
-                .unwrap();
+        let m_l: Value = serde_json::from_str(
+            &std::fs::read_to_string(legacy.join("u2").join("meta.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(m_l["uid"], json!("u2"), "旧槽整组入 legacy 且身份保留");
         let m222: Value = serde_json::from_str(
             &std::fs::read_to_string(new_pool.join("u2").join("meta.json")).unwrap(),
@@ -1694,8 +1830,8 @@ mod tests {
         assert!(old_pool.exists());
 
         // 升级引导报告：完成时落 kv，计数与本次搬迁一致、明细非空
-        let report: Value = serde_json::from_str(&store.kv_get_raw("traework_merge_report").unwrap())
-            .unwrap();
+        let report: Value =
+            serde_json::from_str(&store.kv_get_raw("traework_merge_report").unwrap()).unwrap();
         assert_eq!(report["moved_groups"], json!(1));
         assert_eq!(report["legacy_groups"], json!(1));
         assert!(!report["notes"].as_array().unwrap().is_empty());
@@ -1726,9 +1862,12 @@ mod tests {
             .unwrap();
         let s = migrate_traework_merge_inner(&store_a, &dir_a).unwrap();
         assert!(!s.contains("承接"), "已有值不覆盖: {s}");
-        let v: Value =
-            serde_json::from_str(&store_a.kv_get_raw("app_settings").unwrap()).unwrap();
-        assert_eq!(v["trae_cn_path"], json!("C:/already/exe"), "既有 trae_cn_path 保留");
+        let v: Value = serde_json::from_str(&store_a.kv_get_raw("app_settings").unwrap()).unwrap();
+        assert_eq!(
+            v["trae_cn_path"],
+            json!("C:/already/exe"),
+            "既有 trae_cn_path 保留"
+        );
         assert!(v.get("trae_path").is_none(), "trae_path 键删除");
         let _ = std::fs::remove_dir_all(&dir_a);
 
@@ -1744,12 +1883,14 @@ mod tests {
         write_slot(&dir_b.join("data").join("profiles"), "u3", "u3");
         let s = migrate_traework_merge_inner(&store_b, &dir_b).unwrap();
         assert!(!s.contains("承接"), "无效路径不承接: {s}");
-        let v: Value =
-            serde_json::from_str(&store_b.kv_get_raw("app_settings").unwrap()).unwrap();
+        let v: Value = serde_json::from_str(&store_b.kv_get_raw("app_settings").unwrap()).unwrap();
         assert!(v.get("trae_cn_path").is_none());
         assert!(v.get("trae_path").is_none());
         // 旧池仅剩 u3（无运行时标记）→ 搬走后空目录删除
-        assert!(!dir_b.join("data").join("profiles").exists(), "空旧池应删除");
+        assert!(
+            !dir_b.join("data").join("profiles").exists(),
+            "空旧池应删除"
+        );
         assert!(dir_b.join("data").join("profiles_trae").join("u3").exists());
         // 幂等：二次调用跳过
         assert!(migrate_traework_merge_inner(&store_b, &dir_b).is_none());
@@ -1784,16 +1925,18 @@ mod tests {
         );
 
         // sidecar 补齐入新池，不拆散入 legacy
-        assert!(new_pool.join("u1.meta.json").exists(), "sidecar 应补齐入新池");
+        assert!(
+            new_pool.join("u1.meta.json").exists(),
+            "sidecar 应补齐入新池"
+        );
         assert!(
             !dir.join("data").join("profiles_trae_work_legacy").exists(),
             "补齐场景不得整组入 legacy"
         );
         // 主槽身份保留且补齐路径仍走迁入分支（池根 sidecar 含身份标注）
-        let m1: Value = serde_json::from_str(
-            &std::fs::read_to_string(new_pool.join("u1.meta.json")).unwrap(),
-        )
-        .unwrap();
+        let m1: Value =
+            serde_json::from_str(&std::fs::read_to_string(new_pool.join("u1.meta.json")).unwrap())
+                .unwrap();
         assert_eq!(m1["uid"], json!("u1"));
         assert_eq!(m1["source"], json!("TraeWork-migrated"));
         // 旧池已空 → 删除
@@ -1821,9 +1964,11 @@ mod tests {
         let summary = migrate_traework_merge_inner(&store, &dir).unwrap();
         assert!(summary.contains("丢弃"), "Solo 路径应拒绝承接: {summary}");
 
-        let v: Value =
-            serde_json::from_str(&store.kv_get_raw("app_settings").unwrap()).unwrap();
-        assert!(v.get("trae_cn_path").is_none(), "不得承接 Solo 路径为 trae_cn_path");
+        let v: Value = serde_json::from_str(&store.kv_get_raw("app_settings").unwrap()).unwrap();
+        assert!(
+            v.get("trae_cn_path").is_none(),
+            "不得承接 Solo 路径为 trae_cn_path"
+        );
         assert!(v.get("trae_path").is_none(), "trae_path 键仍应删除");
         assert_eq!(v["theme"], json!("dark"), "其余设置保留");
         // 幂等：二次调用跳过
@@ -1848,10 +1993,15 @@ mod tests {
             .unwrap();
 
         let summary = migrate_traework_merge_inner(&store, &dir).unwrap();
-        assert!(summary.contains("丢弃"), "旧版 Trae.exe 应拒绝承接: {summary}");
-        let v: Value =
-            serde_json::from_str(&store.kv_get_raw("app_settings").unwrap()).unwrap();
-        assert!(v.get("trae_cn_path").is_none(), "不得承接旧版 Trae.exe 为 trae_cn_path");
+        assert!(
+            summary.contains("丢弃"),
+            "旧版 Trae.exe 应拒绝承接: {summary}"
+        );
+        let v: Value = serde_json::from_str(&store.kv_get_raw("app_settings").unwrap()).unwrap();
+        assert!(
+            v.get("trae_cn_path").is_none(),
+            "不得承接旧版 Trae.exe 为 trae_cn_path"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

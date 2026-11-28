@@ -13,8 +13,8 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -162,7 +162,11 @@ fn fingerprint_hex(norm: String) -> String {
     let mut h = Sha256::new();
     h.update(norm.as_bytes());
     let digest = h.finalize();
-    digest.iter().take(3).map(|b| format!("{:02x}", b)).collect()
+    digest
+        .iter()
+        .take(3)
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 // ---------- P0-A 窄探测类型族（issue #138）：不构建整包 DOM ----------
@@ -241,7 +245,9 @@ fn first_three_messages<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ProbeMess
                 // 不上抛，落 Default 后归一化口径与 from_body 一致；仅前 3 条
                 // 有此瞬时开销，与 ProbeContent 的 Value 中转同口径
                 match seq.next_element::<serde_json::Value>()? {
-                    Some(v) => msgs.push(serde_json::from_value::<ProbeMessage>(v).unwrap_or_default()),
+                    Some(v) => {
+                        msgs.push(serde_json::from_value::<ProbeMessage>(v).unwrap_or_default())
+                    }
                     None => break,
                 }
             }
@@ -299,7 +305,10 @@ impl StickyStore {
     /// 落盘键形 = `{ns}{cid:|fp:}...`，加载侧无需感知（ns 内嵌于键串）
     #[allow(dead_code)]
     pub fn with_namespace(ns: &str) -> Self {
-        Self { ns: ns.to_string(), ..Self::default() }
+        Self {
+            ns: ns.to_string(),
+            ..Self::default()
+        }
     }
 
     /// 命名空间化的完整缓存键（resolve/bind 共用）
@@ -382,7 +391,11 @@ impl StickyStore {
         let before = map.len();
         let explicit_ttl = self.effective_explicit_ttl();
         map.retain(|_, b| {
-            let ttl = if b.explicit { explicit_ttl } else { FINGERPRINT_WINDOW_SECS };
+            let ttl = if b.explicit {
+                explicit_ttl
+            } else {
+                FINGERPRINT_WINDOW_SECS
+            };
             now - b.last_seen <= ttl
         });
         before - map.len()
@@ -433,9 +446,14 @@ impl StickyStore {
             &crate::store::db(data_dir),
             &file,
             &self.ns,
-            &NAMESPACES.iter().copied().filter(|p| *p != self.ns).collect::<Vec<_>>(),
+            &NAMESPACES
+                .iter()
+                .copied()
+                .filter(|p| *p != self.ns)
+                .collect::<Vec<_>>(),
         )
-        .is_ok() {
+        .is_ok()
+        {
             let mut last = self.last_save.lock().unwrap_or_else(|e| e.into_inner());
             *last = Some(std::time::Instant::now());
         }
@@ -452,7 +470,8 @@ impl StickyStore {
     /// 仅加载归属本命名空间的键（owns_key）——多池并存时各自内存 map 只含
     /// 自己的键，配合 save_ns 范围替换互不覆盖（审查 P1 回归修复）
     pub fn load_ns(data_dir: &std::path::Path, ns: &str) -> Self {
-        let file: serde_json::Value = crate::store::docs::sticky_bindings_load(&crate::store::db(data_dir));
+        let file: serde_json::Value =
+            crate::store::docs::sticky_bindings_load(&crate::store::db(data_dir));
         let mut map = HashMap::new();
         if let Some(list) = file.get("bindings").and_then(|b| b.as_array()) {
             for item in list {
@@ -460,14 +479,33 @@ impl StickyStore {
                     Some(k) if !k.is_empty() => k.to_string(),
                     _ => continue,
                 };
-                let uid = item.get("uid").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let conv_id = item.get("conv_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let uid = item
+                    .get("uid")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let conv_id = item
+                    .get("conv_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let last_seen = item.get("last_seen").and_then(|v| v.as_i64()).unwrap_or(0);
-                let explicit = item.get("explicit").and_then(|v| v.as_bool()).unwrap_or(false);
+                let explicit = item
+                    .get("explicit")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 if uid.is_empty() || conv_id.is_empty() {
                     continue;
                 }
-                map.insert(key, Binding { uid, conv_id, last_seen, explicit });
+                map.insert(
+                    key,
+                    Binding {
+                        uid,
+                        conv_id,
+                        last_seen,
+                        explicit,
+                    },
+                );
             }
         }
         // 命名空间过滤：只保留归属本 store 的键（多池共用表互不串载）
@@ -504,7 +542,10 @@ mod tests {
     #[test]
     fn explicit_mode_binds_and_renews_with_30m_ttl() {
         let store = StickyStore::new();
-        let key = SessionKey::from_body(&body_with(Some("conv-1"), json!([{"role":"user","content":"hi"}])));
+        let key = SessionKey::from_body(&body_with(
+            Some("conv-1"),
+            json!([{"role":"user","content":"hi"}]),
+        ));
         assert!(matches!(key, SessionKey::Explicit(_)));
         assert!(store.resolve(&key, 1000).is_none());
         store.bind(&key, "uid_a", "up-conv-1", 1000);
@@ -512,7 +553,9 @@ mod tests {
         assert_eq!(b.uid, "uid_a");
         assert_eq!(b.conv_id, "up-conv-1");
         // 滚动续期：resolve 刷新 last_seen → 命中即续命（TTL 30m 滚动）
-        assert!(store.resolve(&key, 1000 + EXPLICIT_TTL_SECS + 500).is_some());
+        assert!(store
+            .resolve(&key, 1000 + EXPLICIT_TTL_SECS + 500)
+            .is_some());
         // 过期判定：重新绑定后不再访问，超过 TTL → 失效
         store.bind(&key, "uid_a", "up-conv-1", 1000);
         assert!(store.resolve(&key, 1000 + EXPLICIT_TTL_SECS + 1).is_none());
@@ -521,33 +564,43 @@ mod tests {
     #[test]
     fn fingerprint_mode_only_within_60s_window() {
         let store = StickyStore::new();
-        let body = body_with(None, json!([
-            {"role":"system","content":"you are helpful"},
-            {"role":"user","content":"hello"},
-            {"role":"assistant","content":"hi"},
-            {"role":"user","content":"continue"},
-        ]));
+        let body = body_with(
+            None,
+            json!([
+                {"role":"system","content":"you are helpful"},
+                {"role":"user","content":"hello"},
+                {"role":"assistant","content":"hi"},
+                {"role":"user","content":"continue"},
+            ]),
+        );
         let key = SessionKey::from_body(&body);
         assert!(matches!(key, SessionKey::Fingerprint(_)));
         assert_eq!(fingerprint_messages(&body).len(), 6);
         store.bind(&key, "uid_b", "up-conv-2", 5000);
-        assert!(store.resolve(&key, 5000 + FINGERPRINT_WINDOW_SECS - 1).is_some());
+        assert!(store
+            .resolve(&key, 5000 + FINGERPRINT_WINDOW_SECS - 1)
+            .is_some());
         // 超过 60s 窗 → 失效（这正是指纹模式的语义：仅短窗内粘住）
         // 注意：上面的 resolve 已滚动续期，重新绑定回到 t=5000 再验证过期
         store.bind(&key, "uid_b", "up-conv-2", 5000);
-        assert!(store.resolve(&key, 5000 + FINGERPRINT_WINDOW_SECS + 1).is_none());
+        assert!(store
+            .resolve(&key, 5000 + FINGERPRINT_WINDOW_SECS + 1)
+            .is_none());
     }
 
     #[test]
     fn fingerprint_is_content_sensitive() {
         let a = fingerprint_messages(&body_with(None, json!([{"role":"user","content":"问题A"}])));
         let b = fingerprint_messages(&body_with(None, json!([{"role":"user","content":"问题B"}])));
-        let a2 = fingerprint_messages(&body_with(None, json!([
-            {"role":"user","content":[{"type":"text","text":"问题A"}]}
-        ])));
+        let a2 = fingerprint_messages(&body_with(
+            None,
+            json!([
+                {"role":"user","content":[{"type":"text","text":"问题A"}]}
+            ]),
+        ));
         assert_ne!(a, b);
         assert_eq!(a, a2); // string 与 [{type:text}] 等价
-        // 空 messages → 空指纹
+                           // 空 messages → 空指纹
         assert_eq!(fingerprint_messages(&json!({"messages":[]})), "");
     }
 
@@ -560,7 +613,10 @@ mod tests {
         let body = body_with(Some("  conv-1 "), json!([{"role":"user","content":"hi"}]));
         let raw = serde_json::to_vec(&body).unwrap();
         assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&body));
-        assert_eq!(SessionKey::from_slice(&raw), SessionKey::Explicit("conv-1".into()));
+        assert_eq!(
+            SessionKey::from_slice(&raw),
+            SessionKey::Explicit("conv-1".into())
+        );
 
         // 显式：超长 cid 按 chars 限长 128，两构造点一致
         let long = "长".repeat(200);
@@ -584,7 +640,9 @@ mod tests {
         ]});
         let raw = serde_json::to_vec(&body).unwrap();
         assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&body));
-        assert!(matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty()));
+        assert!(
+            matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty())
+        );
 
         // ③ 畸形 messages（对象/标量/null）→ 空指纹，两侧一致
         for bad in [
@@ -594,17 +652,26 @@ mod tests {
         ] {
             let raw = serde_json::to_vec(&bad).unwrap();
             assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&bad));
-            assert_eq!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(String::new()));
+            assert_eq!(
+                SessionKey::from_slice(&raw),
+                SessionKey::Fingerprint(String::new())
+            );
         }
 
         // ④ 非 JSON body → 空指纹（与旧 peek unwrap_or(json!({})) 口径一致）
-        assert_eq!(SessionKey::from_slice(b"not-json"), SessionKey::from_body(&json!({})));
+        assert_eq!(
+            SessionKey::from_slice(b"not-json"),
+            SessionKey::from_body(&json!({}))
+        );
 
         // ⑤ cid / role 为非字符串：两侧一致退化为指纹路径（Option<Value> 口径）
         let body = json!({"conversation_id": 42, "messages": [{"role": 1, "content":"x"}]});
         let raw = serde_json::to_vec(&body).unwrap();
         assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&body));
-        assert!(matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(_)));
+        assert!(matches!(
+            SessionKey::from_slice(&raw),
+            SessionKey::Fingerprint(_)
+        ));
 
         // ⑥ 空 norm → 空指纹单点收口回归（审查修复 1）：无 messages / 空数组 /
         // cid trim 后为空 三类输入，两侧相等**且均为 Fingerprint("")**——
@@ -631,7 +698,9 @@ mod tests {
         let body = json!({"messages": [{"content": null}]});
         let raw = serde_json::to_vec(&body).unwrap();
         assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&body));
-        assert!(matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty()));
+        assert!(
+            matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty())
+        );
 
         // ⑧ 前 3 条中的非对象元素不致主探测失败（审查修复 2）：Value 中转
         // from_value 失败落 Default，归一化 "role 空|content 空|" 与 from_body
@@ -642,7 +711,9 @@ mod tests {
         ]});
         let raw = serde_json::to_vec(&body).unwrap();
         assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&body));
-        assert!(matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty()));
+        assert!(
+            matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty())
+        );
 
         let body = json!({"messages": [
             {"role": "user", "content": "a"},
@@ -650,13 +721,18 @@ mod tests {
         ]});
         let raw = serde_json::to_vec(&body).unwrap();
         assert_eq!(SessionKey::from_slice(&raw), SessionKey::from_body(&body));
-        assert!(matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty()));
+        assert!(
+            matches!(SessionKey::from_slice(&raw), SessionKey::Fingerprint(k) if !k.is_empty())
+        );
     }
 
     #[test]
     fn bind_recheck_keeps_recent_winner() {
         let store = StickyStore::new();
-        let key = SessionKey::from_body(&body_with(Some("c"), json!([{"role":"user","content":"x"}])));
+        let key = SessionKey::from_body(&body_with(
+            Some("c"),
+            json!([{"role":"user","content":"x"}]),
+        ));
         store.bind(&key, "uid_a", "cv1", 1000);
         // 并发双请求各自取号后先后绑定（TOCTOU）：5s 内先绑定者保持胜者
         store.bind(&key, "uid_b", "cv2", 1003);
@@ -669,8 +745,14 @@ mod tests {
     #[test]
     fn evict_expired_counts() {
         let store = StickyStore::new();
-        let k1 = SessionKey::from_body(&body_with(Some("c1"), json!([{"role":"user","content":"a"}])));
-        let k2 = SessionKey::from_body(&body_with(Some("c2"), json!([{"role":"user","content":"b"}])));
+        let k1 = SessionKey::from_body(&body_with(
+            Some("c1"),
+            json!([{"role":"user","content":"a"}]),
+        ));
+        let k2 = SessionKey::from_body(&body_with(
+            Some("c2"),
+            json!([{"role":"user","content":"b"}]),
+        ));
         store.bind(&k1, "u1", "v1", 1000);
         store.bind(&k2, "u2", "v2", 2000);
         assert_eq!(store.evict_expired(1000 + EXPLICIT_TTL_SECS + 10), 1);
@@ -681,7 +763,10 @@ mod tests {
     /// 绑定互不可见，落盘键形带前缀，加载侧经 load_ns 还原隔离
     #[test]
     fn namespace_isolates_bindings_across_pools() {
-        let key = SessionKey::from_body(&body_with(Some("c"), json!([{"role":"user","content":"x"}])));
+        let key = SessionKey::from_body(&body_with(
+            Some("c"),
+            json!([{"role":"user","content":"x"}]),
+        ));
         let wb = StickyStore::new();
         let qoder = StickyStore::with_namespace("q:");
         wb.bind(&key, "wb-uid", "cv1", 1000);
@@ -692,7 +777,13 @@ mod tests {
         assert_eq!(qoder.resolve(&key, 1003).unwrap().uid, "qd-uid");
         // 落盘键形验证：Qoder 键带 "q:" 前缀（save 走 store::db，此处仅验证
         // full_key 语义——经 resolve 行为已覆盖；直接断言内部键形）
-        let keys = qoder.inner.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+        let keys = qoder
+            .inner
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
         assert!(keys.iter().all(|k| k.starts_with("q:")));
         let wb_keys = wb.inner.lock().unwrap().keys().cloned().collect::<Vec<_>>();
         assert!(wb_keys.iter().all(|k| !k.starts_with("q:")));
@@ -713,8 +804,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let wb = StickyStore::load_ns(&dir, "");
         let qoder = StickyStore::load_ns(&dir, "q:");
-        let kw = SessionKey::from_body(&body_with(Some("cw"), json!([{"role":"user","content":"wb"}])));
-        let kq = SessionKey::from_body(&body_with(Some("cq"), json!([{"role":"user","content":"qd"}])));
+        let kw = SessionKey::from_body(&body_with(
+            Some("cw"),
+            json!([{"role":"user","content":"wb"}]),
+        ));
+        let kq = SessionKey::from_body(&body_with(
+            Some("cq"),
+            json!([{"role":"user","content":"qd"}]),
+        ));
         let now = chrono::Utc::now().timestamp();
         wb.bind(&kw, "wb-uid", "cvw", now);
         wb.save(&dir);
@@ -743,18 +840,23 @@ mod tests {
         ));
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let store = StickyStore::new();
-        let key = SessionKey::from_body(&body_with(Some("c"), json!([{"role":"user","content":"x"}])));
+        let key = SessionKey::from_body(&body_with(
+            Some("c"),
+            json!([{"role":"user","content":"x"}]),
+        ));
         // P6：save 落库前会按真实时钟清理过期绑定 → 测试绑定也用真实时间
         let now = chrono::Utc::now().timestamp();
         store.bind(&key, "u1", "v1", now);
         store.save(&dir);
         // SQLite 化（P6）：落盘 = sticky_bindings 表
-        let snapshot1 = crate::store::docs::sticky_bindings_load(&crate::store::db(&dir)).to_string();
+        let snapshot1 =
+            crate::store::docs::sticky_bindings_load(&crate::store::db(&dir)).to_string();
         assert!(snapshot1.contains("v1"), "落盘应写入 sticky_bindings 表");
         // 1s 内再次 bind + save：落盘被节流跳过，内容不变
         store.bind(&key, "u2", "v2", now + 6);
         store.save(&dir);
-        let snapshot2 = crate::store::docs::sticky_bindings_load(&crate::store::db(&dir)).to_string();
+        let snapshot2 =
+            crate::store::docs::sticky_bindings_load(&crate::store::db(&dir)).to_string();
         assert_eq!(snapshot1, snapshot2, "距上次成功保存 <1000ms 应跳过落库");
         // 内存态已更新（resolve 读到新绑定）
         assert_eq!(store.resolve(&key, now + 7).unwrap().uid, "u2");
@@ -791,7 +893,8 @@ mod tests {
         store.save(&dir);
         assert!(crate::store::db(&dir)
             .with_conn(|c| {
-                let n: i64 = c.query_row("SELECT COUNT(*) FROM sticky_bindings", [], |r| r.get(0))?;
+                let n: i64 =
+                    c.query_row("SELECT COUNT(*) FROM sticky_bindings", [], |r| r.get(0))?;
                 Ok(n > 0)
             })
             .unwrap_or(false));

@@ -54,12 +54,18 @@ pub fn cleanup_residual_bypass(data_dir: &Path) {
     // 审查修复：读失败（reg 命令执行失败等）必须与「值缺失」区分——此前统一按空表
     // 处理会覆盖写清空用户白名单。读失败保留标记，下次启动重试
     let Ok(enable) = win::reg_query_value(key, "ProxyEnable") else {
-        crate::fs_utils::app_log(data_dir, "清理 OAuth 豁免残留：读取 ProxyEnable 失败，保留标记待下次启动重试");
+        crate::fs_utils::app_log(
+            data_dir,
+            "清理 OAuth 豁免残留：读取 ProxyEnable 失败，保留标记待下次启动重试",
+        );
         return;
     };
     if win::proxy_enabled(enable.as_deref()) {
         let Ok(override_val) = win::reg_query_value(key, "ProxyOverride") else {
-            crate::fs_utils::app_log(data_dir, "清理 OAuth 豁免残留：读取 ProxyOverride 失败，保留标记待重试（不以空表覆盖写）");
+            crate::fs_utils::app_log(
+                data_dir,
+                "清理 OAuth 豁免残留：读取 ProxyOverride 失败，保留标记待重试（不以空表覆盖写）",
+            );
             return;
         };
         let current = override_val.unwrap_or_default();
@@ -98,7 +104,12 @@ pub fn enable_oauth_bypass(data_dir: &Path) -> Result<bool, String> {
     };
     // ProxyEnable/ProxyServer 读失败保守按「不匹配」处理（Ok(false) 不改写）：
     // 无法确认系统代理指向本软件时绝不触碰用户配置
-    if !win::proxy_enabled(win::reg_query_value(key, "ProxyEnable").ok().flatten().as_deref()) {
+    if !win::proxy_enabled(
+        win::reg_query_value(key, "ProxyEnable")
+            .ok()
+            .flatten()
+            .as_deref(),
+    ) {
         return Ok(false);
     }
     // 仅当系统代理确实指向本软件 MITM 端口时才改写（用户自己的代理不碰）
@@ -164,7 +175,9 @@ pub fn disable_oauth_bypass(data_dir: &Path) -> Result<(), String> {
         None => {}
         Some(v) if win::proxy_enabled(Some(v.as_str())) => {
             let Ok(override_val) = win::reg_query_value(key, "ProxyOverride") else {
-                return Err("读取 ProxyOverride 失败，保留 OAuth 豁免清单待重试（不以空表覆盖写）".into());
+                return Err(
+                    "读取 ProxyOverride 失败，保留 OAuth 豁免清单待重试（不以空表覆盖写）".into(),
+                );
             };
             let current = override_val.unwrap_or_default();
             let remaining: Vec<&str> = current

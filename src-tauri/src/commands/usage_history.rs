@@ -138,7 +138,11 @@ struct CacheFile {
     accounts: BTreeMap<String, CachedAccount>,
 }
 
-fn account_summary(name: String, uid: String, daily: &BTreeMap<String, UsageDayStat>) -> UsageHistoryAccount {
+fn account_summary(
+    name: String,
+    uid: String,
+    daily: &BTreeMap<String, UsageDayStat>,
+) -> UsageHistoryAccount {
     // 防御：date 一律从映射键回填（旧缓存条目的 date 字段可能为空串）
     let daily = daily
         .iter()
@@ -159,16 +163,17 @@ fn account_summary(name: String, uid: String, daily: &BTreeMap<String, UsageDayS
 
 /// Unix 秒 → 本地自然日（YYYY-MM-DD）
 fn local_date_of(ts: i64) -> Option<String> {
-    chrono::DateTime::from_timestamp(ts, 0)
-        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+    chrono::DateTime::from_timestamp(ts, 0).map(|dt| {
+        dt.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string()
+    })
 }
 
 /// 本地自然日 → 当日 00:00 的 Unix 秒（本地时区；无效日期回退 None）
 fn local_midnight_ts(date: &str) -> Option<i64> {
     let d = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    match chrono::Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
-    {
+    match chrono::Local.from_local_datetime(&d.and_hms_opt(0, 0, 0)?) {
         chrono::LocalResult::Single(dt) => Some(dt.timestamp()),
         chrono::LocalResult::Ambiguous(dt, _) => Some(dt.timestamp()),
         chrono::LocalResult::None => None,
@@ -354,8 +359,14 @@ fn fetch_chunk(
             e.sessions += 1;
             *e.models.entry(model).or_insert(0.0) += credits;
             if let Some(extra) = s.get("extra_info") {
-                e.input_tokens += extra.get("input_token").and_then(Value::as_u64).unwrap_or(0);
-                e.output_tokens += extra.get("output_token").and_then(Value::as_u64).unwrap_or(0);
+                e.input_tokens += extra
+                    .get("input_token")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                e.output_tokens += extra
+                    .get("output_token")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 e.cache_read_tokens += extra
                     .get("cache_read_token")
                     .and_then(Value::as_u64)
@@ -488,9 +499,9 @@ pub fn usage_history_fetch_impl(
 
     // 纯缓存读取（零网络；尚未拉取过的账号如实提示）——不持锁
     if !fresh {
-        let cache: CacheFile = serde_json::from_value(
-            crate::store::docs::usage_history_load(&crate::store::db(&state.data_dir)),
-        )
+        let cache: CacheFile = serde_json::from_value(crate::store::docs::usage_history_load(
+            &crate::store::db(&state.data_dir),
+        ))
         .unwrap_or_default();
         let mut out = Vec::new();
         for a in &accounts.accounts {
@@ -517,9 +528,9 @@ pub fn usage_history_fetch_impl(
 
     // fresh 拉取：全程持表级互斥（load→网络→save；并发拉取串行化防丢增量）
     let _guard = USAGE_HISTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut cache: CacheFile = serde_json::from_value(
-        crate::store::docs::usage_history_load(&crate::store::db(&state.data_dir)),
-    )
+    let mut cache: CacheFile = serde_json::from_value(crate::store::docs::usage_history_load(
+        &crate::store::db(&state.data_dir),
+    ))
     .unwrap_or_default();
 
     // 增量拉取：无缓存账号全量近一年；已有账号从上次拉取日 00:00 重拉并替换该日及之后
@@ -577,14 +588,20 @@ pub fn usage_history_fetch_impl(
             "Trae 消耗明细拉取失败（{}/{} 账号）：{}",
             errors.len(),
             attempted,
-            errors.values().next().map(String::as_str).unwrap_or("未知错误")
+            errors
+                .values()
+                .next()
+                .map(String::as_str)
+                .unwrap_or("未知错误")
         ));
     }
 
     cache.fetched_at = Some(now_ts);
     let _ = serde_json::to_value(&cache)
         .map_err(|e| e.to_string())
-        .and_then(|v| crate::store::docs::usage_history_save(&crate::store::db(&state.data_dir), &v));
+        .and_then(|v| {
+            crate::store::docs::usage_history_save(&crate::store::db(&state.data_dir), &v)
+        });
 
     let mut out = Vec::new();
     for a in &accounts.accounts {
@@ -711,9 +728,9 @@ pub fn usage_sessions_query(
     page: Option<u32>,
     page_size: Option<u32>,
 ) -> Result<UsageSessionsResult, String> {
-    let cache: CacheFile = serde_json::from_value(
-        crate::store::docs::usage_history_load(&crate::store::db(&state.data_dir)),
-    )
+    let cache: CacheFile = serde_json::from_value(crate::store::docs::usage_history_load(
+        &crate::store::db(&state.data_dir),
+    ))
     .unwrap_or_default();
 
     let page = page.unwrap_or(1).max(1);
@@ -767,7 +784,10 @@ pub fn usage_sessions_query(
     }
 
     // 新会话在前（同 ts 按 session_id 稳定排序）
-    rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.session_id.cmp(&a.session_id)));
+    rows.sort_by(|a, b| {
+        b.ts.cmp(&a.ts)
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
     let total = rows.len() as u64;
     let credits_total = rows.iter().map(|r| r.credits).sum();
     // 页码夹取：越界页回夹到最后一页（数据减少后翻页不再出现空页）；乘法 u64 饱和
@@ -803,7 +823,10 @@ mod tests {
         let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else {
             panic!("timestamp out of range");
         };
-        let date = dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+        let date = dt
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string();
         let mut agg: BTreeMap<String, UsageDayStat> = BTreeMap::new();
         let e = agg.entry(date.clone()).or_default();
         e.date = date.clone();
@@ -908,17 +931,32 @@ mod tests {
                 .unwrap_or(0)
         };
         let row = UsageSessionRow {
-            session_id: s.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string(),
+            session_id: s
+                .get("session_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             ts: s.get("usage_time").and_then(Value::as_i64).unwrap_or(0),
             model: String::new(),
-            mode: s.get("mode").and_then(Value::as_str).unwrap_or_default().to_string(),
+            mode: s
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             credits: extract_session_credits(&s),
-            cost_money: s.get("cost_money_float").and_then(Value::as_f64).unwrap_or(0.0),
+            cost_money: s
+                .get("cost_money_float")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
             input_tokens: tok("input_token"),
             output_tokens: tok("output_token"),
             cache_read_tokens: tok("cache_read_token"),
             cache_write_tokens: tok("cache_write_token"),
-            preview: s.get("user_input_preview").and_then(Value::as_str).map(truncate_preview).unwrap_or_default(),
+            preview: s
+                .get("user_input_preview")
+                .and_then(Value::as_str)
+                .map(truncate_preview)
+                .unwrap_or_default(),
         };
         assert_eq!(row.ts, 1_789_009_361);
         assert!((row.credits - 2.0).abs() < 1e-9);

@@ -104,7 +104,12 @@ fn run_reset_item(id: &str, items: &[String]) -> Result<String, String> {
         "vscdb_auth" => {
             let n = remove_files(
                 &gs,
-                &["state.vscdb", "state.vscdb-wal", "state.vscdb-shm", "state.vscdb.backup"],
+                &[
+                    "state.vscdb",
+                    "state.vscdb-wal",
+                    "state.vscdb-shm",
+                    "state.vscdb.backup",
+                ],
             )?;
             Ok(format!("已删除登录令牌库 {n}/4 个文件"))
         }
@@ -115,7 +120,8 @@ fn run_reset_item(id: &str, items: &[String]) -> Result<String, String> {
         "machine_identity" => {
             let n = remove_files(&base, &["machineid", "Local State", "Preferences"])?;
             let mut detail = format!("已删除机器身份文件 {n}/3 个");
-            if n > 0 && !items.iter().any(|i| i == "vscdb_auth") && gs.join("state.vscdb").exists() {
+            if n > 0 && !items.iter().any(|i| i == "vscdb_auth") && gs.join("state.vscdb").exists()
+            {
                 detail.push_str(
                     "（注意：Local State 已删但「登录令牌库」未勾选，残留 state.vscdb 的解密密钥已丢失，客户端需重新登录；建议下次一并勾选）",
                 );
@@ -136,7 +142,10 @@ fn run_reset_item(id: &str, items: &[String]) -> Result<String, String> {
         },
         "shared_client_cache" => {
             let cache = base.join("SharedClientCache").join("cache");
-            let n = remove_files(&cache, &["id", "machine_token.json", "client.json", "status.json"])?;
+            let n = remove_files(
+                &cache,
+                &["id", "machine_token.json", "client.json", "status.json"],
+            )?;
             Ok(format!("已删除客户端身份文件 {n}/4 个"))
         }
         "cli_auth" => match cli_dir() {
@@ -185,21 +194,45 @@ pub fn qoder_env_reset_items() -> Vec<QoderResetItem> {
         .iter()
         .map(|(id, label, detail)| {
             let in_gs = |name: &str| gs.as_ref().map(|g| g.join(name).exists()).unwrap_or(false);
-            let in_base = |name: &str| base.as_ref().map(|b| b.join(name).exists()).unwrap_or(false);
+            let in_base = |name: &str| {
+                base.as_ref()
+                    .map(|b| b.join(name).exists())
+                    .unwrap_or(false)
+            };
             let exists = match *id {
                 "vscdb_auth" => {
-                    in_gs("state.vscdb") || in_gs("state.vscdb-wal") || in_gs("state.vscdb-shm") || in_gs("state.vscdb.backup")
+                    in_gs("state.vscdb")
+                        || in_gs("state.vscdb-wal")
+                        || in_gs("state.vscdb-shm")
+                        || in_gs("state.vscdb.backup")
                 }
                 "storage_json" => in_gs("storage.json"),
-                "machine_identity" => in_base("machineid") || in_base("Local State") || in_base("Preferences"),
-                "local_storage" => base.as_ref().map(|b| b.join("Local Storage").join("leveldb").is_dir()).unwrap_or(false),
-                "network_cookies" => base.as_ref().map(|b| b.join("Network").is_dir()).unwrap_or(false),
-                "session_storage" => base.as_ref().map(|b| b.join("Session Storage").is_dir()).unwrap_or(false),
+                "machine_identity" => {
+                    in_base("machineid") || in_base("Local State") || in_base("Preferences")
+                }
+                "local_storage" => base
+                    .as_ref()
+                    .map(|b| b.join("Local Storage").join("leveldb").is_dir())
+                    .unwrap_or(false),
+                "network_cookies" => base
+                    .as_ref()
+                    .map(|b| b.join("Network").is_dir())
+                    .unwrap_or(false),
+                "session_storage" => base
+                    .as_ref()
+                    .map(|b| b.join("Session Storage").is_dir())
+                    .unwrap_or(false),
                 "shared_client_cache" => {
                     in_base("SharedClientCache")
                         && ["id", "machine_token.json", "client.json", "status.json"]
                             .iter()
-                            .any(|f| base.as_ref().map(|b| b.join("SharedClientCache").join("cache").join(f).exists()).unwrap_or(false))
+                            .any(|f| {
+                                base.as_ref()
+                                    .map(|b| {
+                                        b.join("SharedClientCache").join("cache").join(f).exists()
+                                    })
+                                    .unwrap_or(false)
+                            })
                 }
                 "cli_auth" => cli_dir().map(|d| d.is_dir()).unwrap_or(false),
                 "work_client" => work_data_dir()
@@ -243,7 +276,9 @@ pub async fn qoder_env_reset(
         // 按勾选项执行（单项失败不中断其余项）
         for id in &items {
             match run_reset_item(id, &items) {
-                Ok(detail) => results.push(serde_json::json!({ "id": id, "ok": true, "detail": detail })),
+                Ok(detail) => {
+                    results.push(serde_json::json!({ "id": id, "ok": true, "detail": detail }))
+                }
                 Err(e) => results.push(serde_json::json!({ "id": id, "ok": false, "detail": e })),
             }
         }

@@ -55,7 +55,11 @@ fn cli_current_account_id() -> Option<String> {
 /// 从 token store 取账号 access_token（CLI 桥唯一凭证来源；auth 文件只读态不入桥）。
 fn cli_token_of(state: &AppState, account_id: &str) -> Option<String> {
     let store: serde_json::Value = crate::tasks::wb_common::load_token_store(state);
-    let rec = store.get("tokens").and_then(|t| t.get(account_id)).cloned().unwrap_or_default();
+    let rec = store
+        .get("tokens")
+        .and_then(|t| t.get(account_id))
+        .cloned()
+        .unwrap_or_default();
     as_str(fs_utils::dig(&rec, &["access_token"])).filter(|t| !t.is_empty())
 }
 
@@ -64,7 +68,11 @@ fn cli_token_of(state: &AppState, account_id: &str) -> Option<String> {
 fn cli_candidates(state: &AppState) -> Vec<workbuddy_cli::CliCandidate> {
     let cache: serde_json::Value =
         crate::store::db(&state.data_dir).kv_get("workbuddy_credits_cache");
-    let cache_accounts = cache.get("accounts").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let cache_accounts = cache
+        .get("accounts")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let pool = load_pool(state);
     let now_ms = chrono::Utc::now().timestamp_millis();
     let has_store = |id: &str| cli_token_of(state, id).is_some();
@@ -72,7 +80,11 @@ fn cli_candidates(state: &AppState) -> Vec<workbuddy_cli::CliCandidate> {
     pool.accounts
         .iter()
         .map(|a| {
-            let display = if a.nickname.is_empty() { a.id.clone() } else { a.nickname.clone() };
+            let display = if a.nickname.is_empty() {
+                a.id.clone()
+            } else {
+                a.nickname.clone()
+            };
             if !has_store(&a.id) {
                 return workbuddy_cli::CliCandidate {
                     account_id: a.id.clone(),
@@ -119,7 +131,11 @@ fn cli_candidates(state: &AppState) -> Vec<workbuddy_cli::CliCandidate> {
                 soonest_expire_at_ms: soonest,
                 total_remaining: total,
                 valid: total > 0.0,
-                error: if total > 0.0 { None } else { Some("无剩余积分（或已全部过期）".into()) },
+                error: if total > 0.0 {
+                    None
+                } else {
+                    Some("无剩余积分（或已全部过期）".into())
+                },
             }
         })
         .collect()
@@ -148,7 +164,13 @@ fn cli_status_value(state: &AppState) -> serde_json::Value {
     let active_name = current_id
         .as_ref()
         .and_then(|id| pool.accounts.iter().find(|a| &a.id == id))
-        .map(|a| if a.nickname.is_empty() { a.id.clone() } else { a.nickname.clone() });
+        .map(|a| {
+            if a.nickname.is_empty() {
+                a.id.clone()
+            } else {
+                a.nickname.clone()
+            }
+        });
     serde_json::json!({
         "settings_present": cli_settings_path().is_file(),
         "env_token_present": token_present,
@@ -183,7 +205,9 @@ fn apply_cli_token(token: &str) -> Result<(), String> {
     fs_utils::write_json(&path, &value)?;
     // 回读校验：写入的认证信息必须与目标账号一致
     let verify = fs_utils::read_json::<serde_json::Value>(&path);
-    if workbuddy_cli::settings_env_token(&verify).as_deref() != Some(workbuddy_cli::clean_bearer(token)) {
+    if workbuddy_cli::settings_env_token(&verify).as_deref()
+        != Some(workbuddy_cli::clean_bearer(token))
+    {
         return Err("写入后回读校验失败：CodeBuddy settings.json 认证信息与目标账号不一致".into());
     }
     Ok(())
@@ -196,14 +220,21 @@ pub fn workbuddy_cli_status(state: State<AppState>) -> serde_json::Value {
 
 /// 手动切 CLI 账号（F-06 桥）：token store 凭证 → settings.json env，记录状态与日志。
 #[tauri::command(async)]
-pub fn workbuddy_cli_bridge_set(state: State<AppState>, user_id: String) -> Result<serde_json::Value, String> {
+pub fn workbuddy_cli_bridge_set(
+    state: State<AppState>,
+    user_id: String,
+) -> Result<serde_json::Value, String> {
     let pool = load_pool(&state);
     let acct = pool
         .accounts
         .iter()
         .find(|a| a.id == user_id)
         .ok_or_else(|| format!("账号不存在: {user_id}"))?;
-    let display = if acct.nickname.is_empty() { acct.id.clone() } else { acct.nickname.clone() };
+    let display = if acct.nickname.is_empty() {
+        acct.id.clone()
+    } else {
+        acct.nickname.clone()
+    };
     let token = cli_token_of(&state, &acct.id)
         .ok_or_else(|| "该账号无工具侧凭证副本，请先导入凭证（auth 导入或续期回写）".to_string())?;
 
@@ -228,7 +259,10 @@ pub fn workbuddy_cli_bridge_set(state: State<AppState>, user_id: String) -> Resu
         }),
     );
     crate::store::db(&state.data_dir).kv_set("wb_cli_rotate_state", &st)?;
-    fs_utils::app_log(&state.data_dir, &format!("CodeBuddy CLI 手动切号: {} ({})", display, acct.id));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("CodeBuddy CLI 手动切号: {} ({})", display, acct.id),
+    );
     Ok(cli_status_value(&state))
 }
 
@@ -240,7 +274,10 @@ pub fn workbuddy_cli_rotate_run(state: State<AppState>) -> serde_json::Value {
 
 /// 轮换日志（新→旧，供前端展示；无凭证字段）。
 #[tauri::command]
-pub fn workbuddy_cli_rotate_logs(state: State<AppState>, limit: Option<usize>) -> Vec<serde_json::Value> {
+pub fn workbuddy_cli_rotate_logs(
+    state: State<AppState>,
+    limit: Option<usize>,
+) -> Vec<serde_json::Value> {
     let st = load_cli_rotate_state(&state);
     let mut logs = st.logs;
     logs.reverse();
@@ -249,7 +286,8 @@ pub fn workbuddy_cli_rotate_logs(state: State<AppState>, limit: Option<usize>) -
 
 /// 轮换周期核心（手动命令与后台线程共用；线程路径静默，不弹通知）。
 fn cli_rotate_cycle(state: &AppState) -> serde_json::Value {
-    let (cooldown_ms, gap_ms, urgency_ms, guard_ms, _interval, min_remaining) = cli_rotate_config(state);
+    let (cooldown_ms, gap_ms, urgency_ms, guard_ms, _interval, min_remaining) =
+        cli_rotate_config(state);
     let candidates = cli_candidates(state);
     let current = cli_current_account_id();
     let st0 = load_cli_rotate_state(state);
@@ -343,7 +381,10 @@ fn cli_rotate_cycle(state: &AppState) -> serde_json::Value {
             &state.data_dir,
             &format!(
                 "CodeBuddy CLI 自动轮换: → {}",
-                result.pointer("/to/name").and_then(|v| v.as_str()).unwrap_or("?")
+                result
+                    .pointer("/to/name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("?")
             ),
         );
     }

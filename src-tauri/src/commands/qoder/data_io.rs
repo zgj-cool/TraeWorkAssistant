@@ -49,8 +49,8 @@ pub(crate) enum KdfScheme {
 /// Argon2id 口令派生（19MiB 内存困难 / t=2 / p=1 / 32 字节输出，OWASP 推荐档）
 fn kdf_password_argon2(password: &[u8], salt: &[u8]) -> Result<[u8; 32], String> {
     use argon2::{Algorithm, Argon2, Params, Version};
-    let params = Params::new(19_456, 2, 1, Some(32))
-        .map_err(|e| format!("口令派生参数无效: {e}"))?;
+    let params =
+        Params::new(19_456, 2, 1, Some(32)).map_err(|e| format!("口令派生参数无效: {e}"))?;
     let a2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = [0u8; 32];
     a2.hash_password_into(password, salt, &mut key)
@@ -131,7 +131,9 @@ pub(crate) fn open_payload(
 // 信封判定（对齐 Qoder「含凭证必须设密码」口径），经 qoder/mod.rs glob 再导出可用
 pub(crate) fn envelope_data_of(payload: &Value) -> Option<Vec<u8>> {
     let data = payload.get("data")?.as_str()?;
-    let raw = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
     raw.starts_with(EXPORT_MAGIC).then_some(raw)
 }
 
@@ -154,11 +156,13 @@ pub(crate) fn kdf_scheme_of(payload: &Value) -> Result<KdfScheme, String> {
     let n = raw
         .strip_prefix("sha256-iter-")
         .ok_or("导出文件的 KDF 算法不识别（可能由更新版本的应用生成），请升级后重试")?;
-    let n: u32 = n
-        .parse()
-        .map_err(|_| "导出文件的 KDF 参数不识别（可能由更新版本的应用生成），请升级后重试".to_string())?;
+    let n: u32 = n.parse().map_err(|_| {
+        "导出文件的 KDF 参数不识别（可能由更新版本的应用生成），请升级后重试".to_string()
+    })?;
     if n == 0 || n > MAX_KDF_ITERS {
-        return Err("导出文件的 KDF 轮数超出支持范围（可能由更新版本的应用生成），请升级后重试".into());
+        return Err(
+            "导出文件的 KDF 轮数超出支持范围（可能由更新版本的应用生成），请升级后重试".into(),
+        );
     }
     Ok(KdfScheme::Sha256Iters(n))
 }
@@ -281,8 +285,8 @@ type MergeResult = Result<(String, bool), String>;
 ///   credits_* 属本地运行态不覆盖；device_profile 仅本地为空才补入（指纹红线）
 /// - 新增：导出文件字段全量采用（含 group_id/note/device_profile）
 fn merge_account(pool: &mut Vec<QoderAccount>, a: &Value) -> MergeResult {
-    let parsed: QoderAccount = serde_json::from_value(a.clone())
-        .map_err(|e| format!("账号字段解析失败: {e}"))?;
+    let parsed: QoderAccount =
+        serde_json::from_value(a.clone()).map_err(|e| format!("账号字段解析失败: {e}"))?;
     let id = parsed.id.clone();
     if id.is_empty() {
         return Err("缺少 id".into());
@@ -350,7 +354,11 @@ fn has_plaintext_credentials(payload: &Value) -> bool {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .is_empty()
-                            || !c.get("pat").and_then(Value::as_str).unwrap_or("").is_empty()
+                            || !c
+                                .get("pat")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .is_empty()
                     })
                     .unwrap_or(false)
             })
@@ -391,9 +399,9 @@ fn qoder_accounts_import_impl(
     let mut plaintext_credentials = false;
     let payload = match envelope_data_of(&payload) {
         Some(sealed) => {
-            let pwd = password.filter(|p| !p.trim().is_empty()).ok_or(
-                "该导出文件已加密（AIWQENC1 信封），需要提供导出时设置的密码才能导入",
-            )?;
+            let pwd = password
+                .filter(|p| !p.trim().is_empty())
+                .ok_or("该导出文件已加密（AIWQENC1 信封），需要提供导出时设置的密码才能导入")?;
             let plain = open_payload(&sealed, &pwd, kdf_scheme_of(&payload)?)?;
             serde_json::from_slice::<Value>(&plain)
                 .map_err(|e| format!("解密后内容解析失败: {e}"))?
@@ -421,7 +429,10 @@ fn qoder_accounts_import_impl(
     // 全程持池锁：签到/刷新/积分回写等通道的「load→改→save」并发时整池覆盖会丢导入。
     // 写路径必须走 checked 版：池存在损坏行时拒绝导入（坏行静默丢弃后 save 会整池
     // 覆盖永久丢账号，违反 common.rs 红线）
-    let _guard = state.qoder_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .qoder_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_pool_checked(state)?;
     // 分组定义合并（审查修复 / P0 需求①）：分组定义统一存共享 groups 表，
     // 导出载荷携带的 groups（旧版无此字段则跳过）按 id 幂等合并进共享定义——
@@ -431,7 +442,10 @@ fn qoder_accounts_import_impl(
     // defs「load→save」互相覆盖丢新分组；且池损坏提前 Err 时不再产生分组副作用
     let store = crate::store::db(&state.data_dir);
     let defs: Vec<crate::models::Group> = {
-        let _defs_guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _defs_guard = state
+            .group_defs_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let defs = crate::store::docs::group_defs_load(&store);
         if let Some(groups) = payload.get("groups").and_then(Value::as_array) {
             let mut defs = defs;
@@ -480,7 +494,13 @@ fn qoder_accounts_import_impl(
                 } else {
                     updated += 1;
                 }
-                crate::commands::tags::collect_import_tags(a, &final_id, &tag_defs, &mut tag_bindings, &mut tags_ignored);
+                crate::commands::tags::collect_import_tags(
+                    a,
+                    &final_id,
+                    &tag_defs,
+                    &mut tag_bindings,
+                    &mut tags_ignored,
+                );
                 // 凭证副本回写（导出时含凭证才有效）：至少有作业令牌或 PAT 才落库
                 if let Some(cred) = a.get("credential").filter(|c| c.is_object()) {
                     // §5.10 红线纵深：入库前剥离设备字段（指纹只存账号池 device_profile，
@@ -583,13 +603,15 @@ mod tests {
     /// F-80-余 v2 迁移提示判据：任一账号 credential 含非空 access_token/pat
     #[test]
     fn plaintext_credential_detection() {
-        let with = serde_json::json!({"accounts":[{"id":"a","credential":{"access_token":"pt-x"}}]});
+        let with =
+            serde_json::json!({"accounts":[{"id":"a","credential":{"access_token":"pt-x"}}]});
         assert!(has_plaintext_credentials(&with));
         let with_pat = serde_json::json!({"accounts":[{"id":"a","credential":{"pat":"jt-x"}}]});
         assert!(has_plaintext_credentials(&with_pat));
         let without = serde_json::json!({"accounts":[{"id":"a"}]});
         assert!(!has_plaintext_credentials(&without));
-        let empty_cred = serde_json::json!({"accounts":[{"id":"a","credential":{"access_token":""}}]});
+        let empty_cred =
+            serde_json::json!({"accounts":[{"id":"a","credential":{"access_token":""}}]});
         assert!(!has_plaintext_credentials(&empty_cred));
         let empty = serde_json::json!({"other": 1});
         assert!(!has_plaintext_credentials(&empty));

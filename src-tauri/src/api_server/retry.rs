@@ -316,7 +316,10 @@ mod tests {
     fn auth_errors_switch_and_bad_request_is_fatal() {
         assert_eq!(retry_plan(401, "", 0, None), RetryAction::SwitchKey);
         assert_eq!(retry_plan(403, "", 0, None), RetryAction::SwitchKey);
-        assert_eq!(retry_plan(400, "context_too_long", 0, None), RetryAction::Fatal);
+        assert_eq!(
+            retry_plan(400, "context_too_long", 0, None),
+            RetryAction::Fatal
+        );
         assert_eq!(retry_plan(404, "", 0, None), RetryAction::Fatal);
         assert_eq!(retry_plan(422, "", 0, None), RetryAction::Fatal);
     }
@@ -328,33 +331,51 @@ mod tests {
             retry_plan(400, "insufficient credit balance", 0, None),
             RetryAction::SwitchKey
         );
-        assert_eq!(retry_plan(400, "积分不足，请充值", 0, None), RetryAction::SwitchKey);
-        assert_eq!(retry_plan(400, "账户额度不足", 0, None), RetryAction::SwitchKey);
+        assert_eq!(
+            retry_plan(400, "积分不足，请充值", 0, None),
+            RetryAction::SwitchKey
+        );
+        assert_eq!(
+            retry_plan(400, "账户额度不足", 0, None),
+            RetryAction::SwitchKey
+        );
         // 同号重试（attempt>0）后耗尽仍换号——issue #67 核心场景
         assert_eq!(
             retry_plan(400, "insufficient credit", 1, None),
             RetryAction::SwitchKey
         );
         // quota exceeded 有意不命中（4008 频率限流走 SoftRate 口径）
-        assert_eq!(retry_plan(400, "quota exceeded", 0, None), RetryAction::Fatal);
+        assert_eq!(
+            retry_plan(400, "quota exceeded", 0, None),
+            RetryAction::Fatal
+        );
         // 非 400 状态码不受影响
-        assert_eq!(retry_plan(500, "insufficient credit", 0, None), RetryAction::SwitchKey);
+        assert_eq!(
+            retry_plan(500, "insufficient credit", 0, None),
+            RetryAction::SwitchKey
+        );
     }
 
     #[test]
     fn illegal_channel_code_match_tolerates_whitespace() {
         // 紧凑与空白两种序列化形态均命中（issue #57 审查修复）
-        assert!(is_illegal_channel_error(r#"{"error":{"code":11128,"msg":"x"}}"#));
+        assert!(is_illegal_channel_error(
+            r#"{"error":{"code":11128,"msg":"x"}}"#
+        ));
         assert!(is_illegal_channel_error(r#"{"error":{"code": 11128 }}"#));
-        assert!(is_illegal_channel_error(r#"{"error" : {"code"
-: 11128}}"#));
+        assert!(is_illegal_channel_error(
+            r#"{"error" : {"code"
+: 11128}}"#
+        ));
         // 数字边界：更长数字不误撞
         assert!(!is_illegal_channel_error(r#"{"code":111280}"#));
         assert!(!is_illegal_channel_error(r#"{"code":111289}"#));
         // 键名引号边界：some_code 等字段不误撞
         assert!(!is_illegal_channel_error(r#"{"some_code":11128}"#));
         // 关键词兜底仍有效
-        assert!(is_illegal_channel_error("Illegal API invocation from channel"));
+        assert!(is_illegal_channel_error(
+            "Illegal API invocation from channel"
+        ));
         assert!(!is_illegal_channel_error("normal upstream error"));
     }
 
@@ -374,7 +395,12 @@ mod tests {
         assert!(!is_account_restricted_error("insufficient credit"));
         // 400 + 11140 → SwitchKey（换号接替），不得 Fatal 卡死在受限账号
         assert_eq!(
-            retry_plan(400, r#"{"code":11140,"msg":"账号存在异常行为，已被限制使用"}"#, 0, None),
+            retry_plan(
+                400,
+                r#"{"code":11140,"msg":"账号存在异常行为，已被限制使用"}"#,
+                0,
+                None
+            ),
             RetryAction::SwitchKey
         );
         // 与 11128 渠道级互不误撞

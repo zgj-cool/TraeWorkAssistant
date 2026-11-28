@@ -81,11 +81,7 @@ impl WbModel {
             .iter()
             .filter(|e| rank(e) <= req_rank)
             .max_by_key(|e| rank(e))
-            .or_else(|| {
-                self.supported_efforts
-                    .iter()
-                    .min_by_key(|e| rank(e))
-            })
+            .or_else(|| self.supported_efforts.iter().min_by_key(|e| rank(e)))
             .cloned()
     }
 }
@@ -235,10 +231,7 @@ pub fn parse_v3_config(body: &Value) -> Vec<WbModel> {
             // 对象形态（兼容上游升级）：优先复用元数据解析器——supportsImages/
             // disabledMultimodal/credits 倍率全覆盖（原手写链 supports_image 硬编码
             // false，图片能力声明全丢且 merge_static_fallback 不回填）
-            if m.id.is_empty()
-                || !seen.insert(m.id.clone())
-                || is_noise_model_id(&m.id)
-            {
+            if m.id.is_empty() || !seen.insert(m.id.clone()) || is_noise_model_id(&m.id) {
                 continue;
             }
             out.push(m);
@@ -261,16 +254,29 @@ pub fn parse_v3_config(body: &Value) -> Vec<WbModel> {
                     .unwrap_or("")
                     .to_string()
             };
-            let efforts: Vec<String> = ["supportedEfforts", "efforts", "reasoningEfforts", "reasoning_efforts"]
-                .iter()
-                .find_map(|k| e.get(*k).and_then(|v| v.as_array()).cloned())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let rate = num(&["rate", "ratio", "costRatio", "cost_ratio", "multiplier", "price", "creditRate"]);
+            let efforts: Vec<String> = [
+                "supportedEfforts",
+                "efforts",
+                "reasoningEfforts",
+                "reasoning_efforts",
+            ]
+            .iter()
+            .find_map(|k| e.get(*k).and_then(|v| v.as_array()).cloned())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+            let rate = num(&[
+                "rate",
+                "ratio",
+                "costRatio",
+                "cost_ratio",
+                "multiplier",
+                "price",
+                "creditRate",
+            ]);
             let rate = if rate != 0.0 {
                 rate
             } else {
@@ -292,18 +298,22 @@ pub fn parse_v3_config(body: &Value) -> Vec<WbModel> {
             WbModel {
                 id,
                 display: sval(&["name", "title", "display", "displayName"]),
-                context_length: num(&["contextLength", "context_length", "contextWindow", "maxContextTokens", "maxContextLength"]) as u64,
-                max_tokens: num(&["maxOutputTokens", "maxTokens", "max_tokens", "maxOutput"]) as u64,
+                context_length: num(&[
+                    "contextLength",
+                    "context_length",
+                    "contextWindow",
+                    "maxContextTokens",
+                    "maxContextLength",
+                ]) as u64,
+                max_tokens: num(&["maxOutputTokens", "maxTokens", "max_tokens", "maxOutput"])
+                    as u64,
                 supports_image: false,
                 supported_efforts: efforts,
                 effort_override: None,
                 rate,
             }
         };
-        if m.id.is_empty()
-            || !seen.insert(m.id.clone())
-            || is_noise_model_id(&m.id)
-        {
+        if m.id.is_empty() || !seen.insert(m.id.clone()) || is_noise_model_id(&m.id) {
             continue; // 无 id 剔除 / 重复 id 保留首个 / 路由别名黑名单
         }
         out.push(m);
@@ -356,7 +366,11 @@ fn merge_static_fallback(models: Vec<WbModel>) -> Vec<WbModel> {
 /// （kv [`BUDDY_AI_CATALOG_KEY`]，T5.1/F-37 同款「失败保持本地不动」口径）。
 /// 鉴权与 UA 对齐 R-5/R-3：Bearer（buddy-ai 池账号 token）+ X-User-Id +
 /// REGION_GLOBAL.ua（自带 CLI 段，51 全量的前提）。
-pub fn buddy_ai_fetch_and_replace(data_dir: &Path, uid: &str, token: &str) -> Result<usize, String> {
+pub fn buddy_ai_fetch_and_replace(
+    data_dir: &Path,
+    uid: &str,
+    token: &str,
+) -> Result<usize, String> {
     use crate::tasks::wb_common::{BILLING_BASE_GLOBAL, REGION_GLOBAL};
     let url = format!("{BILLING_BASE_GLOBAL}/v3/config");
     let req = super::wb_upstream::wb_agent()
@@ -369,9 +383,9 @@ pub fn buddy_ai_fetch_and_replace(data_dir: &Path, uid: &str, token: &str) -> Re
         .set("Origin", BILLING_BASE_GLOBAL)
         .set("Referer", &format!("{BILLING_BASE_GLOBAL}/"));
     let body: Value = match req.call() {
-        Ok(r) => {
-            r.into_json().map_err(|e| format!("Intl 目录响应解析失败: {e}"))?
-        }
+        Ok(r) => r
+            .into_json()
+            .map_err(|e| format!("Intl 目录响应解析失败: {e}"))?,
         Err(ureq::Error::Status(code, r)) => {
             let text = r.into_string().unwrap_or_default();
             let excerpt: String = text.chars().take(200).collect();
@@ -449,21 +463,156 @@ pub fn builtin() -> Vec<WbModel> {
         }
     };
     vec![
-        m("hy4-preview", "Hy4 Preview", 1_000_000, 128_000, true, &["low", "medium", "high"], None, 0.00),
-        m("hy4", "Hy4", 1_000_000, 128_000, true, &["low", "medium", "high"], None, 0.20),
-        m("hy3-x", "Hy3-X", 200_000, 64_000, false, &["high"], Some("high"), 0.05),
-        m("hy3", "Hy3", 200_000, 64_000, false, &["high"], Some("high"), 0.00),
-        m("glm-5.3", "GLM-5.3", 200_000, 96_000, true, &["low", "medium", "high"], None, 0.78),
-        m("glm-5.3-flash", "GLM-5.3 Flash", 128_000, 64_000, false, &["low", "medium", "high"], None, 0.06),
-        m("glm-5.2", "GLM-5.2", 128_000, 64_000, false, &["low", "medium", "high"], None, 0.78),
-        m("glm-5", "GLM-5", 128_000, 64_000, false, &["low", "medium", "high"], None, 0.20),
-        m("kimi-k3-1", "Kimi K3.1", 256_000, 64_000, true, &["medium", "high"], None, 1.62),
-        m("kimi-k3", "Kimi K3", 256_000, 64_000, false, &["medium", "high"], None, 1.62),
-        m("deepseek-v4-flash", "DeepSeek V4 Flash", 168_000, 32_000, false, &["low", "medium"], None, 0.03),
-        m("deepseek-v4-pro", "DeepSeek V4 Pro", 168_000, 64_000, false, &["medium", "high"], None, 0.51),
-        m("minimax-m3", "MiniMax M3", 200_000, 64_000, false, &["low", "medium", "high"], None, 0.25),
-        m("qwen3.8-max", "Qwen3.8 Max", 262_000, 64_000, true, &["low", "medium", "high"], None, 1.50),
-        m("qwen-3.7-plus", "Qwen 3.7 Plus", 131_000, 32_000, false, &["low", "medium", "high"], None, 0.25),
+        m(
+            "hy4-preview",
+            "Hy4 Preview",
+            1_000_000,
+            128_000,
+            true,
+            &["low", "medium", "high"],
+            None,
+            0.00,
+        ),
+        m(
+            "hy4",
+            "Hy4",
+            1_000_000,
+            128_000,
+            true,
+            &["low", "medium", "high"],
+            None,
+            0.20,
+        ),
+        m(
+            "hy3-x",
+            "Hy3-X",
+            200_000,
+            64_000,
+            false,
+            &["high"],
+            Some("high"),
+            0.05,
+        ),
+        m(
+            "hy3",
+            "Hy3",
+            200_000,
+            64_000,
+            false,
+            &["high"],
+            Some("high"),
+            0.00,
+        ),
+        m(
+            "glm-5.3",
+            "GLM-5.3",
+            200_000,
+            96_000,
+            true,
+            &["low", "medium", "high"],
+            None,
+            0.78,
+        ),
+        m(
+            "glm-5.3-flash",
+            "GLM-5.3 Flash",
+            128_000,
+            64_000,
+            false,
+            &["low", "medium", "high"],
+            None,
+            0.06,
+        ),
+        m(
+            "glm-5.2",
+            "GLM-5.2",
+            128_000,
+            64_000,
+            false,
+            &["low", "medium", "high"],
+            None,
+            0.78,
+        ),
+        m(
+            "glm-5",
+            "GLM-5",
+            128_000,
+            64_000,
+            false,
+            &["low", "medium", "high"],
+            None,
+            0.20,
+        ),
+        m(
+            "kimi-k3-1",
+            "Kimi K3.1",
+            256_000,
+            64_000,
+            true,
+            &["medium", "high"],
+            None,
+            1.62,
+        ),
+        m(
+            "kimi-k3",
+            "Kimi K3",
+            256_000,
+            64_000,
+            false,
+            &["medium", "high"],
+            None,
+            1.62,
+        ),
+        m(
+            "deepseek-v4-flash",
+            "DeepSeek V4 Flash",
+            168_000,
+            32_000,
+            false,
+            &["low", "medium"],
+            None,
+            0.03,
+        ),
+        m(
+            "deepseek-v4-pro",
+            "DeepSeek V4 Pro",
+            168_000,
+            64_000,
+            false,
+            &["medium", "high"],
+            None,
+            0.51,
+        ),
+        m(
+            "minimax-m3",
+            "MiniMax M3",
+            200_000,
+            64_000,
+            false,
+            &["low", "medium", "high"],
+            None,
+            0.25,
+        ),
+        m(
+            "qwen3.8-max",
+            "Qwen3.8 Max",
+            262_000,
+            64_000,
+            true,
+            &["low", "medium", "high"],
+            None,
+            1.50,
+        ),
+        m(
+            "qwen-3.7-plus",
+            "Qwen 3.7 Plus",
+            131_000,
+            32_000,
+            false,
+            &["low", "medium", "high"],
+            None,
+            0.25,
+        ),
     ]
 }
 
@@ -494,7 +643,8 @@ pub fn load(data_dir: &Path) -> Vec<WbModel> {
     // 热路径缓存（批次 A）：resolve_target / 目录聚合每请求读取（含缺失时内置表落盘副作用，
     // 该副作用在缓存未命中时执行一次即被缓存结果覆盖）
     super::config_cache::get_or_load(data_dir, "wb_model_catalog", || {
-        if let Some(file) = crate::store::db(data_dir).kv_get_raw("wb_model_catalog")
+        if let Some(file) = crate::store::db(data_dir)
+            .kv_get_raw("wb_model_catalog")
             .and_then(|t| serde_json::from_str::<WbCatalogFile>(&t).ok())
         {
             if !file.models.is_empty() {
@@ -624,23 +774,28 @@ fn model_from_item(item: &Value) -> Option<WbModel> {
     }
     let dig_str = |v: &Value, keys: &[&str]| -> Option<String> {
         keys.iter().find_map(|k| {
-            v.get(*k).and_then(|x| x.as_str()).map(str::to_string).or_else(|| {
-                v.get(*k).and_then(|x| x.as_i64()).map(|n| n.to_string())
-            })
+            v.get(*k)
+                .and_then(|x| x.as_str())
+                .map(str::to_string)
+                .or_else(|| v.get(*k).and_then(|x| x.as_i64()).map(|n| n.to_string()))
         })
     };
     let dig_u64 = |v: &Value, keys: &[&str]| -> Option<u64> {
         keys.iter().find_map(|k| {
-            v.get(*k)
-                .and_then(|x| x.as_u64())
-                .or_else(|| v.get(*k).and_then(|x| x.as_str()).and_then(|s| s.parse().ok()))
+            v.get(*k).and_then(|x| x.as_u64()).or_else(|| {
+                v.get(*k)
+                    .and_then(|x| x.as_str())
+                    .and_then(|s| s.parse().ok())
+            })
         })
     };
     let dig_f64 = |v: &Value, keys: &[&str]| -> Option<f64> {
         keys.iter().find_map(|k| {
-            v.get(*k)
-                .and_then(|x| x.as_f64())
-                .or_else(|| v.get(*k).and_then(|x| x.as_str()).and_then(|s| s.parse().ok()))
+            v.get(*k).and_then(|x| x.as_f64()).or_else(|| {
+                v.get(*k)
+                    .and_then(|x| x.as_str())
+                    .and_then(|s| s.parse().ok())
+            })
         })
     };
     let dig_strs = |v: &Value, keys: &[&str]| -> Vec<String> {
@@ -682,7 +837,8 @@ fn model_from_item(item: &Value) -> Option<WbModel> {
     });
     // 档位：顶层旧键 → reasoning.supportedEfforts 数组 → reasoning.effort 固定单档（统一小写）
     let reasoning = item.get("reasoning");
-    let mut supported_efforts = dig_strs(item, &["supportedEfforts", "supported_efforts", "efforts"]);
+    let mut supported_efforts =
+        dig_strs(item, &["supportedEfforts", "supported_efforts", "efforts"]);
     if supported_efforts.is_empty() {
         if let Some(r) = reasoning {
             supported_efforts = dig_strs(r, &["supportedEfforts", "supported_efforts", "efforts"]);
@@ -695,11 +851,16 @@ fn model_from_item(item: &Value) -> Option<WbModel> {
             }
         }
     }
-    let supported_efforts: Vec<String> =
-        supported_efforts.into_iter().map(|e| e.to_lowercase()).collect();
+    let supported_efforts: Vec<String> = supported_efforts
+        .into_iter()
+        .map(|e| e.to_lowercase())
+        .collect();
     // 图片：supportsImages 布尔（disabledMultimodal 显式禁用多模态时置否）；
     // 旧模态数组形态（inputModalities/modalities）兜底
-    let disabled_multimodal = item.get("disabledMultimodal").and_then(Value::as_bool).unwrap_or(false);
+    let disabled_multimodal = item
+        .get("disabledMultimodal")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let modalities = dig_strs(item, &["inputModalities", "input_modalities", "modalities"]);
     let supports_image = match item.get("supportsImages").and_then(Value::as_bool) {
         Some(b) => b && !disabled_multimodal,
@@ -711,13 +872,20 @@ fn model_from_item(item: &Value) -> Option<WbModel> {
         display: dig_str(item, &["displayName", "display", "name"]).unwrap_or_else(|| id.clone()),
         context_length: dig_u64(
             item,
-            &["contextLength", "context_length", "inputTokenLimit", "maxInputTokens", "maxAllowedSize"],
+            &[
+                "contextLength",
+                "context_length",
+                "inputTokenLimit",
+                "maxInputTokens",
+                "maxAllowedSize",
+            ],
         )
         .unwrap_or_else(|| {
             item.get("contextWindow")
                 .and_then(|c| {
                     // contextWindow 双形态：对象 {defaultLength}（上游嵌套）或扁平数字
-                    c.as_u64().or_else(|| c.get("defaultLength").and_then(Value::as_u64))
+                    c.as_u64()
+                        .or_else(|| c.get("defaultLength").and_then(Value::as_u64))
                 })
                 .unwrap_or(0)
         }),
@@ -757,7 +925,9 @@ fn collect_candidates(v: &Value, out: &mut Vec<Value>, depth: usize) {
             }
         }
         Value::Object(obj) => {
-            for key in ["data", "models", "list", "items", "agents", "entries", "result"] {
+            for key in [
+                "data", "models", "list", "items", "agents", "entries", "result",
+            ] {
                 if let Some(sub) = obj.get(key) {
                     if sub.is_array() || sub.is_object() {
                         collect_candidates(sub, out, depth + 1);
@@ -783,9 +953,9 @@ fn deep_scan_models(v: &Value, out: &mut Vec<Value>, depth: usize) {
             }
         }
         Value::Object(_) => {
-            let id_like = ["id", "model", "modelId", "model_id"].iter().any(|k| {
-                matches!(v.get(*k), Some(Value::String(s)) if !s.trim().is_empty())
-            });
+            let id_like = ["id", "model", "modelId", "model_id"]
+                .iter()
+                .any(|k| matches!(v.get(*k), Some(Value::String(s)) if !s.trim().is_empty()));
             if id_like {
                 out.push(v.clone());
             }
@@ -864,14 +1034,22 @@ pub fn fetch_and_replace(
         global_region,
     };
     let url = format!("{}/console/enterprises/personal/models", creds.chat_base());
-    let mut req = wb_agent().get(&url).timeout(std::time::Duration::from_secs(20));
+    let mut req = wb_agent()
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(20));
     for (k, v) in build_chat_headers(&creds) {
         // 目录为 GET JSON：accept 覆盖 build_chat_headers 的 text/event-stream 默认
-        let v = if k.eq_ignore_ascii_case("accept") { "application/json".into() } else { v };
+        let v = if k.eq_ignore_ascii_case("accept") {
+            "application/json".into()
+        } else {
+            v
+        };
         req = req.set(k, &v);
     }
     let body: Value = match req.call() {
-        Ok(r) => r.into_json().map_err(|e| format!("目录响应解析失败: {e}"))?,
+        Ok(r) => r
+            .into_json()
+            .map_err(|e| format!("目录响应解析失败: {e}"))?,
         Err(ureq::Error::Status(code, r)) => {
             // 诊断增强：附响应体摘要，区分 401/403 鉴权拒绝与端点变更
             let text = r.into_string().unwrap_or_default();
@@ -1006,7 +1184,10 @@ mod tests {
         assert_eq!(ds.context_length, 131072);
         assert_eq!(ds.max_tokens, 8192);
         assert_eq!(ds.rate, 0.03);
-        assert_eq!(ds.supported_efforts, vec!["low".to_string(), "medium".to_string()]);
+        assert_eq!(
+            ds.supported_efforts,
+            vec!["low".to_string(), "medium".to_string()]
+        );
         let gpt = m.iter().find(|x| x.id == "gpt-6-astra").unwrap();
         // id 字段缺失回落 model 键；倍率回落 creditRate 候选
         assert_eq!(gpt.rate, 1.5);
@@ -1032,7 +1213,9 @@ mod tests {
         assert_eq!(m2[0].rate, 0.78);
 
         assert!(parse_v3_config(&serde_json::json!({})).is_empty());
-        assert!(parse_v3_config(&serde_json::json!({"agents": {"cli": {"models": []}}})).is_empty());
+        assert!(
+            parse_v3_config(&serde_json::json!({"agents": {"cli": {"models": []}}})).is_empty()
+        );
     }
 
     /// **实抓锚点（2026-10-16 CLI 首抓）**：data 信封 + agents 数组（description
@@ -1069,12 +1252,19 @@ mod tests {
         let m = parse_v3_config(&body);
         // 路由槽位 default-model 按黑名单剔除 = 3 条
         assert_eq!(m.len(), 3);
-        assert!(m.iter().all(|x| x.id != "default-model"), "路由别名不入目录");
+        assert!(
+            m.iter().all(|x| x.id != "default-model"),
+            "路由别名不入目录"
+        );
         // 倍率实抓：credits 字符串直读，与客户端 UI 一致
         let glm = m.iter().find(|x| x.id == "glm-5.3").unwrap();
         assert!((glm.rate - 0.79).abs() < 1e-9);
         assert_eq!(glm.display, "GLM-5.3", "动态 name 优先于内置 display");
-        assert_eq!(glm.supported_efforts, vec!["low", "medium", "high"], "reasoning 嵌套档位");
+        assert_eq!(
+            glm.supported_efforts,
+            vec!["low", "medium", "high"],
+            "reasoning 嵌套档位"
+        );
         // 免费档 x0.00：实抓 0.0 保留，不被内置倍率/1.0 占位覆盖
         let ds = m.iter().find(|x| x.id == "deepseek-v4.1-flash").unwrap();
         assert!((ds.rate - 0.0).abs() < 1e-9);
@@ -1106,7 +1296,10 @@ mod tests {
         assert_eq!(ds.display, "DeepSeek V4.1 Flash", "内置表继承 display");
         let k3 = m.iter().find(|x| x.id == "brand-new-model").unwrap();
         assert_eq!(k3.display, "brand-new-model");
-        assert!(k3.rate.is_nan(), "未命中内置表 → 保留 NaN 哨兵（M5 防假定价）");
+        assert!(
+            k3.rate.is_nan(),
+            "未命中内置表 → 保留 NaN 哨兵（M5 防假定价）"
+        );
     }
 
     #[test]
@@ -1151,7 +1344,9 @@ mod tests {
         assert!((out[0].rate - 0.10).abs() < 1e-9);
         assert_eq!(out[1].max_tokens, 4096);
         // 裸 id 条目（无任何能力字段）→ 当噪音过滤
-        let out = parse_upstream_catalog(&serde_json::json!({"data": ["junk", {"displayName": "无id"}, 42, {"id": "bare"}]}));
+        let out = parse_upstream_catalog(
+            &serde_json::json!({"data": ["junk", {"displayName": "无id"}, 42, {"id": "bare"}]}),
+        );
         assert!(out.is_empty());
         // 完全无关结构 → 空列表（调用方保持本地目录不变）
         assert!(parse_upstream_catalog(&serde_json::json!({"foo": 1})).is_empty());
@@ -1210,7 +1405,10 @@ mod tests {
                 ]
             }
         });
-        assert!(parse_upstream_catalog(&body).is_empty(), "agent 条目不再进目录");
+        assert!(
+            parse_upstream_catalog(&body).is_empty(),
+            "agent 条目不再进目录"
+        );
     }
 
     #[test]
@@ -1258,21 +1456,48 @@ mod tests {
             }
         });
         let out = parse_upstream_catalog(&body);
-        assert_eq!(out.len(), 3, "cli 白名单内真模型：hy3/hy3-x/glm-5.0；auto/default/hunyuan-chat 剔除");
-        assert!(out.iter().all(|m| m.id != "auto"), "auto 属黑名单（白名单命中也剔除）");
-        assert!(out.iter().all(|m| m.id != "default"), "default 不在 cli 白名单");
-        assert!(out.iter().all(|m| m.id != "hunyuan-chat"), "hunyuan-chat 黑名单 + 不在白名单");
+        assert_eq!(
+            out.len(),
+            3,
+            "cli 白名单内真模型：hy3/hy3-x/glm-5.0；auto/default/hunyuan-chat 剔除"
+        );
+        assert!(
+            out.iter().all(|m| m.id != "auto"),
+            "auto 属黑名单（白名单命中也剔除）"
+        );
+        assert!(
+            out.iter().all(|m| m.id != "default"),
+            "default 不在 cli 白名单"
+        );
+        assert!(
+            out.iter().all(|m| m.id != "hunyuan-chat"),
+            "hunyuan-chat 黑名单 + 不在白名单"
+        );
         let hy3 = out.iter().find(|m| m.id == "hy3").unwrap();
-        assert!((hy3.rate - 0.0).abs() < 1e-9, "credits 带单位尾巴解析为数值");
-        assert_eq!(hy3.supported_efforts, vec!["high"], "reasoning.effort 固定单档");
+        assert!(
+            (hy3.rate - 0.0).abs() < 1e-9,
+            "credits 带单位尾巴解析为数值"
+        );
+        assert_eq!(
+            hy3.supported_efforts,
+            vec!["high"],
+            "reasoning.effort 固定单档"
+        );
         assert_eq!(hy3.context_length, 192_000);
         assert!(hy3.supports_image);
         let hy3x = out.iter().find(|m| m.id == "hy3-x").unwrap();
         assert!((hy3x.rate - 0.05).abs() < 1e-9);
-        assert_eq!(hy3x.supported_efforts, vec!["low", "high"], "reasoning.supportedEfforts 嵌套数组");
+        assert_eq!(
+            hy3x.supported_efforts,
+            vec!["low", "high"],
+            "reasoning.supportedEfforts 嵌套数组"
+        );
         let glm50 = out.iter().find(|m| m.id == "glm-5.0").unwrap();
         assert!((glm50.rate - 0.79).abs() < 1e-9);
-        assert!(!glm50.supports_image, "disabledMultimodal=true 压制 supportsImages");
+        assert!(
+            !glm50.supports_image,
+            "disabledMultimodal=true 压制 supportsImages"
+        );
         assert_eq!(glm50.supported_efforts, vec!["medium"]);
     }
 

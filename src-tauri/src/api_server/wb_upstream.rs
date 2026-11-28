@@ -68,7 +68,10 @@ fn resolve_client_fingerprint(global_region: bool) -> WbClientFingerprint {
             ua: ua_template(global_region, &v),
             version: v,
         },
-        _ => WbClientFingerprint { ua: WB_UA.into(), version: WB_CLI_VERSION.into() },
+        _ => WbClientFingerprint {
+            ua: WB_UA.into(),
+            version: WB_CLI_VERSION.into(),
+        },
     }
 }
 
@@ -84,7 +87,11 @@ fn ua_template(global_region: bool, v: &str) -> String {
 /// 定位本机客户端 exe（口径同 commands::env app_locate：settings 自定义路径
 /// → 默认路径候选 → 注册表卸载键兜底；process 探测对指纹场景无意义不复制）
 fn locate_client_exe(global_region: bool) -> Option<String> {
-    let app = if global_region { "workbuddy_ai" } else { "workbuddy" };
+    let app = if global_region {
+        "workbuddy_ai"
+    } else {
+        "workbuddy"
+    };
     // 1) settings 自定义路径（用户在设置页手动指定的 exe）
     if let Some(dir) = fingerprint_data_dir() {
         if let Some(p) = crate::commands::env::custom_path_kv(dir, app) {
@@ -122,7 +129,9 @@ fn default_exe_candidates(global_region: bool) -> Option<String> {
             cands.push(format!(r"{}\WorkBuddy\WorkBuddy.exe", pf));
         }
     }
-    cands.into_iter().find(|p| std::path::Path::new(p).is_file())
+    cands
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -166,6 +175,15 @@ pub fn wb_agent() -> ureq::Agent {
 
 /// 构建对话请求头（三铁律落点；返回 (header, value) 列表便于断言与复用）
 pub fn build_chat_headers(c: &WbCreds) -> Vec<(&'static str, String)> {
+    build_chat_headers_with_request_id(c, None)
+}
+
+/// 同上，但允许把 `X-Request-ID` 固定为调用方派生的消息 id。
+/// chat 路径必须走本函数；生图/目录继续用 `build_chat_headers`（随机 id）。
+fn build_chat_headers_with_request_id(
+    c: &WbCreds,
+    request_id: Option<&str>,
+) -> Vec<(&'static str, String)> {
     let base = c.chat_base();
     let referer = format!("{}{}", base, WB_CHAT_PATH);
     // UA/X-IDE-Version 动态解析（issue #123）：优先本机客户端真实版本，
@@ -182,16 +200,40 @@ pub fn build_chat_headers(c: &WbCreds) -> Vec<(&'static str, String)> {
         ("Authorization", format!("Bearer {}", c.token)),
         // 铁律 2：缺省字段显式 X-No-* 占位
         (
-            if c.uid.is_empty() { "X-No-User-Id" } else { "X-User-Id" },
-            if c.uid.is_empty() { "1".into() } else { c.uid.clone() },
+            if c.uid.is_empty() {
+                "X-No-User-Id"
+            } else {
+                "X-User-Id"
+            },
+            if c.uid.is_empty() {
+                "1".into()
+            } else {
+                c.uid.clone()
+            },
         ),
         (
-            if c.enterprise_id.is_empty() { "X-No-Enterprise-Id" } else { "X-Enterprise-Id" },
-            if c.enterprise_id.is_empty() { "1".into() } else { c.enterprise_id.clone() },
+            if c.enterprise_id.is_empty() {
+                "X-No-Enterprise-Id"
+            } else {
+                "X-Enterprise-Id"
+            },
+            if c.enterprise_id.is_empty() {
+                "1".into()
+            } else {
+                c.enterprise_id.clone()
+            },
         ),
         (
-            if c.domain.is_empty() { "X-No-Department-Info" } else { "X-Domain" },
-            if c.domain.is_empty() { "1".into() } else { c.domain.clone() },
+            if c.domain.is_empty() {
+                "X-No-Department-Info"
+            } else {
+                "X-Domain"
+            },
+            if c.domain.is_empty() {
+                "1".into()
+            } else {
+                c.domain.clone()
+            },
         ),
         ("X-Product", "SaaS".into()),
         // 客户端指纹（issue #48）：CLI 身份头（与 UA 版本一致）+ 请求标识——
@@ -199,7 +241,13 @@ pub fn build_chat_headers(c: &WbCreds) -> Vec<(&'static str, String)> {
         ("X-IDE-Type", "CLI".into()),
         ("X-IDE-Name", "CLI".into()),
         ("X-IDE-Version", fp.version.clone()),
-        ("X-Request-ID", uuid::Uuid::new_v4().simple().to_string()),
+        (
+            "X-Request-ID",
+            request_id
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+        ),
     ];
     // 设备/会话指纹（issue #48）：账号级稳定派生（同账号恒定、跨账号隔离）；
     // uid 缺失即不带，不伪造
@@ -213,55 +261,124 @@ pub fn build_chat_headers(c: &WbCreds) -> Vec<(&'static str, String)> {
     // 铁律 3（红线）：chat 请求绝不携带 X-Refresh-Token——构造器根本不产出该头，
     // debug_assert 兜底防未来误加。
     debug_assert!(
-        !h.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-refresh-token")),
+        !h.iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-refresh-token")),
         "红线：chat 请求禁止携带 X-Refresh-Token"
     );
     h
 }
 
+/// 上游会话/轮次/消息 id 三件套。官方客户端每个 chat 请求都带：
+/// - `X-Conversation-ID`：会话
+/// - `X-Conversation-Request-ID`：一轮用户请求
+/// - `X-Conversation-Message-ID` / `X-Request-ID`：本次消息
+///
+/// 主消息的工具调用/重试复用同一套 request/message id；标题请求独立一套。
+/// 实测标题与主消息共用 request id 时，上游只保留标题、主消息记录消失——标题
+/// 单独一条是官方行为，不做合并。
+#[derive(Debug, Clone)]
+pub struct WbConversationIds {
+    pub conversation_id: String,
+    pub request_id: String,
+    pub message_id: String,
+    pub agent_purpose: String,
+}
+
+impl WbConversationIds {
+    pub fn new(
+        conversation_id: impl Into<String>,
+        request_id: impl Into<String>,
+        message_id: impl Into<String>,
+        agent_purpose: impl Into<String>,
+    ) -> Self {
+        Self {
+            conversation_id: conversation_id.into(),
+            request_id: request_id.into(),
+            message_id: message_id.into(),
+            agent_purpose: agent_purpose.into(),
+        }
+    }
+
+    /// 兼容旧路径（探针等）：会话 id 透传，轮次/消息 id 每请求随机。
+    pub fn random_for(conversation_id: &str) -> Self {
+        Self::new(
+            conversation_id,
+            random_hex_id(),
+            random_hex_id(),
+            "conversation",
+        )
+    }
+
+    fn normalized(&self) -> Self {
+        Self {
+            conversation_id: if self.conversation_id.is_empty() {
+                uuid::Uuid::new_v4().simple().to_string()
+            } else {
+                self.conversation_id.clone()
+            },
+            request_id: if self.request_id.is_empty() {
+                random_hex_id()
+            } else {
+                self.request_id.clone()
+            },
+            message_id: if self.message_id.is_empty() {
+                random_hex_id()
+            } else {
+                self.message_id.clone()
+            },
+            agent_purpose: if self.agent_purpose.trim().is_empty() {
+                "conversation".to_string()
+            } else {
+                self.agent_purpose.clone()
+            },
+        }
+    }
+}
+
+fn random_hex_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 /// 会话头三件套（dsh-xdpool#58 实证 2026-10-19：国际版网关硬校验，缺任一即
-/// 400 11128 "request illegal"；值不校验仅查存在性，官方客户端每个 chat 请求
-/// 都带）。X-Conversation-ID 取调用方传入的 conv_id——make_wb_request 收到
-/// 的与 prepare 注入请求体的是同一份（调用方作用域现成有，免得此处再全量
-/// 反序列化一遍 body），同会话稳定，上游前缀缓存不被打散；空串兜底随机
-/// uuid。另两个头每请求随机。仅 chat 路径附带——生图/目录（wb_images/
-/// wb_catalog 复用 build_chat_headers）非 chat 网关不校验，不扩散。
-fn conversation_headers(conv_id: &str) -> Vec<(&'static str, String)> {
-    let cid = if conv_id.is_empty() {
-        uuid::Uuid::new_v4().simple().to_string()
-    } else {
-        conv_id.to_string()
-    };
+/// 400 11128 "request illegal"；官方客户端每个 chat 请求都带）。值从调用方
+/// 传入的 `WbConversationIds` 取，标题/主消息共享会话与轮次，仅消息 id 区分。
+fn conversation_headers(ids: &WbConversationIds) -> Vec<(&'static str, String)> {
+    let ids = ids.normalized();
     vec![
-        ("X-Conversation-ID", cid),
-        (
-            "X-Conversation-Request-ID",
-            uuid::Uuid::new_v4().simple().to_string(),
-        ),
-        (
-            "X-Conversation-Message-ID",
-            uuid::Uuid::new_v4().simple().to_string(),
-        ),
+        ("X-Conversation-ID", ids.conversation_id),
+        ("X-Conversation-Request-ID", ids.request_id),
+        ("X-Conversation-Message-ID", ids.message_id),
+        ("X-Agent-Purpose", ids.agent_purpose),
     ]
 }
 
 /// 上游请求错误：(HTTP 状态 | 502 传输错误, body 摘要, Retry-After 秒)
 pub type UpstreamErr = (u16, String, Option<u64>);
 
-/// 发起 WB 对话请求，返回 SSE 流 reader。conv_id 为调用方 prepare 时注入
-/// 请求体的同一份会话 id
+/// 兼容旧调用：无显式轮次/消息 id 时退化为每请求随机（仅探针等非主路径使用）。
 pub fn make_wb_request(
     c: &WbCreds,
     conv_id: &str,
     body: &[u8],
 ) -> Result<Box<dyn Read + Send>, UpstreamErr> {
+    make_wb_request_with_ids(c, &WbConversationIds::random_for(conv_id), body)
+}
+
+/// 发起 WB 对话请求，返回 SSE 流 reader。`ids` 必须与 prepare 注入的 body
+/// `conversation_id` 同源；chat 主路径用本函数。
+pub fn make_wb_request_with_ids(
+    c: &WbCreds,
+    ids: &WbConversationIds,
+    body: &[u8],
+) -> Result<Box<dyn Read + Send>, UpstreamErr> {
+    let ids = ids.normalized();
     let url = format!("{}{}", c.chat_base(), WB_CHAT_PATH);
     let mut req = wb_agent().post(&url);
-    for (k, v) in build_chat_headers(c) {
+    for (k, v) in build_chat_headers_with_request_id(c, Some(&ids.message_id)) {
         req = req.set(k, &v);
     }
     // dsh-xdpool#58：X-Conversation 三头缺一即 11128（国际版硬校验）
-    for (k, v) in conversation_headers(conv_id) {
+    for (k, v) in conversation_headers(&ids) {
         req = req.set(k, &v);
     }
     match req.send_bytes(body) {
@@ -279,15 +396,16 @@ pub fn make_wb_request(
         }
         Err(e) => {
             let s = format!("{}", e);
-            let detail = if s.contains("dns") || s.contains("resolve") || s.contains("name resolution") {
-                format!("DNS解析失败（{}），请检查网络: {}", c.chat_base(), e)
-            } else if s.contains("timed out") || s.contains("timeout") {
-                format!("连接超时（{} 10秒内未响应）: {}", c.chat_base(), e)
-            } else if s.contains("tls") || s.contains("certificate") || s.contains("ssl") {
-                format!("TLS证书验证失败: {}", e)
-            } else {
-                format!("传输错误: {}", e)
-            };
+            let detail =
+                if s.contains("dns") || s.contains("resolve") || s.contains("name resolution") {
+                    format!("DNS解析失败（{}），请检查网络: {}", c.chat_base(), e)
+                } else if s.contains("timed out") || s.contains("timeout") {
+                    format!("连接超时（{} 10秒内未响应）: {}", c.chat_base(), e)
+                } else if s.contains("tls") || s.contains("certificate") || s.contains("ssl") {
+                    format!("TLS证书验证失败: {}", e)
+                } else {
+                    format!("传输错误: {}", e)
+                };
             Err((502, detail, None))
         }
     }
@@ -337,7 +455,11 @@ impl InterruptibleLines {
                 }
             }
         });
-        Self { rx, pending: None, last_read_error: None }
+        Self {
+            rx,
+            pending: None,
+            last_read_error: None,
+        }
     }
 
     /// 取出留存的首个读错误（issue #158 报错A，P2-1）：仅捕获一次，取出后
@@ -483,9 +605,8 @@ fn chain_rest(
     rx: std::sync::mpsc::Receiver<std::io::Result<String>>,
     read_slot: ReadErrSlot,
 ) -> Box<dyn Iterator<Item = String> + Send> {
-    Box::new(std::iter::once(first).chain(rx.into_iter().scan(
-        false,
-        move |ended, r| {
+    Box::new(
+        std::iter::once(first).chain(rx.into_iter().scan(false, move |ended, r| {
             if *ended {
                 return None; // 已 EOF：不再拉取底层（rx 随链 Drop → relay 退出）
             }
@@ -502,8 +623,8 @@ fn chain_rest(
                     None
                 }
             }
-        },
-    ))) as Box<dyn Iterator<Item = String> + Send>
+        })),
+    ) as Box<dyn Iterator<Item = String> + Send>
 }
 
 // ==================== F-76③ 慢请求竞速对冲 ====================
@@ -579,7 +700,8 @@ pub fn lines_with_first_byte_hedged<T>(
             })
         }
         // 主请求窗口内即失败（EOF/IO 错误）或窗口耗尽 → 进入对冲路径
-        Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        Ok(Err(_))
+        | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
     }
 
@@ -627,7 +749,7 @@ pub fn lines_with_first_byte_hedged<T>(
                             // 对冲败者带标记返回，由 settle_hedge 补记错误
                             hedge_failed: hedge_dead,
                             read_slot: slot1,
-                        })
+                        });
                     }
                     Ok(Err(_)) | Err(TryRecvError::Disconnected) => primary_dead = true,
                     Err(TryRecvError::Empty) => {}
@@ -649,7 +771,7 @@ pub fn lines_with_first_byte_hedged<T>(
                             primary_failed: primary_dead,
                             hedge_failed: false,
                             read_slot: slot2,
-                        })
+                        });
                     }
                     Ok(Err(_)) | Err(TryRecvError::Disconnected) => hedge_dead = true,
                     Err(TryRecvError::Empty) => {}
@@ -732,11 +854,11 @@ pub fn refresh_access_token(
     // C2（审查）：表锁与 tasks 侧统一为 WB_TOKEN_STORE_LOCK（原独立 TOKEN_STORE_LOCK
     // 废除——两把锁互不相干时同账号读-改-写互相覆盖丢更新）
     let (store_access, refresh) = {
-        let _guard =
-            wb_common::WB_TOKEN_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = wb_common::WB_TOKEN_STORE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // 凭证收敛（P0-1）：secure 回填（DB 占位 + vault 明文内存态）
-        let store: serde_json::Value =
-            crate::tasks::wb_common::token_store_load_secure(data_dir);
+        let store: serde_json::Value = crate::tasks::wb_common::token_store_load_secure(data_dir);
         let rec = store
             .get("tokens")
             .and_then(|t| t.get(account_id))
@@ -791,7 +913,9 @@ pub fn refresh_access_token(
         Err(e) => return Err(format!("刷新请求失败: {e}")),
     };
     let dig_str = |v: &serde_json::Value, keys: &[&str]| -> Option<String> {
-        keys.iter().find_map(|k| v.get(k).and_then(|x| x.as_str())).map(str::to_string)
+        keys.iter()
+            .find_map(|k| v.get(k).and_then(|x| x.as_str()))
+            .map(str::to_string)
     };
     let new_access = dig_str(&body, &["accessToken", "data", "accessToken"])
         .or_else(|| {
@@ -823,8 +947,9 @@ pub fn refresh_access_token(
     // 原子回写工具侧副本（F-10 双源谁新用谁：expiresAtMs 更晚者胜出）：
     // 锁内重读最新 store 再合并写回（网络段已释放表锁），并发刷新不丢他账号更新
     {
-        let _guard =
-            wb_common::WB_TOKEN_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = wb_common::WB_TOKEN_STORE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut r = {
             // 凭证收敛（P0-1）：secure 回填（vault 明文内存态参与 merge）
             let store: serde_json::Value =
@@ -846,7 +971,10 @@ pub fn refresh_access_token(
                 rm.insert("expires_at_ms".into(), serde_json::json!(now_ms + s * 1000));
             }
             if let Some(s) = refresh_expires_in {
-                rm.insert("refresh_expires_at_ms".into(), serde_json::json!(now_ms + s * 1000));
+                rm.insert(
+                    "refresh_expires_at_ms".into(),
+                    serde_json::json!(now_ms + s * 1000),
+                );
             }
             rm.insert("updated_at".into(), serde_json::json!(fs_utils::now_iso()));
         }
@@ -917,8 +1045,10 @@ fn refresh_access_token_intl(
     // 与 CN 版同款：进程内每账号刷新锁 → 跨进程命名互斥体（GUI/CLI 双进程）
     let lock = wb_common::refresh_lock_for(account_id);
     let _refresh_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(_cross) =
-        crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(data_dir, "buddy-ai", account_id, 5000).0
+    let Some(_cross) = crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(
+        data_dir, "buddy-ai", account_id, 5000,
+    )
+    .0
     else {
         return Err(ERR_PEER_REFRESHING.to_string());
     };
@@ -952,7 +1082,9 @@ fn refresh_access_token_intl(
         .timeout_connect(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()
-        .post(wb_common::region_refresh_url(wb_common::REGION_GLOBAL.chat_base))
+        .post(wb_common::region_refresh_url(
+            wb_common::REGION_GLOBAL.chat_base,
+        ))
         .set("Authorization", "Bearer")
         .set("User-Agent", wb_common::REGION_GLOBAL.ua)
         .set("X-Refresh-Token", &refresh)
@@ -975,15 +1107,15 @@ fn refresh_access_token_intl(
         Err(e) => return Err(format!("刷新请求失败: {e}")),
     };
     let dig_str = |v: &serde_json::Value, keys: &[&str]| -> Option<String> {
-        keys.iter().find_map(|k| v.get(k).and_then(|x| x.as_str())).map(str::to_string)
+        keys.iter()
+            .find_map(|k| v.get(k).and_then(|x| x.as_str()))
+            .map(str::to_string)
     };
-    let new_access = dig_str(&body, &["accessToken"]).or_else(|| {
-        body.get("data")
-            .and_then(|d| dig_str(d, &["accessToken"]))
-    }).ok_or("刷新响应中无 accessToken")?;
-    let new_refresh = dig_str(&body, &["refreshToken"]).or_else(|| {
-        body.get("data").and_then(|d| dig_str(d, &["refreshToken"]))
-    });
+    let new_access = dig_str(&body, &["accessToken"])
+        .or_else(|| body.get("data").and_then(|d| dig_str(d, &["accessToken"])))
+        .ok_or("刷新响应中无 accessToken")?;
+    let new_refresh = dig_str(&body, &["refreshToken"])
+        .or_else(|| body.get("data").and_then(|d| dig_str(d, &["refreshToken"])));
     // 审查修复（第五/六轮收敛）：expires_in_secs 过滤 0/负值/数字串漂移（口径同 CN 版）
     let expires_in = body
         .pointer("/expiresIn")
@@ -1016,7 +1148,10 @@ fn refresh_access_token_intl(
                 rm.insert("expires_at_ms".into(), serde_json::json!(now_ms + s * 1000));
             }
             if let Some(s) = refresh_expires_in {
-                rm.insert("refresh_expires_at_ms".into(), serde_json::json!(now_ms + s * 1000));
+                rm.insert(
+                    "refresh_expires_at_ms".into(),
+                    serde_json::json!(now_ms + s * 1000),
+                );
             }
             rm.insert("updated_at".into(), serde_json::json!(fs_utils::now_iso()));
         }
@@ -1075,7 +1210,10 @@ mod tests {
     fn headers_origin_referer_follow_region() {
         let cn = build_chat_headers(&creds(false, "u", "", ""));
         let base = |h: &[(&str, String)], k: &str| {
-            h.iter().find(|(hk, _)| hk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap()
+            h.iter()
+                .find(|(hk, _)| hk.eq_ignore_ascii_case(k))
+                .map(|(_, v)| v.clone())
+                .unwrap()
         };
         assert_eq!(base(&cn, "origin"), "https://copilot.tencent.com");
         assert!(base(&cn, "referer").starts_with("https://copilot.tencent.com/v2/chat/completions"));
@@ -1087,7 +1225,9 @@ mod tests {
     fn headers_no_placeholders_when_missing() {
         let h = build_chat_headers(&creds(false, "", "", ""));
         let get = |k: &str| {
-            h.iter().find(|(hk, _)| hk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone())
+            h.iter()
+                .find(|(hk, _)| hk.eq_ignore_ascii_case(k))
+                .map(|(_, v)| v.clone())
         };
         // 铁律 2：缺省字段显式 X-No-* 占位
         assert_eq!(get("X-No-User-Id").as_deref(), Some("1"));
@@ -1100,7 +1240,9 @@ mod tests {
         // 完整字段时走正头
         let h = build_chat_headers(&creds(false, "u1", "e1", "d1"));
         let get = |k: &str| {
-            h.iter().find(|(hk, _)| hk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone())
+            h.iter()
+                .find(|(hk, _)| hk.eq_ignore_ascii_case(k))
+                .map(|(_, v)| v.clone())
         };
         assert_eq!(get("X-User-Id").as_deref(), Some("u1"));
         assert_eq!(get("X-Enterprise-Id").as_deref(), Some("e1"));
@@ -1135,7 +1277,10 @@ mod tests {
     fn fingerprint_ua_template_invariants() {
         // 模板格式不变量（独立字面量断言，防 Intl/CN 模板拼错，issue #123）
         assert_eq!(ua_template(false, "5.8.4"), "CLI/5.8.4 CodeBuddy/5.8.4");
-        assert_eq!(ua_template(true, "5.8.4"), "WorkBuddy/5.8.4 WorkBuddy AI/5.8.4");
+        assert_eq!(
+            ua_template(true, "5.8.4"),
+            "WorkBuddy/5.8.4 WorkBuddy AI/5.8.4"
+        );
         // 回落常量必须 = CN 模板 + 编译期版本（模板与常量不同步即爆）
         assert_eq!(ua_template(false, WB_CLI_VERSION), WB_UA);
         // 任意版本：ua 必含版本串（X-IDE-Version 与 UA 一致性的前提）
@@ -1151,7 +1296,10 @@ mod tests {
         // 接线不变量：build_chat_headers 的 UA 必须来自动态解析链且区域模板
         // 正确（复刻解析链推断期望分支，防接线回归；模板格式由上一测试锁定）
         let get_ua = |h: &[(&'static str, String)]| {
-            h.iter().find(|(k, _)| k.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v.clone()).unwrap()
+            h.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+                .map(|(_, v)| v.clone())
+                .unwrap()
         };
         for g in [false, true] {
             let expect = match locate_client_exe(g)
@@ -1187,28 +1335,58 @@ mod tests {
     }
 
     #[test]
-    fn conversation_headers_stable_per_conversation() {
-        // dsh-xdpool#58：调用方 conv_id 稳定透传（同会话上游前缀缓存不打散）；
-        // 另两个头每请求随机；空串兜底随机 uuid（32 位小写 hex，与 X-Request-ID 同款）
-        let a = conversation_headers("conv-1");
-        let b = conversation_headers("conv-1");
+    fn conversation_headers_follow_official_ids() {
+        // 调用方决定三层 id；这里验证四头原样透传与空值兜底。
+        let title = WbConversationIds::new("conv-1", "req-1", "msg-title", "conversation_topic");
+        let main = WbConversationIds::new("conv-1", "req-1", "msg-main", "conversation");
         let get = |h: &[(&'static str, String)], k: &str| {
             h.iter().find(|(n, _)| *n == k).unwrap().1.clone()
         };
-        assert_eq!(get(&a, "X-Conversation-ID"), "conv-1");
-        assert_eq!(get(&b, "X-Conversation-ID"), "conv-1");
-        assert_ne!(
-            get(&a, "X-Conversation-Request-ID"),
-            get(&b, "X-Conversation-Request-ID")
-        );
-        assert_ne!(
-            get(&a, "X-Conversation-Message-ID"),
-            get(&b, "X-Conversation-Message-ID")
-        );
-        let fb = conversation_headers("");
-        let id = get(&fb, "X-Conversation-ID");
-        assert_eq!(id.len(), 32);
-        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        let ht = conversation_headers(&title);
+        let hm = conversation_headers(&main);
+        assert_eq!(get(&ht, "X-Conversation-ID"), "conv-1");
+        assert_eq!(get(&hm, "X-Conversation-ID"), "conv-1");
+        assert_eq!(get(&ht, "X-Conversation-Request-ID"), "req-1");
+        assert_eq!(get(&hm, "X-Conversation-Request-ID"), "req-1");
+        assert_eq!(get(&ht, "X-Conversation-Message-ID"), "msg-title");
+        assert_eq!(get(&hm, "X-Conversation-Message-ID"), "msg-main");
+        assert_eq!(get(&ht, "X-Agent-Purpose"), "conversation_topic");
+        assert_eq!(get(&hm, "X-Agent-Purpose"), "conversation");
+
+        // 空串兜底：不得让会话头缺失或出现空值。
+        let fb = conversation_headers(&WbConversationIds::new("", "", "", ""));
+        for k in [
+            "X-Conversation-ID",
+            "X-Conversation-Request-ID",
+            "X-Conversation-Message-ID",
+        ] {
+            let id = get(&fb, k);
+            assert_eq!(id.len(), 32, "{k} 应为 32 位 hex");
+            assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert_eq!(get(&fb, "X-Agent-Purpose"), "conversation");
+    }
+
+    #[test]
+    fn chat_headers_can_pin_request_id() {
+        // X-Request-ID 必须与 X-Conversation-Message-ID 同源；否则上游会把
+        // 标题/主消息当成两个不同请求，或把工具轮拆成多条记录。
+        let c = creds(false, "u", "", "");
+        let h = build_chat_headers_with_request_id(&c, Some("msg-1"));
+        let rid = h
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("X-Request-ID"))
+            .map(|(_, v)| v.as_str())
+            .unwrap();
+        assert_eq!(rid, "msg-1");
+        // 普通 build_chat_headers 仍为随机 id（生图/目录路径行为不变）
+        let a = build_chat_headers(&c);
+        let rid_a = a
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("X-Request-ID"))
+            .map(|(_, v)| v.as_str())
+            .unwrap();
+        assert_ne!(rid_a, "msg-1");
     }
 
     #[test]
@@ -1216,8 +1394,12 @@ mod tests {
         // 铁律 3：chat 头里绝不出现 X-Refresh-Token
         let c = creds(true, "u", "e", "d");
         let h = build_chat_headers(&c);
-        assert!(!h.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-refresh-token")));
-        assert!(h.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.starts_with("Bearer ")));
+        assert!(!h
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-refresh-token")));
+        assert!(h
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.starts_with("Bearer ")));
     }
 
     #[test]
@@ -1240,7 +1422,11 @@ mod tests {
     impl DelayedRead {
         fn new(delay_ms: u64, text: &str) -> Self {
             Self {
-                delay: if delay_ms == 0 { None } else { Some(Duration::from_millis(delay_ms)) },
+                delay: if delay_ms == 0 {
+                    None
+                } else {
+                    Some(Duration::from_millis(delay_ms))
+                },
                 data: std::io::Cursor::new(text.as_bytes().to_vec()),
             }
         }
@@ -1283,10 +1469,16 @@ mod tests {
         let lines = lines_with_first_byte_timeout_tracked(CutAfterFirstRead { n: 0 }, slot.clone())
             .expect("首字窗口内应有产出");
         let got: Vec<String> = lines.collect();
-        assert!(!got.is_empty(), "掐断前产出的行应保留（折叠 EOF 但内容不丢）");
+        assert!(
+            !got.is_empty(),
+            "掐断前产出的行应保留（折叠 EOF 但内容不丢）"
+        );
         let e = take_read_error_slot(&slot).expect("读错误应留存于共享槽");
         assert!(e.contains("RST_STREAM"), "错误本体应留存，实际: {e}");
-        assert!(take_read_error_slot(&slot).is_none(), "仅捕获一次，取出后置 None");
+        assert!(
+            take_read_error_slot(&slot).is_none(),
+            "仅捕获一次，取出后置 None"
+        );
     }
 
     #[test]
@@ -1366,11 +1558,16 @@ mod tests {
     #[test]
     fn interruptible_lines_next_timeout_semantics() {
         // 语义契约：Ok(Some)=行 / Ok(None)=EOF / Err=窗口内停滞（非 EOF）
-        let mut src = InterruptibleLines::from_iterator(Box::new(
-            ["a", "b"].iter().map(|s| s.to_string()),
-        ));
-        assert_eq!(src.next_timeout(Duration::from_millis(50)), Ok(Some("a".into())));
-        assert_eq!(src.next_timeout(Duration::from_millis(50)), Ok(Some("b".into())));
+        let mut src =
+            InterruptibleLines::from_iterator(Box::new(["a", "b"].iter().map(|s| s.to_string())));
+        assert_eq!(
+            src.next_timeout(Duration::from_millis(50)),
+            Ok(Some("a".into()))
+        );
+        assert_eq!(
+            src.next_timeout(Duration::from_millis(50)),
+            Ok(Some("b".into()))
+        );
         assert_eq!(src.next_timeout(Duration::from_millis(50)), Ok(None));
     }
 
@@ -1385,7 +1582,10 @@ mod tests {
         };
         assert_eq!(src.next_timeout(Duration::from_millis(30)), Err(()));
         tx.send(Ok("late".into())).unwrap();
-        assert_eq!(src.next_timeout(Duration::from_millis(500)), Ok(Some("late".into())));
+        assert_eq!(
+            src.next_timeout(Duration::from_millis(500)),
+            Ok(Some("late".into()))
+        );
         drop(tx);
         assert_eq!(src.next_timeout(Duration::from_millis(500)), Ok(None));
         // Iterator 兜底语义：EOF 之后 next() 持续 None
@@ -1419,8 +1619,12 @@ mod tests {
             last_read_error: None,
         };
         tx.send(Ok("line".into())).unwrap();
-        tx.send(Err(std::io::Error::other("http2 stream error RST_STREAM"))).unwrap();
-        assert_eq!(src.next_timeout(Duration::from_millis(500)), Ok(Some("line".into())));
+        tx.send(Err(std::io::Error::other("http2 stream error RST_STREAM")))
+            .unwrap();
+        assert_eq!(
+            src.next_timeout(Duration::from_millis(500)),
+            Ok(Some("line".into()))
+        );
         assert_eq!(src.next_timeout(Duration::from_millis(500)), Ok(None)); // 折叠为 EOF
         let e = src.take_read_error().expect("读错误应被捕获");
         assert!(
@@ -1435,7 +1639,8 @@ mod tests {
             pending: None,
             last_read_error: None,
         };
-        tx2.send(Err(std::io::Error::other("connection reset by peer"))).unwrap();
+        tx2.send(Err(std::io::Error::other("connection reset by peer")))
+            .unwrap();
         drop(tx2);
         assert_eq!(src2.next(), None);
         assert!(src2.take_read_error().is_some(), "Iterator 路径也应捕获");
@@ -1452,7 +1657,10 @@ mod tests {
         .unwrap();
         assert!(out.hedge.is_none());
         assert!(!out.takeover);
-        assert_eq!(collect(out.lines), vec!["data: a".to_string(), "data: b".to_string()]);
+        assert_eq!(
+            collect(out.lines),
+            vec!["data: a".to_string(), "data: b".to_string()]
+        );
     }
 
     /// 下限不再静默抬高（审查修复）：阈值 300ms + 主请求 600ms 无首字 →
@@ -1479,7 +1687,11 @@ mod tests {
             || Some((Box::new(DelayedRead::new(0, "data: fast\n")), "hedge-uid")),
         )
         .unwrap();
-        assert!(out.takeover, "超上限阈值应钳到 {}ms 后触发对冲", HEDGE_DELAY_MS_MAX);
+        assert!(
+            out.takeover,
+            "超上限阈值应钳到 {}ms 后触发对冲",
+            HEDGE_DELAY_MS_MAX
+        );
     }
 
     #[test]
@@ -1502,7 +1714,12 @@ mod tests {
         let out: RaceOutcome<&str> = lines_with_first_byte_hedged(
             Box::new(DelayedRead::new(1500, "data: primary\n")),
             1000,
-            || Some((Box::new(DelayedRead::new(3000, "data: backup\n")), "hedge-uid")),
+            || {
+                Some((
+                    Box::new(DelayedRead::new(3000, "data: backup\n")),
+                    "hedge-uid",
+                ))
+            },
         )
         .unwrap();
         assert_eq!(out.hedge, Some("hedge-uid"));
@@ -1527,11 +1744,10 @@ mod tests {
     #[test]
     fn hedge_err_when_both_eof() {
         // 主/对冲均立即 EOF → 双败 Err（泛型版语义回归）
-        let out: Result<RaceOutcome<&str>, ()> = lines_with_first_byte_hedged(
-            Box::new(std::io::empty()),
-            500,
-            || Some((Box::new(std::io::empty()), "hedge-uid")),
-        );
+        let out: Result<RaceOutcome<&str>, ()> =
+            lines_with_first_byte_hedged(Box::new(std::io::empty()), 500, || {
+                Some((Box::new(std::io::empty()), "hedge-uid"))
+            });
         assert!(out.is_err());
     }
 
@@ -1540,11 +1756,10 @@ mod tests {
         // P0 泄漏修复契约：双败路径对冲上下文必须在函数内 Drop（计数释放恰好一次）
         let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let d2 = drops.clone();
-        let out: Result<RaceOutcome<DropProbe>, ()> = lines_with_first_byte_hedged(
-            Box::new(std::io::empty()),
-            500,
-            move || Some((Box::new(std::io::empty()), DropProbe(d2.clone()))),
-        );
+        let out: Result<RaceOutcome<DropProbe>, ()> =
+            lines_with_first_byte_hedged(Box::new(std::io::empty()), 500, move || {
+                Some((Box::new(std::io::empty()), DropProbe(d2.clone())))
+            });
         assert!(out.is_err());
         assert_eq!(
             drops.load(std::sync::atomic::Ordering::Relaxed),
@@ -1562,11 +1777,24 @@ mod tests {
         let out = lines_with_first_byte_hedged(
             Box::new(DelayedRead::new(3000, "data: slow\n")),
             1000,
-            move || Some((Box::new(DelayedRead::new(0, "data: fast\n")), DropProbe(d2.clone()))),
+            move || {
+                Some((
+                    Box::new(DelayedRead::new(0, "data: fast\n")),
+                    DropProbe(d2.clone()),
+                ))
+            },
         )
         .unwrap();
-        assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 0, "胜出前上下文仍在途");
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "胜出前上下文仍在途"
+        );
         drop(out);
-        assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 1, "调用方落定后释放恰好一次");
+        assert_eq!(
+            drops.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "调用方落定后释放恰好一次"
+        );
     }
 }

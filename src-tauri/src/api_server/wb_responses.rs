@@ -218,7 +218,10 @@ fn convert_input_items(items: &[Value]) -> Vec<Value> {
     let mut open_assistant: Option<usize> = None;
 
     for item in items {
-        let itype = item.get("type").and_then(|v| v.as_str()).unwrap_or("message");
+        let itype = item
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("message");
         match itype {
             "function_call" => {
                 let call_id = item
@@ -242,7 +245,10 @@ fn convert_input_items(items: &[Value]) -> Vec<Value> {
                         name = format!("{}__{}", ns, name);
                     }
                 }
-                let args = item.get("arguments").and_then(|v| v.as_str()).unwrap_or("{}");
+                let args = item
+                    .get("arguments")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}");
                 // 连续多个 function_call 合并进同一条 assistant，避免拆成多条
                 let idx = match open_assistant {
                     Some(i) if i < messages.len() => i,
@@ -299,10 +305,7 @@ fn convert_input_items(items: &[Value]) -> Vec<Value> {
                 // issue #154：message content 数组中的 input_image 不再静默丢弃，
                 // 投影成 OpenAI image_url；无图时维持纯字符串（下游文本消费方零影响）
                 let content = message_content(item.get("content"));
-                let text = content
-                    .as_str()
-                    .map(str::to_string)
-                    .unwrap_or_default();
+                let text = content.as_str().map(str::to_string).unwrap_or_default();
                 if pending_calls.is_empty() {
                     let role = if role == "assistant" || role == "system" {
                         role
@@ -602,7 +605,10 @@ mod tests {
         let chat = responses_to_chat(&body).unwrap();
         assert_eq!(chat["messages"][0]["role"], json!("system"));
         assert_eq!(chat["messages"][0]["content"], json!("You are a coder."));
-        assert_eq!(chat["messages"][1], json!({"role": "user", "content": "hello"}));
+        assert_eq!(
+            chat["messages"][1],
+            json!({"role": "user", "content": "hello"})
+        );
         assert_eq!(chat["tools"][0]["function"]["name"], json!("shell"));
         assert_eq!(chat["reasoning_effort"], json!("high"));
         assert_eq!(chat["max_tokens"], json!(1024));
@@ -748,7 +754,10 @@ mod tests {
         });
         let resp = completion_to_responses(&v, "resp_3", "m", &HashSet::new());
         assert_eq!(resp["status"], json!("incomplete"));
-        assert_eq!(resp["incomplete_details"]["reason"], json!("max_output_tokens"));
+        assert_eq!(
+            resp["incomplete_details"]["reason"],
+            json!("max_output_tokens")
+        );
         // 正常完成仍是 completed + incomplete_details=null
         let mut v2 = v.clone();
         v2["choices"][0]["finish_reason"] = json!("stop");
@@ -792,7 +801,10 @@ mod tests {
         }
         for (i, n) in ["1", "2", "3"].iter().enumerate() {
             assert_eq!(msgs[5 + i]["role"], json!("user"));
-            assert_eq!(msgs[5 + i]["content"], json!(format!("<notice>{}</notice>", n)));
+            assert_eq!(
+                msgs[5 + i]["content"],
+                json!(format!("<notice>{}</notice>", n))
+            );
         }
     }
 
@@ -964,7 +976,12 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["shell", "multi_agent_v1__spawn_agent", "multi_agent_v1__wait_agent", "mcp__node_repl__js"]
+            vec![
+                "shell",
+                "multi_agent_v1__spawn_agent",
+                "multi_agent_v1__wait_agent",
+                "mcp__node_repl__js"
+            ]
         );
         // 展平后的工具描述/参数来自内层工具对象
         assert_eq!(tools[1]["function"]["description"], json!("spawn"));
@@ -1007,7 +1024,12 @@ mod tests {
                                          "function": {"name": "shell", "arguments": "{}"}}]}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1},
         });
-        let resp = completion_to_responses(&v, "resp_5", "m", &HashSet::from(["multi_agent_v1__spawn_agent".to_string()]));
+        let resp = completion_to_responses(
+            &v,
+            "resp_5",
+            "m",
+            &HashSet::from(["multi_agent_v1__spawn_agent".to_string()]),
+        );
         let fc0 = &resp["output"][0];
         assert_eq!(fc0["type"], json!("function_call"));
         assert_eq!(fc0["name"], json!("spawn_agent"));

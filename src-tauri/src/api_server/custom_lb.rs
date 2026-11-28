@@ -153,8 +153,7 @@ fn record_sticky_locked(
 /// 熔断表：键 = cm.id（同名多上游各自独立熔断，不是 name），
 /// 值 = (冷却截止时刻, 连续失败片段数)；成功即清；重启清零。
 /// 表不做主动回收，残留条目随冷却窗口自然过期（Qoder 同口径）。
-static CUSTOM_UPSTREAM_CIRCUITS: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> =
-    OnceLock::new();
+static CUSTOM_UPSTREAM_CIRCUITS: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> = OnceLock::new();
 
 fn circuit_map() -> &'static Mutex<HashMap<String, (Instant, u32)>> {
     CUSTOM_UPSTREAM_CIRCUITS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -218,10 +217,7 @@ pub fn note_circuit_failure(cm_id: &str, kind: FailKind) {
                 Instant::now() + Duration::from_secs(AUTH_LONG_WINDOW_SECS),
                 1,
             ),
-            FailKind::Server => (
-                Instant::now() + Duration::from_secs(CIRCUIT_BASE_SECS),
-                1,
-            ),
+            FailKind::Server => (Instant::now() + Duration::from_secs(CIRCUIT_BASE_SECS), 1),
         });
 }
 
@@ -251,7 +247,10 @@ pub fn circuit_snapshot() -> Vec<(String, u32, u64)> {
 /// cm.id 键隔离，不用清场方式——清表会干掉并行用例正在记账的条目）
 #[allow(dead_code)]
 pub(crate) fn clear_all() {
-    circuit_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    circuit_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 // ==================== 测试 ====================
@@ -330,7 +329,10 @@ mod tests {
         let c = counter();
         // 活跃健康：备胎永不命中
         for _ in 0..6 {
-            assert_ne!(pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id, ids);
+            assert_ne!(
+                pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id,
+                ids
+            );
         }
         // 活跃全熔断 → 备胎接管
         note_circuit_failure(&ida, FailKind::Server);
@@ -343,7 +345,10 @@ mod tests {
         // 活跃恢复 → 回流活跃
         clear_circuit(&ida);
         clear_circuit(&idb);
-        assert_ne!(pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id, ids);
+        assert_ne!(
+            pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id,
+            ids
+        );
     }
 
     /// 熔断：连续失败进入冷却、选路跳过；窗口未过期内多次记账不递增（防放大）；
@@ -372,12 +377,18 @@ mod tests {
         let group = vec![cm(&id, 1, false), cm(&idb, 1, false)];
         let c = counter();
         for _ in 0..4 {
-            assert_eq!(pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id, idb);
+            assert_eq!(
+                pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id,
+                idb
+            );
         }
         // 成功即清
         clear_circuit(&id);
         assert!(!circuit_open(&id), "成功即清");
-        assert_eq!(pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id, id);
+        assert_eq!(
+            pick_upstream(&group, &HashSet::new(), &c, None).unwrap().id,
+            id
+        );
     }
 
     /// Auth 长窗：401/403/402 直接落 600s，不吃渐进表
@@ -429,7 +440,10 @@ mod tests {
             let e = map.get(&id).unwrap();
             assert_eq!(e.1, 3);
             let left = e.0.saturating_duration_since(Instant::now()).as_secs();
-            assert!(left > 110 && left <= 120, "第三次片段窗口 120s，实际 {left}");
+            assert!(
+                left > 110 && left <= 120,
+                "第三次片段窗口 120s，实际 {left}"
+            );
         }
         clear_circuit(&id);
     }
@@ -444,7 +458,10 @@ mod tests {
         assert!(sticky_lookup(&sticky, "fp:other").is_none());
         // 粘住的上游熔断后失效
         note_circuit_failure(&id, FailKind::Server);
-        assert!(sticky_lookup(&sticky, "fp:abc").is_none(), "粘住条目熔断后重选");
+        assert!(
+            sticky_lookup(&sticky, "fp:abc").is_none(),
+            "粘住条目熔断后重选"
+        );
         clear_circuit(&id);
         assert!(sticky_lookup(&sticky, "fp:abc").is_some());
     }
@@ -462,7 +479,12 @@ mod tests {
             let p = pick_locked(&counters, "model-a", &ga, &empty, None).unwrap();
             *a_hits.entry(p.id).or_insert(0) += 1;
             // B 组单条模型夹在中间轮询，不得影响 A 组分布
-            assert_eq!(pick_locked(&counters, "model-b", &gb, &empty, None).unwrap().id, idc);
+            assert_eq!(
+                pick_locked(&counters, "model-b", &gb, &empty, None)
+                    .unwrap()
+                    .id,
+                idc
+            );
         }
         assert_eq!(a_hits[&ida], 6);
         assert_eq!(a_hits[&idb], 2);
@@ -479,7 +501,12 @@ mod tests {
         let mut allowed: HashSet<String> = HashSet::new();
         allowed.insert(idb.clone());
         for _ in 0..4 {
-            assert_eq!(pick_upstream(&group, &HashSet::new(), &c, Some(&allowed)).unwrap().id, idb);
+            assert_eq!(
+                pick_upstream(&group, &HashSet::new(), &c, Some(&allowed))
+                    .unwrap()
+                    .id,
+                idb
+            );
         }
         // 白名单排除全组 → None（与全熔断同出口，交由调用方走 fallback）
         let empty_allowed: HashSet<String> = HashSet::new();

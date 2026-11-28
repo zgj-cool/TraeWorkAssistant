@@ -45,7 +45,11 @@ pub fn env_check_trae_cn(_app: AppHandle, state: State<AppState>) -> EnvStatus {
 /// 打开 Trae 客户端（双应用合并后唯一客户端）。传入 proxy_port（代理运行中）时以
 /// `--proxy-server` 启动，让 Trae 的流量走本地 MITM 代理（捕获账号/观察请求）。
 #[tauri::command(async)]
-pub fn open_trae_cn_app(_app: AppHandle, state: State<AppState>, proxy_port: Option<u16>) -> Result<(), String> {
+pub fn open_trae_cn_app(
+    _app: AppHandle,
+    state: State<AppState>,
+    proxy_port: Option<u16>,
+) -> Result<(), String> {
     let loc = app_locate_inner(&state, "trae");
     let exe = loc
         .exe
@@ -80,7 +84,10 @@ pub fn open_trae_cn_app(_app: AppHandle, state: State<AppState>, proxy_port: Opt
         cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
     }
     // 静默子进程 stdio：客户端自身日志不混入应用控制台（客户端有自己的日志文件）
-    cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("启动 Trae 失败: {e}"))?;
+    cmd.stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动 Trae 失败: {e}"))?;
     Ok(())
 }
 
@@ -362,7 +369,9 @@ fn app_profile(target_app: Option<&str>) -> AppProfile {
 #[tauri::command(async)]
 pub fn open_doubao_app(state: State<AppState>, proxy_port: Option<u16>) -> Result<(), String> {
     let loc = app_locate_inner(&state, "doubao");
-    let exe = loc.exe.ok_or("未检测到豆包安装，请在豆包「环境配置」中指定 Doubao.exe 路径")?;
+    let exe = loc
+        .exe
+        .ok_or("未检测到豆包安装，请在豆包「环境配置」中指定 Doubao.exe 路径")?;
     // 直开（不注入代理）前，清理可能指向已停止本地代理的残留系统代理
     if proxy_port.is_none() {
         crate::commands::proxy::cleanup_stale_local_proxy(&state);
@@ -378,7 +387,10 @@ pub fn open_doubao_app(state: State<AppState>, proxy_port: Option<u16>) -> Resul
     if let Some(port) = proxy_port {
         cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
     }
-    cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("启动豆包失败: {e}"))?;
+    cmd.stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动豆包失败: {e}"))?;
     Ok(())
 }
 
@@ -389,16 +401,34 @@ pub fn open_doubao_app(state: State<AppState>, proxy_port: Option<u16>) -> Resul
 /// 代理运行中传 proxy_port 以 `--proxy-server` 启动（对齐 Trae/豆包同款注入，
 /// workbuddy.ai 流量必走本地 MITM 代理——模型目录 /v3/config 等官网请求可抓）。
 #[tauri::command(async)]
-pub fn open_workbuddy_ai_app(state: State<AppState>, proxy_port: Option<u16>) -> Result<(), String> {
-    open_buddy_app(&state, "workbuddy_ai", "WorkBuddy AI", proxy_port, "WorkBuddy AI")
+pub fn open_workbuddy_ai_app(
+    state: State<AppState>,
+    proxy_port: Option<u16>,
+) -> Result<(), String> {
+    open_buddy_app(
+        &state,
+        "workbuddy_ai",
+        "WorkBuddy AI",
+        proxy_port,
+        "WorkBuddy AI",
+    )
 }
 
 /// 打开 CodeBuddy AI 国际客户端（buddy-ai 应用上下文；探测同 codebuddy 目录）。
 /// 审查修复（M6）：kill_kind 传 "CodeBuddy AI"（映像表仅国际 CodeBuddy.exe），
 /// 原传 "CodeBuddy" 在双客户端并存时会连带关闭国内 "CodeBuddy CN.exe" 实例。
 #[tauri::command(async)]
-pub fn open_codebuddy_ai_app(state: State<AppState>, proxy_port: Option<u16>) -> Result<(), String> {
-    open_buddy_app(&state, "codebuddy_ai", "CodeBuddy AI", proxy_port, "CodeBuddy AI")
+pub fn open_codebuddy_ai_app(
+    state: State<AppState>,
+    proxy_port: Option<u16>,
+) -> Result<(), String> {
+    open_buddy_app(
+        &state,
+        "codebuddy_ai",
+        "CodeBuddy AI",
+        proxy_port,
+        "CodeBuddy AI",
+    )
 }
 
 /// 打开 WorkBuddy 桌面版：复用 app_locate workbuddy 档案四级探测取 exe。
@@ -444,7 +474,10 @@ fn open_buddy_app(
     if let Some(port) = proxy_port {
         cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
     }
-    cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("启动 {display} 失败: {e}"))?;
+    cmd.stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动 {display} 失败: {e}"))?;
     Ok(())
 }
 
@@ -589,8 +622,14 @@ pub(crate) fn app_locate_inner(state: &State<AppState>, app: &str) -> AppLocate 
     // 注册表残留的过期条目只作兜底，避免选到已卸载/迁移的旧路径
     for c in profile.exe_candidates {
         let expanded = c
-            .replace("%LOCALAPPDATA%", &std::env::var("LOCALAPPDATA").unwrap_or_default())
-            .replace("%ProgramFiles%", &std::env::var("ProgramFiles").unwrap_or_default());
+            .replace(
+                "%LOCALAPPDATA%",
+                &std::env::var("LOCALAPPDATA").unwrap_or_default(),
+            )
+            .replace(
+                "%ProgramFiles%",
+                &std::env::var("ProgramFiles").unwrap_or_default(),
+            );
         if std::path::Path::new(&expanded).is_file() {
             return finish_locate(&profile, expanded, "default", None);
         }
@@ -598,7 +637,8 @@ pub(crate) fn app_locate_inner(state: &State<AppState>, app: &str) -> AppLocate 
     if let Some(exe) = locate_fallback_cached(app, "registry", || registry_app_path(&profile)) {
         return finish_locate(&profile, exe, "registry", None);
     }
-    if let Some(exe) = locate_fallback_cached(app, "process", || process_exe_path(profile.proc_names))
+    if let Some(exe) =
+        locate_fallback_cached(app, "process", || process_exe_path(profile.proc_names))
     {
         return finish_locate(&profile, exe, "process", None);
     }
@@ -619,7 +659,12 @@ pub fn app_locate(state: State<AppState>, target_app: Option<String>) -> AppLoca
 }
 
 /// 命中后统一补齐版本号并组装结果
-fn finish_locate(profile: &AppProfile, exe: String, source: &str, version: Option<String>) -> AppLocate {
+fn finish_locate(
+    profile: &AppProfile,
+    exe: String,
+    source: &str,
+    version: Option<String>,
+) -> AppLocate {
     let mut version = version.or_else(|| version_of(&exe));
     // 豆包客户端版本号官方形态带平台后缀（与安装包命名一致，如 2.28.13_win）
     if profile.settings_key == Some("doubao_path") {

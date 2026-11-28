@@ -23,7 +23,8 @@ use crate::state::AppState;
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 SamanthaDoubao/2.27.12";
 /// 会话列表查询串（设备指纹参数缺 web_id/tea_uuid/fp 会被网关判 712010702，实测对照确认）
-const RECENT_QS: &str = "version_code=20800&language=zh&device_platform=web&doubao_device_platform=desktop\
+const RECENT_QS: &str =
+    "version_code=20800&language=zh&device_platform=web&doubao_device_platform=desktop\
 &aid=582478&real_aid=582478&pkg_type=release_version&device_id=199439841787403\
 &pc_version=2.27.12&doubao_pc_version=2.27.12&region=CN&sys_region=CN&samantha_web=1\
 &web_platform=desktop&use-olympus-account=1&runtime=web&runtime_version=3.35.4\
@@ -31,7 +32,8 @@ const RECENT_QS: &str = "version_code=20800&language=zh&device_platform=web&doub
 &web_id=7681679574816589346&tea_uuid=199439841787403&fp=verify_199439841787403\
 &web_tab_id=4db30b53-185f-4e73-99aa-6d29921381fc";
 /// 单会话消息查询串（RECENT_QS 替换 aid/web_platform，与 python 同款）
-const SINGLE_QS: &str = "version_code=20800&language=zh&device_platform=web&doubao_device_platform=web\
+const SINGLE_QS: &str =
+    "version_code=20800&language=zh&device_platform=web&doubao_device_platform=web\
 &aid=497858&real_aid=497858&pkg_type=release_version&device_id=199439841787403\
 &pc_version=2.27.12&doubao_pc_version=2.27.12&region=CN&sys_region=CN&samantha_web=1\
 &web_platform=web&use-olympus-account=1&runtime=web&runtime_version=3.35.4\
@@ -261,7 +263,12 @@ fn read_sst_entries(raw: &[u8]) -> Result<Vec<(u64, u8, Vec<u8>, Vec<u8>)>, Stri
     Ok(out)
 }
 
-fn put_entry(best: &mut HashMap<Vec<u8>, (u64, Vec<u8>)>, seq: u64, key: &[u8], val: Option<&[u8]>) {
+fn put_entry(
+    best: &mut HashMap<Vec<u8>, (u64, Vec<u8>)>,
+    seq: u64,
+    key: &[u8],
+    val: Option<&[u8]>,
+) {
     let newer = best.get(key).map_or(true, |(s, _)| seq > *s);
     if newer {
         best.insert(key.to_vec(), (seq, val.unwrap_or_default().to_vec()));
@@ -295,7 +302,9 @@ pub(crate) fn read_leveldb_dir(db_dir: &Path) -> HashMap<Vec<u8>, (u64, Vec<u8>)
         }
     }
     for fp in sorted_files(db_dir, "log") {
-        let Ok(raw) = std::fs::read(&fp) else { continue };
+        let Ok(raw) = std::fs::read(&fp) else {
+            continue;
+        };
         for batch in read_wal_batches(&raw) {
             if batch.len() < 12 {
                 continue;
@@ -306,7 +315,9 @@ pub(crate) fn read_leveldb_dir(db_dir: &Path) -> HashMap<Vec<u8>, (u64, Vec<u8>)
             for n in 0..count {
                 let Some(&t) = batch.get(i) else { break };
                 i += 1;
-                let Ok((klen, i2)) = read_varint(&batch, i) else { break };
+                let Ok((klen, i2)) = read_varint(&batch, i) else {
+                    break;
+                };
                 let klen = klen as usize;
                 if i2 + klen > batch.len() {
                     break;
@@ -314,7 +325,9 @@ pub(crate) fn read_leveldb_dir(db_dir: &Path) -> HashMap<Vec<u8>, (u64, Vec<u8>)
                 let key = &batch[i2..i2 + klen];
                 i = i2 + klen;
                 if t == 1 {
-                    let Ok((vlen, i3)) = read_varint(&batch, i) else { break };
+                    let Ok((vlen, i3)) = read_varint(&batch, i) else {
+                        break;
+                    };
                     let vlen = vlen as usize;
                     if i3 + vlen > batch.len() {
                         break;
@@ -338,7 +351,9 @@ pub(crate) fn read_leveldb_dir(db_dir: &Path) -> HashMap<Vec<u8>, (u64, Vec<u8>)
 pub fn detect_uid(state: &AppState) -> Value {
     let mut result = json!({"user_id": null, "source": null, "launch_ts_ms": 0});
     let localappdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let ud = PathBuf::from(&localappdata).join("Doubao").join("User Data");
+    let ud = PathBuf::from(&localappdata)
+        .join("Doubao")
+        .join("User Data");
 
     // 多 Profile：登录会话/client_device_info 写在活跃 Profile 的 leveldb 里
     //（活跃 = Local State → profile.last_used；无 last_used 时取 launch 最新）
@@ -365,7 +380,10 @@ pub fn detect_uid(state: &AppState) -> Value {
         }
         let data = read_leveldb_dir(&ldb);
         for (k, (seq, v)) in &data {
-            if !k.windows("client_device_info".len()).any(|w| w == b"client_device_info") {
+            if !k
+                .windows("client_device_info".len())
+                .any(|w| w == b"client_device_info")
+            {
                 continue;
             }
             let s = if v.first() == Some(&1) {
@@ -374,8 +392,15 @@ pub fn detect_uid(state: &AppState) -> Value {
                 String::from_utf8_lossy(v).into_owned()
             };
             let Some(pos) = s.find('{') else { continue };
-            let Ok(j) = serde_json::from_str::<Value>(&s[pos..]) else { continue };
-            let uid = j.get("userId").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let Ok(j) = serde_json::from_str::<Value>(&s[pos..]) else {
+                continue;
+            };
+            let uid = j
+                .get("userId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if uid.len() < 10 || !uid.bytes().all(|b| b.is_ascii_digit()) {
                 continue;
             }
@@ -407,20 +432,30 @@ pub fn detect_uid(state: &AppState) -> Value {
         // 凭证收敛（P1-7）：vault 优先，回退旧明文 kv（迁移前存量）
         let c = crate::commands::doubao::read_captured_credentials(&state.data_dir);
         if !c.is_null() {
-        let u = c.get("uid").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        let ts = c.get("captured_at").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        if !u.is_empty() && u.bytes().all(|b| b.is_ascii_digit()) && !ts.is_empty() {
-            match chrono::NaiveDateTime::parse_from_str(&ts, TIME_FMT) {
-                Ok(ndt) => match ndt.and_local_timezone(chrono::Local).single() {
-                    Some(dt) => {
-                        cap_uid = Some(u);
-                        cap_ts = dt.timestamp() as f64;
-                    }
-                    None => eprintln!("[detect-uid] 抓包时间解析歧义（忽略）: {ts}"),
-                },
-                Err(e) => eprintln!("[detect-uid] 抓包文件时间解析失败（忽略）: {e}"),
+            let u = c
+                .get("uid")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let ts = c
+                .get("captured_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !u.is_empty() && u.bytes().all(|b| b.is_ascii_digit()) && !ts.is_empty() {
+                match chrono::NaiveDateTime::parse_from_str(&ts, TIME_FMT) {
+                    Ok(ndt) => match ndt.and_local_timezone(chrono::Local).single() {
+                        Some(dt) => {
+                            cap_uid = Some(u);
+                            cap_ts = dt.timestamp() as f64;
+                        }
+                        None => eprintln!("[detect-uid] 抓包时间解析歧义（忽略）: {ts}"),
+                    },
+                    Err(e) => eprintln!("[detect-uid] 抓包文件时间解析失败（忽略）: {e}"),
+                }
             }
-        }
         }
     }
 
@@ -495,7 +530,11 @@ fn read_profile_session(prof: &Path) -> Value {
         // 新旧布局均无 Cookies 库
         return json!({"doubao_cookies": 0, "has_session": false, "sessionid_remaining_sec": null, "error": "no cookies file"});
     }
-    let src_dir = if net.join("Cookies").is_file() { net } else { prof.to_path_buf() };
+    let src_dir = if net.join("Cookies").is_file() {
+        net
+    } else {
+        prof.to_path_buf()
+    };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -536,7 +575,11 @@ fn read_profile_session(prof: &Path) -> Value {
         )
         .map_err(|e| format!("Cookies 打开失败: {e}"))?;
         let n: i64 = conn
-            .query_row("SELECT count(*) FROM cookies WHERE host_key LIKE '%doubao.com'", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM cookies WHERE host_key LIKE '%doubao.com'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(|e| format!("查询失败: {e}"))?;
         let sess: i64 = conn
             .query_row(
@@ -620,7 +663,11 @@ pub fn check_login_cookie(profile_dir: &Path) -> Value {
 
     let mut per: Vec<(String, Value)> = Vec::new();
     for prof in &profiles {
-        let name = prof.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let name = prof
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
         per.push((name, read_profile_session(prof)));
     }
 
@@ -636,8 +683,10 @@ pub fn check_login_cookie(profile_dir: &Path) -> Value {
     result["ok"] = json!(per
         .iter()
         .any(|(_, e)| e["doubao_cookies"].as_i64().unwrap_or(0) > 0 || e["error"].is_null()));
-    result["doubao_cookies"] =
-        json!(per.iter().map(|(_, e)| e["doubao_cookies"].as_i64().unwrap_or(0)).sum::<i64>());
+    result["doubao_cookies"] = json!(per
+        .iter()
+        .map(|(_, e)| e["doubao_cookies"].as_i64().unwrap_or(0))
+        .sum::<i64>());
     result["active_profile"] = json!(active);
     result["profiles"] = Value::Array(
         per.iter()
@@ -662,7 +711,8 @@ pub fn check_login_cookie(profile_dir: &Path) -> Value {
             .unwrap_or(Value::Null);
         result["has_session"] = e["has_session"].clone();
         result["sessionid_remaining_sec"] = e["sessionid_remaining_sec"].clone();
-        if !e["error"].is_null() && !e["error"].as_str().unwrap_or("").contains("跳过本轮探测") {
+        if !e["error"].is_null() && !e["error"].as_str().unwrap_or("").contains("跳过本轮探测")
+        {
             eprintln!("[check-login] 活跃 Profile {a} 读取失败: {}", e["error"]);
         }
     } else {
@@ -674,8 +724,10 @@ pub fn check_login_cookie(profile_dir: &Path) -> Value {
             .collect();
         result["has_session"] = json!(!cands.is_empty());
         if !cands.is_empty() {
-            let rems: Vec<Option<i64>> =
-                cands.iter().map(|e| e["sessionid_remaining_sec"].as_i64()).collect();
+            let rems: Vec<Option<i64>> = cands
+                .iter()
+                .map(|e| e["sessionid_remaining_sec"].as_i64())
+                .collect();
             result["sessionid_remaining_sec"] = if rems.iter().any(Option::is_none) {
                 Value::Null
             } else {
@@ -711,7 +763,14 @@ fn uuid_v4() -> String {
     b[6] = (b[6] & 0x0F) | 0x40; // version 4
     b[8] = (b[8] & 0x3F) | 0x80; // variant
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
 
 fn api_post(agent: &ureq::Agent, url: &str, cookie: &str, body: &Value) -> Result<Value, String> {
@@ -725,21 +784,30 @@ fn api_post(agent: &ureq::Agent, url: &str, cookie: &str, body: &Value) -> Resul
         .set("referer", "https://www.doubao.com/")
         .send_string(&body.to_string())
         .map_err(|e| format!("API 请求失败: {e}"))?;
-    let text = resp.into_string().map_err(|e| format!("响应读取失败: {e}"))?;
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("响应读取失败: {e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("响应解析失败: {e}"))
 }
 
 fn status_of(j: &Value) -> (i64, String) {
     (
         j.get("status_code").and_then(Value::as_i64).unwrap_or(-1),
-        j.get("status_desc").and_then(Value::as_str).unwrap_or("").to_string(),
+        j.get("status_desc")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
     )
 }
 
 /// 拉取会话列表（按 conv_version 游标翻页）。
 /// conv_version 首次请求必须为 int 0（字符串会触发 712010702，实测确认）；
 /// 翻页跳失败：豆包客户端自身从不翻页，非首跳可能不被网关支持——降级为警告。
-fn fetch_recent_convs(agent: &ureq::Agent, cookie: &str, limit: usize) -> Result<Vec<Value>, String> {
+fn fetch_recent_convs(
+    agent: &ureq::Agent,
+    cookie: &str,
+    limit: usize,
+) -> Result<Vec<Value>, String> {
     let mut convs: Vec<Value> = Vec::new();
     let mut cursor = json!(0i64); // int；翻页后为服务端 next_conv_version（str）
     for _ in 0..10 {
@@ -753,26 +821,47 @@ fn fetch_recent_convs(agent: &ureq::Agent, cookie: &str, limit: usize) -> Result
                             "exclude_archive": true, "only_archive": false}}},
             "sequence_id": uuid_v4(), "channel": 2, "version": "1",
         });
-        let j = api_post(agent, &format!("https://www.doubao.com/im/chain/recent_conv?{RECENT_QS}"), cookie, &body)?;
+        let j = api_post(
+            agent,
+            &format!("https://www.doubao.com/im/chain/recent_conv?{RECENT_QS}"),
+            cookie,
+            &body,
+        )?;
         let (code, desc) = status_of(&j);
         if code != 0 {
             if cursor.as_i64() == Some(0) {
                 return Err(format!("recent_conv 失败: {code} {desc}"));
             }
-            eprintln!("[warn] 会话列表翻页失败（已拉 {} 个）: {code} {desc}", convs.len());
+            eprintln!(
+                "[warn] 会话列表翻页失败（已拉 {} 个）: {code} {desc}",
+                convs.len()
+            );
             break;
         }
         let chain = &j["downlink_body"]["pull_recent_conv_chain_downlink_body"];
-        for cell in chain.get("cells").and_then(Value::as_array).into_iter().flatten() {
+        for cell in chain
+            .get("cells")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let c = &cell["conversation"];
             if c.get("conversation_id").and_then(Value::as_str).is_some() {
                 convs.push(c.clone());
             }
         }
-        if !chain.get("has_more").and_then(Value::as_bool).unwrap_or(false) {
+        if !chain
+            .get("has_more")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             break;
         }
-        let nxt = chain.get("next_conv_version").and_then(Value::as_str).unwrap_or("").to_string();
+        let nxt = chain
+            .get("next_conv_version")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if nxt.is_empty() || Value::String(nxt.clone()) == cursor {
             break;
         }
@@ -782,7 +871,12 @@ fn fetch_recent_convs(agent: &ureq::Agent, cookie: &str, limit: usize) -> Result
 }
 
 /// 拉取单会话消息（从最新向前翻页，最多 max_pages × 20 条）
-fn fetch_messages(agent: &ureq::Agent, cookie: &str, conv_id: &str, max_pages: usize) -> Result<Vec<Value>, String> {
+fn fetch_messages(
+    agent: &ureq::Agent,
+    cookie: &str,
+    conv_id: &str,
+    max_pages: usize,
+) -> Result<Vec<Value>, String> {
     let mut msgs: Vec<Value> = Vec::new();
     let mut anchor: i64 = 9_007_199_254_740_991; // 2^53-1 = 从最新开始
     for _ in 0..max_pages {
@@ -794,7 +888,12 @@ fn fetch_messages(agent: &ureq::Agent, cookie: &str, conv_id: &str, max_pages: u
                 "evaluate_ab_params": "", "evaluate_common_params": ""}},
             "sequence_id": uuid_v4(), "channel": 2, "version": "1",
         });
-        let j = api_post(agent, &format!("https://www.doubao.com/im/chain/single?{SINGLE_QS}"), cookie, &body)?;
+        let j = api_post(
+            agent,
+            &format!("https://www.doubao.com/im/chain/single?{SINGLE_QS}"),
+            cookie,
+            &body,
+        )?;
         let (code, desc) = status_of(&j);
         if code != 0 {
             return Err(format!("chain/single 失败: {code} {desc}"));
@@ -843,7 +942,12 @@ fn fetch_messages(agent: &ureq::Agent, cookie: &str, conv_id: &str, max_pages: u
 /// 从消息记录提取正文：content_block text 优先，brief / tts_content 兜底
 fn message_text(m: &Value) -> String {
     let mut parts: Vec<&str> = Vec::new();
-    for blk in m.get("content_block").and_then(Value::as_array).into_iter().flatten() {
+    for blk in m
+        .get("content_block")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         if let Some(t) = blk
             .get("content")
             .and_then(|c| c.get("text_block"))
@@ -869,12 +973,19 @@ fn load_account(state: &AppState, uid: &str) -> Result<Value, String> {
     // SQLite 化（P3）：doubao_accounts 表
     let pool: Value =
         serde_json::to_value(crate::commands::doubao::load_pool(state)).unwrap_or(json!({}));
-    for acc in pool.get("accounts").and_then(Value::as_array).into_iter().flatten() {
+    for acc in pool
+        .get("accounts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         if acc.get("user_id").and_then(Value::as_str) == Some(uid) {
             return Ok(acc.clone());
         }
     }
-    Err(format!("账号 {uid} 不在账号池中（需先保存登录态/录入凭证）"))
+    Err(format!(
+        "账号 {uid} 不在账号池中（需先保存登录态/录入凭证）"
+    ))
 }
 
 /// 豆包 IM 网关要求 ttwid / sid_guard 以 URL 编码形式出现（| → %7C 等）；
@@ -901,7 +1012,11 @@ fn build_cookie(acc: &Value) -> Result<String, String> {
         format!("sessionid_ss={sid}"),
         format!("sid_tt={sid}"),
     ];
-    if let Some(g) = acc.get("sid_guard").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(g) = acc
+        .get("sid_guard")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(format!("sid_guard={}", cookie_enc(g)));
     }
     match acc.get("ttwid").and_then(Value::as_str).filter(|s| !s.is_empty()) {
@@ -912,7 +1027,9 @@ fn build_cookie(acc: &Value) -> Result<String, String> {
 }
 
 fn fmt_local_ts(v: &Value, fmt: &str) -> String {
-    let secs = v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
+    let secs = v
+        .as_i64()
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()));
     match secs.filter(|s| *s != 0) {
         Some(s) => {
             use chrono::TimeZone;
@@ -928,7 +1045,10 @@ fn fmt_local_ts(v: &Value, fmt: &str) -> String {
 
 fn to_markdown(payload: &Value) -> String {
     let mut lines = vec![
-        format!("# 豆包对话记录导出 — 账号 {}", payload["account"].as_str().unwrap_or("")),
+        format!(
+            "# 豆包对话记录导出 — 账号 {}",
+            payload["account"].as_str().unwrap_or("")
+        ),
         String::new(),
         format!(
             "> 导出时间：{} · 共 {} 个会话",
@@ -946,7 +1066,10 @@ fn to_markdown(payload: &Value) -> String {
         };
         lines.push(format!("## {}", c["name"].as_str().unwrap_or("")));
         lines.push(String::new());
-        lines.push(format!("*更新：{t} · {} 条消息 {trunc}*", c["message_count"].as_i64().unwrap_or(0)));
+        lines.push(format!(
+            "*更新：{t} · {} 条消息 {trunc}*",
+            c["message_count"].as_i64().unwrap_or(0)
+        ));
         lines.push(String::new());
         let mut cur_section: Option<String> = None;
         for m in c["messages"].as_array().into_iter().flatten() {
@@ -956,12 +1079,20 @@ fn to_markdown(payload: &Value) -> String {
                 lines.push(format!("### {sec}"));
                 lines.push(String::new());
             }
-            let who = if m["role"].as_str() == Some("user") { "🧑 用户" } else { "🤖 豆包" };
+            let who = if m["role"].as_str() == Some("user") {
+                "🧑 用户"
+            } else {
+                "🤖 豆包"
+            };
             let ts = fmt_local_ts(&m["create_time"], "%H:%M");
             lines.push(format!("**{who}** `{ts}`"));
             lines.push(String::new());
             lines.push(
-                m["text"].as_str().filter(|s| !s.is_empty()).unwrap_or("（无文本内容）").to_string(),
+                m["text"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("（无文本内容）")
+                    .to_string(),
             );
             lines.push(String::new());
         }
@@ -982,12 +1113,18 @@ pub fn export_account(
     let acc = load_account(state, uid)?;
     let cookie = build_cookie(&acc)?;
     let agent = super::http_agent(25); // 出站直连（ureq 默认不走系统代理）
-    let convs: Vec<Value> =
-        fetch_recent_convs(&agent, &cookie, limit_convs)?.into_iter().take(limit_convs).collect();
+    let convs: Vec<Value> = fetch_recent_convs(&agent, &cookie, limit_convs)?
+        .into_iter()
+        .take(limit_convs)
+        .collect();
 
     let mut out_convs: Vec<Value> = Vec::new();
     for (i, c) in convs.iter().enumerate() {
-        let cid = c.get("conversation_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let cid = c
+            .get("conversation_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let msgs = match fetch_messages(&agent, &cookie, &cid, max_pages) {
             Ok(m) => m,
             Err(e) => {
@@ -1036,9 +1173,13 @@ pub fn export_account(
         "conversation_count": out_convs.len(),
         "conversations": out_convs,
     });
-    std::fs::write(&json_path, serde_json::to_string_pretty(&payload).unwrap_or_default())
-        .map_err(|e| format!("写入 JSON 失败: {e}"))?;
-    std::fs::write(&md_path, to_markdown(&payload)).map_err(|e| format!("写入 Markdown 失败: {e}"))?;
+    std::fs::write(
+        &json_path,
+        serde_json::to_string_pretty(&payload).unwrap_or_default(),
+    )
+    .map_err(|e| format!("写入 JSON 失败: {e}"))?;
+    std::fs::write(&md_path, to_markdown(&payload))
+        .map_err(|e| format!("写入 Markdown 失败: {e}"))?;
     Ok(json!({
         "ok": true,
         "conversations": payload["conversation_count"],

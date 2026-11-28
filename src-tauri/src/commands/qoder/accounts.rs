@@ -68,9 +68,7 @@ fn view_of(
     tokens: &Value,
     tags: Vec<String>,
 ) -> QoderAccountView {
-    let rec = tokens
-        .get("tokens")
-        .and_then(|t| t.get(&a.id));
+    let rec = tokens.get("tokens").and_then(|t| t.get(&a.id));
     let has_token = rec
         .and_then(|r| r.get("access_token").or_else(|| r.get("accessToken")))
         .and_then(Value::as_str)
@@ -81,11 +79,9 @@ fn view_of(
         .unwrap_or("unknown")
         .to_string();
     // 双端快照健康：IDE 走 icube sidecar，Work 走 electron-root snapshot_meta.json
-    let profiles_ide = crate::switcher::profile::profile_for(
-        crate::switcher::TargetApp::Qoder,
-        &state.data_dir,
-    )
-    .profiles_dir;
+    let profiles_ide =
+        crate::switcher::profile::profile_for(crate::switcher::TargetApp::Qoder, &state.data_dir)
+            .profiles_dir;
     let profiles_work = crate::switcher::profile::profile_for(
         crate::switcher::TargetApp::QoderWork,
         &state.data_dir,
@@ -146,13 +142,18 @@ fn view_of(
 /// 审查 P3 修复：ensure_pool_profiles（磁盘 IO + RNG）与 vault 回填整体移入
 /// spawn_blocking——不占 async worker、不阻塞 UI 线程
 #[tauri::command]
-pub async fn qoder_accounts_list(state: State<'_, AppState>) -> Result<Vec<QoderAccountView>, String> {
+pub async fn qoder_accounts_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<QoderAccountView>, String> {
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         // P2 审查修复：指纹回填为增强性操作，失败仅记日志降级继续——
         // 只读列表不应被回填失败连带拖垮（I14 同款留痕惯例）
         if let Err(e) = crate::tasks::qoder_device::ensure_pool_profiles(&st) {
-            fs_utils::app_log(&st.data_dir, &format!("Qoder 指纹回填失败（已降级，列表继续）: {e}"));
+            fs_utils::app_log(
+                &st.data_dir,
+                &format!("Qoder 指纹回填失败（已降级，列表继续）: {e}"),
+            );
         }
         let accounts = load_pool(&st);
         let tokens = qoder_common::load_token_store(&st);
@@ -160,7 +161,14 @@ pub async fn qoder_accounts_list(state: State<'_, AppState>) -> Result<Vec<Qoder
         let tag_map = tag_map_cached(&st);
         Ok(accounts
             .iter()
-            .map(|a| view_of(&st, a, &tokens, tag_map.get(&a.id).cloned().unwrap_or_default()))
+            .map(|a| {
+                view_of(
+                    &st,
+                    a,
+                    &tokens,
+                    tag_map.get(&a.id).cloned().unwrap_or_default(),
+                )
+            })
             .collect())
     })
     .await
@@ -243,7 +251,11 @@ pub async fn qoder_account_remove(
         .map_err(|e| format!("账号移除任务失败: {e}"))?
 }
 
-fn qoder_account_remove_impl(state: &AppState, app: &AppHandle, user_id: String) -> Result<(), String> {
+fn qoder_account_remove_impl(
+    state: &AppState,
+    app: &AppHandle,
+    user_id: String,
+) -> Result<(), String> {
     fs_utils::ensure_uid_safe(&user_id)?;
     // 池外孤儿判定：token store 有记录即可清理（池删除接口对孤儿凭证是唯一出口）
     let has_token = qoder_common::load_token_store(state)
@@ -260,14 +272,23 @@ fn qoder_account_remove_impl(state: &AppState, app: &AppHandle, user_id: String)
         return Err(format!("账号不在池中: {user_id}"));
     }
     // 共享标签绑定清理（审查修复，同 Trae/WB 删除路径）+ 成员/绑定变化失效 org 展开索引
-    if let Err(e) = crate::store::docs::account_tags_remove_account(&crate::store::db(&state.data_dir), &user_id) {
-        fs_utils::app_log(&state.data_dir, &format!("Qoder 账号 {user_id} 标签绑定清理失败: {e}"));
+    if let Err(e) = crate::store::docs::account_tags_remove_account(
+        &crate::store::db(&state.data_dir),
+        &user_id,
+    ) {
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("Qoder 账号 {user_id} 标签绑定清理失败: {e}"),
+        );
     }
     crate::api_server::org_index::invalidate(&state.data_dir);
     let rt = app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
     // I14：清理失败上抛（原先静默吞掉，悬空凭证难排查且用户无感知）
     if let Err(e) = qoder_common::remove_token(state, &user_id) {
-        fs_utils::app_log(&state.data_dir, &format!("Qoder 账号 {user_id} 凭证清理失败: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("Qoder 账号 {user_id} 凭证清理失败: {e}"),
+        );
         let msg = if removed {
             format!("账号已从池中移除，但凭证清理失败：{e}（重新导入同一凭证后再次移除可重试）")
         } else {
@@ -317,7 +338,11 @@ pub async fn qoder_account_import_pat(
         let (uid, nickname) = qoder_common::fetch_userinfo(&agent, &creds);
         // 套餐回填（R-7 抓包固化：GET /api/v2/user/plan → plan_tier_name，如 "Pro Trial"；失败容错）
         let (tier, _user_type, _end) = qoder_common::fetch_plan(&agent, &creds);
-        (uid.unwrap_or_default(), nickname.unwrap_or_default(), tier.unwrap_or_default())
+        (
+            uid.unwrap_or_default(),
+            nickname.unwrap_or_default(),
+            tier.unwrap_or_default(),
+        )
     })
     .await
     .map_err(|e| format!("PAT 账号探测任务失败: {e}"))?;

@@ -65,7 +65,11 @@ pub struct WbSseParser<L: Iterator<Item = String>> {
 
 impl<L: Iterator<Item = String>> WbSseParser<L> {
     pub fn new(lines: L) -> Self {
-        Self { lines, data: String::new(), done: false }
+        Self {
+            lines,
+            data: String::new(),
+            done: false,
+        }
     }
 
     pub fn next_event(&mut self) -> Option<WbEvent> {
@@ -106,8 +110,8 @@ impl<L: Iterator<Item = String>> WbSseParser<L> {
             // 缓冲已是完整载荷（[DONE] 或完整 JSON）→ 立即产出，不等空行；
             // 否则继续按 SSE 规范做多行 data 拼接
             let t = self.data.trim();
-            let complete = t == "[DONE]"
-                || (t.starts_with('{') && serde_json::from_str::<Value>(t).is_ok());
+            let complete =
+                t == "[DONE]" || (t.starts_with('{') && serde_json::from_str::<Value>(t).is_ok());
             if complete {
                 let payload = std::mem::take(&mut self.data);
                 if let Some(ev) = parse_data(&payload) {
@@ -187,7 +191,10 @@ fn parse_data(data: &str) -> Option<WbEvent> {
         // parse 成功即取值，避免落 0 丢失 classify_wb_error 的模型级豁免判定依据
         let code = err
             .get("code")
-            .and_then(|c| c.as_i64().or_else(|| c.as_str().and_then(|s| s.parse::<i64>().ok())))
+            .and_then(|c| {
+                c.as_i64()
+                    .or_else(|| c.as_str().and_then(|s| s.parse::<i64>().ok()))
+            })
             .unwrap_or(0);
         return Some(WbEvent::Error { code, msg });
     }
@@ -199,7 +206,10 @@ fn parse_data(data: &str) -> Option<WbEvent> {
     if v.get("choices").map_or(true, |c| c.is_null()) {
         let code = v
             .get("code")
-            .and_then(|c| c.as_i64().or_else(|| c.as_str().and_then(|s| s.parse::<i64>().ok())))
+            .and_then(|c| {
+                c.as_i64()
+                    .or_else(|| c.as_str().and_then(|s| s.parse::<i64>().ok()))
+            })
             .unwrap_or(0);
         if code >= 400 {
             let msg = v
@@ -225,8 +235,17 @@ fn parse_data(data: &str) -> Option<WbEvent> {
         .unwrap_or("")
         .to_string();
     let usage = v.get("usage").filter(|u| u.is_object()).cloned();
-    let id = v.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-    Some(WbEvent::Chunk { delta, finish, usage, id })
+    let id = v
+        .get("id")
+        .and_then(|i| i.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some(WbEvent::Chunk {
+        delta,
+        finish,
+        usage,
+        id,
+    })
 }
 
 type Sender = tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>;
@@ -242,7 +261,13 @@ fn resp_send(tx: &Sender, event: &str, data: Value) {
 }
 
 /// 构造 Responses response 对象（created/in_progress/completed/failed 共用骨架）
-pub(crate) fn responses_object(id: &str, model: &str, status: &str, output: Vec<Value>, usage: Option<&Value>) -> Value {
+pub(crate) fn responses_object(
+    id: &str,
+    model: &str,
+    status: &str,
+    output: Vec<Value>,
+    usage: Option<&Value>,
+) -> Value {
     let mut obj = json!({
         "id": id,
         "object": "response",
@@ -557,7 +582,8 @@ pub fn stream_forward_ex(
                     let msg = stream_msg_or_fallback(&msg, code);
                     match proto {
                         crate::api_server::routes::Protocol::Anthropic => {
-                            let err = json!({"type":"error","error":{"type":"api_error","message":msg}});
+                            let err =
+                                json!({"type":"error","error":{"type":"api_error","message":msg}});
                             send!(format!("event: error\ndata: {}\n\n", err));
                         }
                         crate::api_server::routes::Protocol::Responses => {
@@ -565,13 +591,18 @@ pub fn stream_forward_ex(
                             resp_ensure_created!();
                             let mut resp = responses_object(chat_id, model, "failed", vec![], None);
                             resp["error"] = json!({"code": code.to_string(), "message": msg});
-                            resp_send(tx, "response.failed", json!({
-                                "type": "response.failed",
-                                "response": resp,
-                            }));
+                            resp_send(
+                                tx,
+                                "response.failed",
+                                json!({
+                                    "type": "response.failed",
+                                    "response": resp,
+                                }),
+                            );
                         }
                         _ => {
-                            let body = json!({"error":{"message":msg,"type":"api_error","code":code}});
+                            let body =
+                                json!({"error":{"message":msg,"type":"api_error","code":code}});
                             send!(format!("data: {}\n\n", body));
                             send!("data: [DONE]\n\n");
                         }
@@ -583,7 +614,12 @@ pub fn stream_forward_ex(
                 }
                 break;
             }
-            Some(WbEvent::Chunk { delta, finish, usage: u, id }) => {
+            Some(WbEvent::Chunk {
+                delta,
+                finish,
+                usage: u,
+                id,
+            }) => {
                 if !finish.is_empty() {
                     last_finish = finish.clone();
                 }
@@ -620,7 +656,11 @@ pub fn stream_forward_ex(
                         anthropic_start(tx, &mut message_started, chat_id, model);
                     }
                     // T5.3/F-62：思考链增量 → thinking block（先于文本块）
-                    if let Some(t) = delta.get("reasoning_content").and_then(|c| c.as_str()).filter(|s| !s.is_empty()) {
+                    if let Some(t) = delta
+                        .get("reasoning_content")
+                        .and_then(|c| c.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
                         if !thinking_block_open {
                             // 文本块已开则先关闭（上游先文本后思考的异常次序兜底）
                             if text_block_open {
@@ -646,7 +686,11 @@ pub fn stream_forward_ex(
                         sent_any = true;
                     }
                     // 文本增量
-                    if let Some(t) = delta.get("content").and_then(|c| c.as_str()).filter(|s| !s.is_empty()) {
+                    if let Some(t) = delta
+                        .get("content")
+                        .and_then(|c| c.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
                         // thinking 块先收口，再开文本块
                         if thinking_block_open {
                             thinking_block_open = false;
@@ -674,14 +718,21 @@ pub fn stream_forward_ex(
                     // 工具调用增量：按 index 缓冲，finish 时统一输出
                     if let Some(tcs) = delta.get("tool_calls").and_then(|t| t.as_array()) {
                         for tc in tcs {
-                            let idx = tc.get("index").and_then(|i| i.as_i64()).unwrap_or(tool_buf.len() as i64);
+                            let idx = tc
+                                .get("index")
+                                .and_then(|i| i.as_i64())
+                                .unwrap_or(tool_buf.len() as i64);
                             let e = tool_buf.entry(idx).or_default();
                             if let Some(i) = tc.get("id").and_then(|i| i.as_str()) {
                                 if !i.is_empty() {
                                     e.0 = i.to_string();
                                 }
                             }
-                            if let Some(n) = tc.get("function").and_then(|f| f.get("name")).and_then(|n| n.as_str()) {
+                            if let Some(n) = tc
+                                .get("function")
+                                .and_then(|f| f.get("name"))
+                                .and_then(|n| n.as_str())
+                            {
                                 if !n.is_empty() {
                                     // issue #158 P1-2：别名回改（缓冲即改，finish 发射自带原名）
                                     let mut n = n.to_string();
@@ -751,9 +802,8 @@ pub fn stream_forward_ex(
                                 // issue #158 P1-2：工具别名逆映射回改——归一化透传前把
                                 // 上游所见别名换回客户端原名（客户端按名匹配 tool_calls，
                                 // 单向改名即废；仅 tool_calls[].function.name，正文不动）
-                                if let Some(tcs) = obj
-                                    .get_mut("tool_calls")
-                                    .and_then(|t| t.as_array_mut())
+                                if let Some(tcs) =
+                                    obj.get_mut("tool_calls").and_then(|t| t.as_array_mut())
                                 {
                                     for tc in tcs {
                                         if let Some(mut n) = tc
@@ -771,8 +821,7 @@ pub fn stream_forward_ex(
                             // 剥离后为空、且本帧无 finish_reason 与 usage 的纯噪声
                             // 帧整帧跳过：has_content 基于非空语义判定，不受影响，
                             // 空完成哨兵检测（issue #57）语义不变
-                            let frame_empty =
-                                delta.as_object().map_or(true, |o| o.is_empty());
+                            let frame_empty = delta.as_object().map_or(true, |o| o.is_empty());
                             if !(frame_empty && finish.is_empty() && !frame_has_usage) {
                                 let mut choice = json!({"index":0,"delta":delta});
                                 if !finish.is_empty() {
@@ -797,7 +846,11 @@ pub fn stream_forward_ex(
                         }
                         crate::api_server::routes::Protocol::OpenAiText => {
                             // delta.content → text 块；tool_calls 无对应字段跳过
-                            if let Some(t) = delta.get("content").and_then(|c| c.as_str()).filter(|s| !s.is_empty()) {
+                            if let Some(t) = delta
+                                .get("content")
+                                .and_then(|c| c.as_str())
+                                .filter(|s| !s.is_empty())
+                            {
                                 let mut choice = json!({"text":t,"index":0});
                                 if !finish.is_empty() {
                                     choice["finish_reason"] = json!(finish);
@@ -828,9 +881,18 @@ pub fn stream_forward_ex(
                             // （正文/思考/工具调用/finish/usage 任一非空）触发
                             let frame_has_payload = frame_has_usage
                                 || !finish.is_empty()
-                                || delta.get("content").and_then(|c| c.as_str()).map_or(false, |s| !s.is_empty())
-                                || delta.get("reasoning_content").and_then(|c| c.as_str()).map_or(false, |s| !s.is_empty())
-                                || delta.get("tool_calls").and_then(|t| t.as_array()).map_or(false, |a| !a.is_empty());
+                                || delta
+                                    .get("content")
+                                    .and_then(|c| c.as_str())
+                                    .map_or(false, |s| !s.is_empty())
+                                || delta
+                                    .get("reasoning_content")
+                                    .and_then(|c| c.as_str())
+                                    .map_or(false, |s| !s.is_empty())
+                                || delta
+                                    .get("tool_calls")
+                                    .and_then(|t| t.as_array())
+                                    .map_or(false, |a| !a.is_empty());
                             if frame_has_payload {
                                 resp_ensure_created!();
                                 // created 帧已下发：后续流内错误必须就地 response.failed，
@@ -838,42 +900,61 @@ pub fn stream_forward_ex(
                                 sent_any = true;
                             }
                             // 文本增量 → message 输出项 + output_text.delta
-                            if let Some(t) = delta.get("content").and_then(|c| c.as_str()).filter(|s| !s.is_empty()) {
+                            if let Some(t) = delta
+                                .get("content")
+                                .and_then(|c| c.as_str())
+                                .filter(|s| !s.is_empty())
+                            {
                                 if !resp_msg_open {
                                     resp_msg_open = true;
                                     resp_output_index += 1;
-                                    resp_send(tx, "response.output_item.added", json!({
-                                        "type": "response.output_item.added",
-                                        "output_index": resp_output_index,
-                                        "item": {
-                                            "id": format!("{}_msg_0", chat_id),
-                                            "type": "message",
-                                            "status": "in_progress",
-                                            "role": "assistant",
-                                            "content": [],
-                                        },
-                                    }));
+                                    resp_send(
+                                        tx,
+                                        "response.output_item.added",
+                                        json!({
+                                            "type": "response.output_item.added",
+                                            "output_index": resp_output_index,
+                                            "item": {
+                                                "id": format!("{}_msg_0", chat_id),
+                                                "type": "message",
+                                                "status": "in_progress",
+                                                "role": "assistant",
+                                                "content": [],
+                                            },
+                                        }),
+                                    );
                                 }
                                 resp_text.push_str(t);
-                                resp_send(tx, "response.output_text.delta", json!({
-                                    "type": "response.output_text.delta",
-                                    "item_id": format!("{}_msg_0", chat_id),
-                                    "output_index": resp_output_index,
-                                    "content_index": 0,
-                                    "delta": t,
-                                }));
+                                resp_send(
+                                    tx,
+                                    "response.output_text.delta",
+                                    json!({
+                                        "type": "response.output_text.delta",
+                                        "item_id": format!("{}_msg_0", chat_id),
+                                        "output_index": resp_output_index,
+                                        "content_index": 0,
+                                        "delta": t,
+                                    }),
+                                );
                             }
                             // 工具调用增量：按 index 缓冲，completed 时统一输出完整项
                             if let Some(tcs) = delta.get("tool_calls").and_then(|t| t.as_array()) {
                                 for tc in tcs {
-                                    let idx = tc.get("index").and_then(|i| i.as_i64()).unwrap_or(tool_buf.len() as i64);
+                                    let idx = tc
+                                        .get("index")
+                                        .and_then(|i| i.as_i64())
+                                        .unwrap_or(tool_buf.len() as i64);
                                     let e = tool_buf.entry(idx).or_default();
                                     if let Some(i) = tc.get("id").and_then(|i| i.as_str()) {
                                         if !i.is_empty() {
                                             e.0 = i.to_string();
                                         }
                                     }
-                                    if let Some(n) = tc.get("function").and_then(|f| f.get("name")).and_then(|n| n.as_str()) {
+                                    if let Some(n) = tc
+                                        .get("function")
+                                        .and_then(|f| f.get("name"))
+                                        .and_then(|n| n.as_str())
+                                    {
                                         if !n.is_empty() {
                                             // issue #158 P1-2：别名回改（缓冲即改，completed 发射自带原名）
                                             let mut n = n.to_string();
@@ -881,7 +962,9 @@ pub fn stream_forward_ex(
                                             e.1 = n;
                                         }
                                     }
-                                    if let Some(a) = tc.get("function").and_then(|f| f.get("arguments")) {
+                                    if let Some(a) =
+                                        tc.get("function").and_then(|f| f.get("arguments"))
+                                    {
                                         match a {
                                             Value::String(s) => e.2.push_str(s),
                                             v if !v.is_null() => {
@@ -983,7 +1066,12 @@ pub fn aggregate<L: Iterator<Item = String>>(
             None => break,
             Some(WbEvent::Done) => break,
             Some(WbEvent::Error { code, msg }) => return (None, Some((code, msg))),
-            Some(WbEvent::Chunk { delta, finish: f, usage: u, .. }) => {
+            Some(WbEvent::Chunk {
+                delta,
+                finish: f,
+                usage: u,
+                ..
+            }) => {
                 if let Some(x) = u {
                     usage = Some(x);
                 }
@@ -1008,7 +1096,11 @@ pub fn aggregate<L: Iterator<Item = String>>(
                                 e.0 = i.to_string();
                             }
                         }
-                        if let Some(n) = tc.get("function").and_then(|f| f.get("name")).and_then(|n| n.as_str()) {
+                        if let Some(n) = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(|n| n.as_str())
+                        {
                             if !n.is_empty() {
                                 // issue #158 P1-2：别名回改（收集即改，组装发射自带原名）
                                 let mut n = n.to_string();
@@ -1148,7 +1240,12 @@ pub fn completion_to_anthropic(
     let stop_reason = if has_tool_calls {
         "tool_use"
     } else {
-        finish_to_stop(choice.get("finish_reason").and_then(|f| f.as_str()).unwrap_or(""))
+        finish_to_stop(
+            choice
+                .get("finish_reason")
+                .and_then(|f| f.as_str())
+                .unwrap_or(""),
+        )
     };
     json!({
         "id": msg_id,
@@ -1206,7 +1303,11 @@ pub(crate) fn u64_pair(u: &Value) -> (u64, u64) {
 pub(crate) fn token_number(v: &Value) -> Option<u64> {
     v.as_u64()
         .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
-        .or_else(|| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u64))
+        .or_else(|| {
+            v.as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .map(|n| n as u64)
+        })
         .or_else(|| v.as_str()?.trim().parse::<u64>().ok())
 }
 
@@ -1283,7 +1384,10 @@ mod tests {
     /// 其同时实现 Iterator，aggregate 等泛型调用点无需区分）
     fn lines(v: &[&str]) -> InterruptibleLines {
         InterruptibleLines::from_iterator(Box::new(
-            v.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter(),
+            v.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter(),
         ))
     }
 
@@ -1314,7 +1418,10 @@ mod tests {
         let data: Vec<String> = (0..1000)
             .flat_map(|i| {
                 vec![
-                    format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"t{}\"}}}}]}}", i),
+                    format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"t{}\"}}}}]}}",
+                        i
+                    ),
                     String::new(),
                 ]
             })
@@ -1322,7 +1429,13 @@ mod tests {
         let src = InterruptibleLines::from_iterator(Box::new(data.into_iter()));
         let start = std::time::Instant::now();
         let (_err, sent_any, _fi, _u) = stream_forward_ex(
-            src, &tx, crate::api_server::routes::Protocol::OpenAi, "c", "m", &HashSet::new(), None,
+            src,
+            &tx,
+            crate::api_server::routes::Protocol::OpenAi,
+            "c",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert!(!sent_any, "断连后不得有任何事件下发");
         assert!(
@@ -1361,7 +1474,13 @@ mod tests {
         data.push(String::new());
         let src = InterruptibleLines::from_iterator(Box::new(data.into_iter()));
         let (err, sent_any, _fi, usage) = stream_forward_ex(
-            src, &tx, crate::api_server::routes::Protocol::OpenAi, "chat_96", "step-5-preview", &HashSet::new(), None,
+            src,
+            &tx,
+            crate::api_server::routes::Protocol::OpenAi,
+            "chat_96",
+            "step-5-preview",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none());
         assert!(sent_any);
@@ -1373,20 +1492,33 @@ mod tests {
             body.push_str(&String::from_utf8_lossy(&frame.unwrap()));
         }
         // 关键修复：空 tool_calls 数组必须整体剥离
-        assert!(!body.contains("\"tool_calls\":[]"), "空 tool_calls 数组必须剥离");
+        assert!(
+            !body.contains("\"tool_calls\":[]"),
+            "空 tool_calls 数组必须剥离"
+        );
         // role 只保留在首个下发帧
-        assert_eq!(body.matches("\"role\"").count(), 1, "role 只应出现在首个下发帧");
+        assert_eq!(
+            body.matches("\"role\"").count(),
+            1,
+            "role 只应出现在首个下发帧"
+        );
         // 空串与恒 null 噪声字段剥离
         assert!(!body.contains("\"refusal\":\"\""), "空串 refusal 必须剥离");
         assert!(!body.contains("extra_fields"), "null extra_fields 必须剥离");
-        assert!(!body.contains("\"function_call\""), "null function_call 必须剥离");
+        assert!(
+            !body.contains("\"function_call\""),
+            "null function_call 必须剥离"
+        );
         // 思考与正文内容完整保留
         assert!(
             body.contains("The") && body.contains("继续") && body.contains("正文"),
             "思考与正文内容必须完整保留"
         );
         // finish 与 usage 照常下发，[DONE] 正常收尾
-        assert!(body.contains("\"finish_reason\":\"stop\""), "finish 帧必须下发");
+        assert!(
+            body.contains("\"finish_reason\":\"stop\""),
+            "finish 帧必须下发"
+        );
         assert!(body.contains("\"prompt_tokens\":3"), "usage 必须透传");
         assert!(body.ends_with("data: [DONE]\n\n"), "流必须以 [DONE] 收尾");
         // 纯噪声帧整帧跳过：4 个有效帧（首思考/续思考/正文/finish）+ [DONE]
@@ -1406,7 +1538,12 @@ mod tests {
         ]));
         assert!(matches!(p.next_event(), Some(WbEvent::Chunk { .. })));
         match p.next_event() {
-            Some(WbEvent::Chunk { delta, finish, usage, .. }) => {
+            Some(WbEvent::Chunk {
+                delta,
+                finish,
+                usage,
+                ..
+            }) => {
                 assert_eq!(delta["content"], json!("llo"));
                 assert_eq!(finish, "stop");
                 assert!(usage.is_some());
@@ -1438,7 +1575,10 @@ mod tests {
     fn parse_data_null_edge_cases() {
         // {"error": null}：非错误帧（部分网关心跳形态），不得产生伪 Error
         let ev = parse_data(r#"{"error":null}"#);
-        assert!(!matches!(ev, Some(WbEvent::Error { .. })), "error:null 不得误报错误");
+        assert!(
+            !matches!(ev, Some(WbEvent::Error { .. })),
+            "error:null 不得误报错误"
+        );
         // {"choices": null, "code": 11128}：顶层错误帧必须被识别
         match parse_data(r#"{"choices":null,"code":11128,"msg":"request illegal"}"#) {
             Some(WbEvent::Error { code, msg }) => {
@@ -1448,7 +1588,10 @@ mod tests {
             other => panic!("choices:null 顶层错误帧应被识别，实际 {:?}", other),
         }
         // {"choices": null} 无 code：不误报错误（落空 Chunk）
-        assert!(!matches!(parse_data(r#"{"choices":null}"#), Some(WbEvent::Error { .. })));
+        assert!(!matches!(
+            parse_data(r#"{"choices":null}"#),
+            Some(WbEvent::Error { .. })
+        ));
     }
 
     #[test]
@@ -1472,7 +1615,10 @@ mod tests {
         let r = resp.unwrap();
         let msg = &r["choices"][0]["message"];
         assert_eq!(msg["content"], json!("done"));
-        assert_eq!(msg["tool_calls"][0]["function"]["arguments"], json!("{\"a\":1}"));
+        assert_eq!(
+            msg["tool_calls"][0]["function"]["arguments"],
+            json!("{\"a\":1}")
+        );
         assert_eq!(msg["tool_calls"][0]["function"]["name"], json!("get"));
         assert_eq!(r["usage"]["prompt_tokens"], json!(10));
         assert_eq!(r["choices"][0]["finish_reason"], json!("tool_calls"));
@@ -1491,7 +1637,15 @@ mod tests {
 
     #[test]
     fn converters_roundtrip() {
-        let (resp, _) = aggregate(lines(&["data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}", "data: [DONE]", ""]), "c1", None);
+        let (resp, _) = aggregate(
+            lines(&[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}",
+                "data: [DONE]",
+                "",
+            ]),
+            "c1",
+            None,
+        );
         let v = resp.unwrap();
         let anth = completion_to_anthropic(&v, "msg_1", "glm-5.3", None);
         assert_eq!(anth["type"], json!("message"));
@@ -1540,7 +1694,10 @@ mod tests {
         assert!(completed.contains("\"status\":\"completed\""));
         assert!(completed.contains("\"input_tokens\":3"));
         assert!(completed.contains("\"output_tokens\":2"));
-        assert!(!body.contains("[DONE]"), "Responses 流不应出现 OpenAI [DONE] 帧");
+        assert!(
+            !body.contains("[DONE]"),
+            "Responses 流不应出现 OpenAI [DONE] 帧"
+        );
     }
 
     /// issue #93：Responses 流式下编码名 function_call 还原为 {name, namespace}
@@ -1584,7 +1741,10 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("response.output_item.done").next())
             .unwrap_or("");
-        assert!(!shell_done.contains("namespace"), "扁平工具 item 不得携带 namespace 字段");
+        assert!(
+            !shell_done.contains("namespace"),
+            "扁平工具 item 不得携带 namespace 字段"
+        );
     }
 
     /// 回归（F-40 审查修复）：文本已流出后遇错误帧 → created 已发即 sent_any=true，
@@ -1600,7 +1760,13 @@ mod tests {
             "",
         ]);
         let (err, sent_any, failed_inline, _usage) = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::Responses, "resp_9", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::Responses,
+            "resp_9",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none(), "流内错误已就地下发，不得上抛触发换号重试");
         assert!(sent_any);
@@ -1626,7 +1792,13 @@ mod tests {
             "",
         ]);
         let (err, sent_any, failed_inline, usage) = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::Responses, "resp_2", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::Responses,
+            "resp_2",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none());
         assert!(sent_any);
@@ -1645,7 +1817,13 @@ mod tests {
             "",
         ]);
         let (err, _sent_any, failed_inline, _usage) = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::Anthropic, "msg_3", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::Anthropic,
+            "msg_3",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none());
         assert!(failed_inline);
@@ -1663,7 +1841,13 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(256);
         let lines = lines(&["data: {\"error\":{\"message\":\"boom\",\"code\":9}}", ""]);
         let (err, sent_any, failed_inline, _usage) = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::OpenAi, "c", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::OpenAi,
+            "c",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert_eq!(err.unwrap(), (9, "boom".to_string()));
         assert!(!sent_any);
@@ -1683,7 +1867,13 @@ mod tests {
             "",
         ]);
         let (err, sent_any, failed_inline, _u) = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::Anthropic, "msg_4", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::Anthropic,
+            "msg_4",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none() && sent_any && !failed_inline);
         drop(tx);
@@ -1692,7 +1882,10 @@ mod tests {
             body.push_str(&String::from_utf8_lossy(&frame.unwrap()));
         }
         let md = body.split("event: message_delta").nth(1).unwrap_or("");
-        assert!(md.contains("\"input_tokens\":7"), "message_delta 需携带 input_tokens: {md}");
+        assert!(
+            md.contains("\"input_tokens\":7"),
+            "message_delta 需携带 input_tokens: {md}"
+        );
         assert!(md.contains("\"output_tokens\":3"));
     }
 
@@ -1707,7 +1900,13 @@ mod tests {
             "",
         ]);
         let _ = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::Anthropic, "msg_5", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::Anthropic,
+            "msg_5",
+            "m",
+            &HashSet::new(),
+            None,
         );
         drop(tx);
         let mut body = String::new();
@@ -1727,7 +1926,10 @@ mod tests {
         assert_eq!(cached_tokens_of(&json!({"cache_read_token": 8})), 8);
         // camelCase / 命中别名（对齐用量统计口径）
         assert_eq!(cached_tokens_of(&json!({"cacheReadInputTokens": 3})), 3);
-        assert_eq!(cached_tokens_of(&json!({"prompt_cache_hit_tokens": 12})), 12);
+        assert_eq!(
+            cached_tokens_of(&json!({"prompt_cache_hit_tokens": 12})),
+            12
+        );
         // 0 值别名不遮蔽后续别名（对齐 positive_field 语义）
         assert_eq!(
             cached_tokens_of(&json!({"cache_read_input_tokens": 0, "prompt_cache_hit_tokens": 12})),
@@ -1776,8 +1978,13 @@ mod tests {
             .expect("首字窗口内应有产出");
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let (err, sent_any, failed_inline, _u) = stream_forward_ex(
-            ilines, &tx, crate::api_server::routes::Protocol::OpenAi, "chat-1", "M",
-            &HashSet::new(), None,
+            ilines,
+            &tx,
+            crate::api_server::routes::Protocol::OpenAi,
+            "chat-1",
+            "M",
+            &HashSet::new(),
+            None,
         );
         assert!(sent_any, "内容帧已流出发出");
         assert!(!failed_inline);
@@ -1807,8 +2014,13 @@ mod tests {
         ]);
         let (tx, _rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let (err, sent_any, failed_inline, _u) = stream_forward_ex(
-            ilines, &tx, crate::api_server::routes::Protocol::OpenAi, "chat-2", "M",
-            &HashSet::new(), None,
+            ilines,
+            &tx,
+            crate::api_server::routes::Protocol::OpenAi,
+            "chat-2",
+            "M",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none() && sent_any && !failed_inline);
     }
@@ -1816,10 +2028,22 @@ mod tests {
     /// 缓存写 tokens 宽口径提取：别名覆盖与正值过滤
     #[test]
     fn cache_write_tokens_of_wide_caliber() {
-        assert_eq!(cache_write_tokens_of(&json!({"cache_creation_input_tokens": 5})), 5);
-        assert_eq!(cache_write_tokens_of(&json!({"cache_write_input_tokens": 6})), 6);
-        assert_eq!(cache_write_tokens_of(&json!({"cacheWriteInputTokens": 7})), 7);
-        assert_eq!(cache_write_tokens_of(&json!({"prompt_cache_write_tokens": 2})), 2);
+        assert_eq!(
+            cache_write_tokens_of(&json!({"cache_creation_input_tokens": 5})),
+            5
+        );
+        assert_eq!(
+            cache_write_tokens_of(&json!({"cache_write_input_tokens": 6})),
+            6
+        );
+        assert_eq!(
+            cache_write_tokens_of(&json!({"cacheWriteInputTokens": 7})),
+            7
+        );
+        assert_eq!(
+            cache_write_tokens_of(&json!({"prompt_cache_write_tokens": 2})),
+            2
+        );
         // 单数 cache_write_token：用量历史 extra_info 同源口径（读侧 cache_read_token 的对称收录）
         assert_eq!(cache_write_tokens_of(&json!({"cache_write_token": 8})), 8);
         // 0 值别名不遮蔽后续别名（含单数键）
@@ -1831,7 +2055,9 @@ mod tests {
             3
         );
         assert_eq!(
-            cache_write_tokens_of(&json!({"cache_creation_input_tokens": 0, "cache_write_token": 3})),
+            cache_write_tokens_of(
+                &json!({"cache_creation_input_tokens": 0, "cache_write_token": 3})
+            ),
             3
         );
         assert_eq!(cache_write_tokens_of(&json!({})), 0);
@@ -1845,7 +2071,10 @@ mod tests {
         assert_eq!(cache_write_tokens_of(&json!({"cache_write_token": 7.0})), 7);
         // 字符串数字
         assert_eq!(cache_write_tokens_of(&json!({"cache_write_token": "7"})), 7);
-        assert_eq!(cached_tokens_of(&json!({"cache_read_input_tokens": "34"})), 34);
+        assert_eq!(
+            cached_tokens_of(&json!({"cache_read_input_tokens": "34"})),
+            34
+        );
         // u64_pair 同口径：prompt/completion 支持浮点与字符串
         assert_eq!(
             u64_pair(&json!({"prompt_tokens": 10.0, "completion_tokens": "3"})),
@@ -1853,7 +2082,10 @@ mod tests {
         );
         // 负值 / 非法字符串按缺省 0 处理
         assert_eq!(cached_tokens_of(&json!({"cached_tokens": -3})), 0);
-        assert_eq!(cache_write_tokens_of(&json!({"cache_write_token": "abc"})), 0);
+        assert_eq!(
+            cache_write_tokens_of(&json!({"cache_write_token": "abc"})),
+            0
+        );
     }
 
     /// Anthropic 流式出口 message_delta 透传缓存读/写 tokens（0 值别名不遮蔽）
@@ -1869,7 +2101,13 @@ mod tests {
             "",
         ]);
         let (err, sent_any, failed_inline, _u) = stream_forward_ex(
-            lines, &tx, crate::api_server::routes::Protocol::Anthropic, "msg_6", "m", &HashSet::new(), None,
+            lines,
+            &tx,
+            crate::api_server::routes::Protocol::Anthropic,
+            "msg_6",
+            "m",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none() && sent_any && !failed_inline);
         drop(tx);
@@ -1878,12 +2116,18 @@ mod tests {
             body.push_str(&String::from_utf8_lossy(&frame.unwrap()));
         }
         let md = body.split("event: message_delta").nth(1).unwrap_or("");
-        assert!(md.contains("\"input_tokens\":100"), "message_delta 需携带 input_tokens: {md}");
+        assert!(
+            md.contains("\"input_tokens\":100"),
+            "message_delta 需携带 input_tokens: {md}"
+        );
         assert!(
             md.contains("\"cache_read_input_tokens\":80"),
             "0 值别名不得遮蔽正值别名: {md}"
         );
-        assert!(md.contains("\"cache_creation_input_tokens\":5"), "需透传写侧 tokens: {md}");
+        assert!(
+            md.contains("\"cache_creation_input_tokens\":5"),
+            "需透传写侧 tokens: {md}"
+        );
     }
 
     /// Anthropic 非流式出口 completion_to_anthropic 透传缓存读/写 tokens
@@ -1907,7 +2151,8 @@ mod tests {
         assert_eq!(usage["input_tokens"], json!(9));
         assert_eq!(usage["output_tokens"], json!(1));
         assert_eq!(
-            usage["cache_read_input_tokens"], json!(80),
+            usage["cache_read_input_tokens"],
+            json!(80),
             "0 值别名不得遮蔽正值别名"
         );
         assert_eq!(usage["cache_creation_input_tokens"], json!(5));

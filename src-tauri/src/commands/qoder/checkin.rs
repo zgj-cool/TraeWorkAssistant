@@ -111,7 +111,8 @@ pub fn qoder_checkin_results(
     let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(days))
         .format("%Y-%m-%d")
         .to_string();
-    let raw: Value = crate::store::docs::qoder_checkin_results_load(&crate::store::db(&state.data_dir));
+    let raw: Value =
+        crate::store::docs::qoder_checkin_results_load(&crate::store::db(&state.data_dir));
     let mut out = Vec::new();
     if let Some(arr) = raw.get("results").and_then(|v| v.as_array()) {
         for r in arr {
@@ -122,13 +123,28 @@ pub fn qoder_checkin_results(
             out.push(QoderCheckinRecord {
                 date: date.into(),
                 time: r.get("time").and_then(|v| v.as_str()).unwrap_or("").into(),
-                user_id: r.get("user_id").and_then(|v| v.as_str()).unwrap_or("").into(),
+                user_id: r
+                    .get("user_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
                 name: r.get("name").and_then(|v| v.as_str()).unwrap_or("").into(),
-                status: r.get("status").and_then(|v| v.as_str()).unwrap_or("").into(),
-                message: r.get("message").and_then(|v| v.as_str()).unwrap_or("").into(),
+                status: r
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
+                message: r
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
                 reward: r.get("reward").and_then(|v| v.as_f64()),
                 campaigns: r.get("campaigns").filter(|v| v.is_array()).cloned(),
-                fail_kind: r.get("fail_kind").and_then(|v| v.as_str()).map(String::from),
+                fail_kind: r
+                    .get("fail_kind")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
             });
         }
     }
@@ -178,14 +194,21 @@ fn delete_task_checked(name: &str) -> Result<(), String> {
         Ok((true, _, _)) => Ok(()),
         Ok((false, _, stderr)) => {
             let msg = stderr.trim().to_string();
-            Err(if msg.is_empty() { "schtasks 返回失败".into() } else { msg })
+            Err(if msg.is_empty() {
+                "schtasks 返回失败".into()
+            } else {
+                msg
+            })
         }
         Err(e) => Err(e),
     }
 }
 
 #[tauri::command(async)]
-pub fn qoder_checkin_task_register(state: State<AppState>, times: Vec<String>) -> Result<(), String> {
+pub fn qoder_checkin_task_register(
+    state: State<AppState>,
+    times: Vec<String>,
+) -> Result<(), String> {
     if times.is_empty() {
         return Err("至少需要一个触发时间（如 10:15）".into());
     }
@@ -199,8 +222,9 @@ pub fn qoder_checkin_task_register(state: State<AppState>, times: Vec<String>) -
     for t in &times {
         let hhmm = t.replace(':', "");
         let name = format!("{QODER_CHECKIN_TASK_PREFIX}_{hhmm}");
-        let (ok, _, stderr) =
-            run_schtasks(&["/Create", "/TN", &name, "/TR", &tr, "/SC", "DAILY", "/ST", t, "/F"])?;
+        let (ok, _, stderr) = run_schtasks(&[
+            "/Create", "/TN", &name, "/TR", &tr, "/SC", "DAILY", "/ST", t, "/F",
+        ])?;
         if !ok {
             // 先建后删流：此处失败时旧任务尚未清理，仍按原时间正常触发
             return Err(format!(
@@ -281,7 +305,8 @@ pub fn startup_auto_checkin(app: &AppHandle, state: &AppState) {
         let opts = QoderCheckinOpts::daily();
         fs_utils::app_log(&state2.data_dir, "Qoder 启动补签：开始核验签到状态");
         // 网关运行态句柄（镜像 api_server.rs 先例）：CREDITS 奖励增量回写 qoder_pool
-        let rt = app2.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
+        let rt =
+            app2.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
         let done = qoder_checkin::run_checkin_round(&state2, &opts, Some(rt.inner()), &mut |_| {});
         // skipped_busy：轮次锁已获取但跨进程锁被占（如 schtasks 同刻触发），幂等跳过；
         // failed=0 本就不会触发失败推送，此处仅修正日志可读性（不再误记「成功 0 失败 0」）
@@ -306,7 +331,8 @@ pub fn startup_auto_checkin(app: &AppHandle, state: &AppState) {
         let failed_blocked = done["failed_blocked"].as_i64().unwrap_or(0);
         let failed_actionable = failed;
         if failed_actionable > 0 {
-            let mut text = format!("启动补签有 {failed_actionable} 个账号失败，请在 Qoder 签到页查看");
+            let mut text =
+                format!("启动补签有 {failed_actionable} 个账号失败，请在 Qoder 签到页查看");
             if failed_blocked > 0 {
                 text.push_str(&format!(
                     "（其中 {failed_blocked} 项被风控拦截：请在工具内切换到该账号后打开 Qoder 客户端使用一次建立信任，再手动重试）"

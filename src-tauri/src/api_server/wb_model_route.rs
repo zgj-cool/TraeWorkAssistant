@@ -70,7 +70,11 @@ pub struct RouteResult {
 
 impl RouteResult {
     fn direct(model: String) -> Self {
-        Self { model, effort_hint: None, stage: "direct" }
+        Self {
+            model,
+            effort_hint: None,
+            stage: "direct",
+        }
     }
 }
 
@@ -131,7 +135,11 @@ pub fn wildcard_match(pattern: &str, name: &str) -> bool {
 }
 
 /// 四段路由解析（每级命中即止；目标不在目录视为该级未命中）
-pub fn resolve(cfg: &WbRouteFile, catalog: &[super::wb_catalog::WbModel], requested: &str) -> RouteResult {
+pub fn resolve(
+    cfg: &WbRouteFile,
+    catalog: &[super::wb_catalog::WbModel],
+    requested: &str,
+) -> RouteResult {
     let req = requested.trim().to_string();
     if req.is_empty() {
         return RouteResult::direct(req);
@@ -144,14 +152,22 @@ pub fn resolve(cfg: &WbRouteFile, catalog: &[super::wb_catalog::WbModel], reques
         .find(|(k, _)| k.eq_ignore_ascii_case(&req))
         .and_then(|(_, v)| catalog_hit(catalog, v));
     if let Some(target) = alias_hit {
-        return RouteResult { model: target, effort_hint: None, stage: "alias" };
+        return RouteResult {
+            model: target,
+            effort_hint: None,
+            stage: "alias",
+        };
     }
 
     // ② 用户自定义通配规则
     for rule in &cfg.rules {
         if wildcard_match(&rule.pattern, &req) {
             if let Some(target) = catalog_hit(catalog, &rule.target) {
-                return RouteResult { model: target, effort_hint: None, stage: "rule" };
+                return RouteResult {
+                    model: target,
+                    effort_hint: None,
+                    stage: "rule",
+                };
             }
         }
     }
@@ -160,7 +176,11 @@ pub fn resolve(cfg: &WbRouteFile, catalog: &[super::wb_catalog::WbModel], reques
     for (pattern, target) in builtin_series() {
         if wildcard_match(pattern, &req) {
             if let Some(t) = catalog_hit(catalog, target) {
-                return RouteResult { model: t, effort_hint: None, stage: "series" };
+                return RouteResult {
+                    model: t,
+                    effort_hint: None,
+                    stage: "series",
+                };
             }
         }
     }
@@ -181,7 +201,11 @@ pub fn resolve(cfg: &WbRouteFile, catalog: &[super::wb_catalog::WbModel], reques
         }
         if let Some(base) = strip_suffix_ci(&req, &s.suffix) {
             if let Some(target) = catalog_hit(catalog, &base) {
-                return RouteResult { model: target, effort_hint: s.effort.clone(), stage: "suffix" };
+                return RouteResult {
+                    model: target,
+                    effort_hint: s.effort.clone(),
+                    stage: "suffix",
+                };
             }
         }
     }
@@ -256,7 +280,11 @@ pub fn cheapest_catalog_model_filtered(
     catalog
         .iter()
         .filter(|m| allowed(&m.id) && !m.rate.is_nan())
-        .min_by(|a, b| a.rate.partial_cmp(&b.rate).unwrap_or(std::cmp::Ordering::Equal))
+        .min_by(|a, b| {
+            a.rate
+                .partial_cmp(&b.rate)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .map(|m| m.id.clone())
 }
 
@@ -338,7 +366,11 @@ pub fn flash_catalog_model_filtered(
     } else {
         flash
             .iter()
-            .min_by(|a, b| a.rate.partial_cmp(&b.rate).unwrap_or(std::cmp::Ordering::Equal))
+            .min_by(|a, b| {
+                a.rate
+                    .partial_cmp(&b.rate)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|m| m.id.clone())
     }
 }
@@ -352,7 +384,11 @@ pub fn inject_effort_hint(body: &[u8], hint: &Option<String>) -> Vec<u8> {
         Ok(v) if v.is_object() => v,
         _ => return body.to_vec(),
     };
-    if obj.get("reasoning_effort").and_then(|v| v.as_str()).is_some() {
+    if obj
+        .get("reasoning_effort")
+        .and_then(|v| v.as_str())
+        .is_some()
+    {
         return body.to_vec();
     }
     obj["reasoning_effort"] = serde_json::json!(h.trim());
@@ -410,7 +446,10 @@ mod tests {
     #[test]
     fn user_rules_override_builtin_series() {
         let mut cfg = empty_cfg();
-        cfg.rules.push(RouteRule { pattern: "claude-*".into(), target: "kimi-k3-1".into() });
+        cfg.rules.push(RouteRule {
+            pattern: "claude-*".into(),
+            target: "kimi-k3-1".into(),
+        });
         let r = resolve(&cfg, &catalog(), "claude-sonnet-4");
         assert_eq!(r.stage, "rule");
         assert_eq!(r.model, "kimi-k3-1");
@@ -443,20 +482,35 @@ mod tests {
     fn multibyte_custom_suffix_is_safe() {
         // 审查修复回归：多字节后缀（含大小写转换会改变字节长度的 İ）不得 panic
         let mut cfg = empty_cfg();
-        cfg.suffixes.push(RouteSuffix { suffix: "中".into(), effort: None });
-        assert_eq!(strip_suffix_ci("glm-5.3中", "中").as_deref(), Some("glm-5.3"));
+        cfg.suffixes.push(RouteSuffix {
+            suffix: "中".into(),
+            effort: None,
+        });
+        assert_eq!(
+            strip_suffix_ci("glm-5.3中", "中").as_deref(),
+            Some("glm-5.3")
+        );
         let mut cfg2 = empty_cfg();
-        cfg2.suffixes.push(RouteSuffix { suffix: "İ".into(), effort: None });
+        cfg2.suffixes.push(RouteSuffix {
+            suffix: "İ".into(),
+            effort: None,
+        });
         let _ = strip_suffix_ci("modelİ", "İ"); // 任何输入不 panic 即达标
         assert_eq!(strip_suffix_ci("modelİ", "İ").as_deref(), Some("model"));
         // 大小写不敏感仍生效
-        assert_eq!(strip_suffix_ci("HY4-THINKING", "-thinking").as_deref(), Some("HY4"));
+        assert_eq!(
+            strip_suffix_ci("HY4-THINKING", "-thinking").as_deref(),
+            Some("HY4")
+        );
     }
 
     #[test]
     fn custom_suffix_rules_apply_after_builtin() {
         let mut cfg = empty_cfg();
-        cfg.suffixes.push(RouteSuffix { suffix: "-xhigh".into(), effort: Some("medium".into()) });
+        cfg.suffixes.push(RouteSuffix {
+            suffix: "-xhigh".into(),
+            effort: Some("medium".into()),
+        });
         let r = resolve(&cfg, &catalog(), "hy4-xhigh");
         assert_eq!(r.stage, "suffix");
         assert_eq!(r.model, "hy4");
@@ -487,13 +541,15 @@ mod tests {
         let big = json!({"max_tokens": 4096, "messages":[{"role":"user","content":"短"}]});
         assert!(!is_background_task(&big));
         // 小 max_tokens 但长文本 → 非后台
-        let long = json!({"max_tokens": 64, "messages":[{"role":"user","content":"x".repeat(600)}]});
+        let long =
+            json!({"max_tokens": 64, "messages":[{"role":"user","content":"x".repeat(600)}]});
         assert!(!is_background_task(&long));
         // 缺 max_tokens → 非后台
         let none = json!({"messages":[{"role":"user","content":"hi"}]});
         assert!(!is_background_task(&none));
         // max_completion_tokens（OpenAI 新字段）同样识别
-        let mct = json!({"max_completion_tokens": 64, "messages":[{"role":"user","content":"总结"}]});
+        let mct =
+            json!({"max_completion_tokens": 64, "messages":[{"role":"user","content":"总结"}]});
         assert!(is_background_task(&mct));
         // content blocks 形态
         let blocks = json!({"max_tokens": 100, "messages":[{"role":"user","content":[{"type":"text","text":"短"}]}]});
@@ -536,7 +592,10 @@ mod tests {
             .unwrap();
         super::super::config_cache::invalidate(&dir, "wb_model_route");
         let cfg = load_config(&dir);
-        assert_eq!(cfg.aliases.get("gpt-4o").map(String::as_str), Some("glm-5.3"));
+        assert_eq!(
+            cfg.aliases.get("gpt-4o").map(String::as_str),
+            Some("glm-5.3")
+        );
         // 覆盖写入生效
         crate::store::db(&dir)
             .kv_set("wb_model_route", &json!({"aliases": {"claude-x": "hy4"}}))
@@ -570,11 +629,21 @@ mod tests {
             serde_json::from_value(json!({"id": id, "rate": rate})).unwrap()
         }
         // flash 档中最低倍率者胜
-        let cat = vec![m("glm-5.3", 1.0), m("glm-5.3-flash", 0.5), m("glm-4-flash", 0.2)];
-        assert_eq!(flash_catalog_model_filtered(&cat, &|_| true).as_deref(), Some("glm-4-flash"));
+        let cat = vec![
+            m("glm-5.3", 1.0),
+            m("glm-5.3-flash", 0.5),
+            m("glm-4-flash", 0.2),
+        ];
+        assert_eq!(
+            flash_catalog_model_filtered(&cat, &|_| true).as_deref(),
+            Some("glm-4-flash")
+        );
         // 无 flash 档 → 回退全局最低倍率
         let cat2 = vec![m("glm-5.3", 1.0), m("glm-5.2", 0.8)];
-        assert_eq!(flash_catalog_model_filtered(&cat2, &|_| true).as_deref(), Some("glm-5.2"));
+        assert_eq!(
+            flash_catalog_model_filtered(&cat2, &|_| true).as_deref(),
+            Some("glm-5.2")
+        );
         // 空目录 → None
         assert_eq!(flash_catalog_model_filtered(&[], &|_| true), None);
     }
@@ -587,7 +656,11 @@ mod tests {
         fn m(id: &str, rate: f64) -> super::super::wb_catalog::WbModel {
             serde_json::from_value(json!({"id": id, "rate": rate})).unwrap()
         }
-        let cat = vec![m("glm-5.3", 1.0), m("glm-5.3-flash", 0.5), m("glm-4-flash", 0.2)];
+        let cat = vec![
+            m("glm-5.3", 1.0),
+            m("glm-5.3-flash", 0.5),
+            m("glm-4-flash", 0.2),
+        ];
         // 过滤掉全局最低（glm-4-flash）→ cheapest 取剩余最低
         let allow = |id: &str| id != "glm-4-flash";
         assert_eq!(
@@ -641,17 +714,22 @@ mod tests {
         );
         // 更低倍率条目自身带 NaN → 仍取其余正常条目中的最低
         let cat2 = vec![m("a", 1.0), m("b", f64::NAN), m("c", 0.5)];
-        assert_eq!(cheapest_catalog_model_filtered(&cat2, &|_| true).as_deref(), Some("c"));
+        assert_eq!(
+            cheapest_catalog_model_filtered(&cat2, &|_| true).as_deref(),
+            Some("c")
+        );
         // 候选全为 NaN → None（调用方 unwrap_or 保持原模型 = 跳过降级）
         let cat_all_nan = vec![m("x", f64::NAN), m("y", f64::NAN)];
-        assert_eq!(cheapest_catalog_model_filtered(&cat_all_nan, &|_| true), None);
+        assert_eq!(
+            cheapest_catalog_model_filtered(&cat_all_nan, &|_| true),
+            None
+        );
         // null 反序列化等价 NaN 哨兵（deserialize_rate 通路回归）
-        let with_null: Vec<super::super::wb_catalog::WbModel> =
-            serde_json::from_value(json!([
-                {"id": "glm-5.3-flash", "rate": 0.06},
-                {"id": "deepseek-v4-flash", "rate": null},
-            ]))
-            .unwrap();
+        let with_null: Vec<super::super::wb_catalog::WbModel> = serde_json::from_value(json!([
+            {"id": "glm-5.3-flash", "rate": 0.06},
+            {"id": "deepseek-v4-flash", "rate": null},
+        ]))
+        .unwrap();
         assert_eq!(
             cheapest_catalog_model_filtered(&with_null, &|_| true).as_deref(),
             Some("glm-5.3-flash")

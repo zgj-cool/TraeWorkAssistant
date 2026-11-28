@@ -9,9 +9,15 @@ use std::path::Path;
 use tauri::{AppHandle, Emitter};
 
 /// 发射事件；失败时记 stderr + 可选应用日志。
-pub fn emit_logged(app: &AppHandle, event: &str, payload: serde_json::Value, data_dir: Option<&Path>) {
+pub fn emit_logged(
+    app: &AppHandle,
+    event: &str,
+    payload: serde_json::Value,
+    data_dir: Option<&Path>,
+) {
     if let Err(e) = app.emit(event, payload) {
-        let msg = format!("emit {event} 失败（前端收不到该事件，相关界面可能停留在进行中状态）: {e}");
+        let msg =
+            format!("emit {event} 失败（前端收不到该事件，相关界面可能停留在进行中状态）: {e}");
         eprintln!("[event] {msg}");
         if let Some(dir) = data_dir {
             crate::fs_utils::app_log(dir, &msg);

@@ -8,7 +8,9 @@ use super::{ProgressSink, Session, StepStatus};
 /// 文件先删旧目标再拷贝：源被锁拷贝失败时不留旧文件冒充"备份成功"
 ///（PS 审查修复点：曾致快照留陈旧 cookie 且校验通过，恢复后登录态错乱）。
 pub fn copy_snapshot_item(src: &Path, dst: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(src) else { return false };
+    let Ok(meta) = std::fs::symlink_metadata(src) else {
+        return false;
+    };
     if let Some(parent) = dst.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -90,9 +92,7 @@ pub fn resolve_slot(
         sink.step(
             "restore",
             StepStatus::Warn,
-            &format!(
-                "账号 {slot} 主快照缺失，回退使用上一次覆盖前的备份（{slot}.bak）"
-            ),
+            &format!("账号 {slot} 主快照缺失，回退使用上一次覆盖前的备份（{slot}.bak）"),
         );
         return Ok((bak, slot.to_string()));
     }
@@ -151,7 +151,10 @@ mod tests {
         std::fs::create_dir_all(&src_d).unwrap();
         std::fs::write(src_d.join("x.bin"), "data").unwrap();
         let dst_d = base.join("dstd").join("sub");
-        assert!(copy_snapshot_item(&src_d.parent().unwrap(), &dst_d.parent().unwrap()));
+        assert!(copy_snapshot_item(
+            &src_d.parent().unwrap(),
+            &dst_d.parent().unwrap()
+        ));
         assert!(dst_d.join("x.bin").exists());
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -70,10 +70,7 @@ pub async fn start_api_server(
     // 注入实际绑定 host（物理同源，2026-10-12 审查 M3）：auth 的 /health 环回
     // 豁免改读 state.listen_host 而非重读配置——改配置未重启时不再出现
     // 「配置值 vs 实际监听值」分离导致的 fail-open 误判
-    *state
-        .listen_host
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = host.clone();
+    *state.listen_host.lock().unwrap_or_else(|e| e.into_inner()) = host.clone();
     ensure_bind_auth_policy(&host, &super::api_keys::load(&state.data_dir))?;
     let bind_host = state
         .listen_host
@@ -143,10 +140,7 @@ pub(crate) fn is_loopback_host(host: &str) -> bool {
 /// - 环回地址（127.0.0.1 / ::1 / localhost 等价写法）→ 放行（本机监听无暴露面）
 /// - 非环回地址（0.0.0.0 / 局域网 IP，局域网内任何设备可达）→ 必须**存在启用 Key
 ///   且未显式关闭鉴权**，否则拒绝启动并给出明确中文提示（前端展示）
-fn ensure_bind_auth_policy(
-    host: &str,
-    keys: &super::api_keys::ApiKeysFile,
-) -> Result<(), String> {
+fn ensure_bind_auth_policy(host: &str, keys: &super::api_keys::ApiKeysFile) -> Result<(), String> {
     let loopback = is_loopback_host(host);
     if loopback {
         return Ok(());
@@ -200,8 +194,14 @@ mod tests {
 
     // ==================== P1-2：非环回绑定鉴权门禁 ====================
 
-    fn keys_with(entries: Vec<super::super::api_keys::ApiKeyEntry>, auth_disabled: bool) -> super::super::api_keys::ApiKeysFile {
-        super::super::api_keys::ApiKeysFile { keys: entries, auth_disabled }
+    fn keys_with(
+        entries: Vec<super::super::api_keys::ApiKeyEntry>,
+        auth_disabled: bool,
+    ) -> super::super::api_keys::ApiKeysFile {
+        super::super::api_keys::ApiKeysFile {
+            keys: entries,
+            auth_disabled,
+        }
     }
 
     fn key_entry(enabled: bool) -> super::super::api_keys::ApiKeyEntry {
@@ -217,7 +217,9 @@ mod tests {
         for host in ["127.0.0.1", "::1", "localhost", " 127.0.0.1 "] {
             assert!(ensure_bind_auth_policy(host, &keys_with(vec![], true)).is_ok());
             assert!(ensure_bind_auth_policy(host, &keys_with(vec![], false)).is_ok());
-            assert!(ensure_bind_auth_policy(host, &keys_with(vec![key_entry(true)], false)).is_ok());
+            assert!(
+                ensure_bind_auth_policy(host, &keys_with(vec![key_entry(true)], false)).is_ok()
+            );
         }
     }
 
@@ -235,7 +237,9 @@ mod tests {
             .expect_err("仅禁用 Key 应拒绝");
         assert!(e.contains("API Key"));
         // 启用 Key 存在且未关闭鉴权 → 放行
-        assert!(ensure_bind_auth_policy("0.0.0.0", &keys_with(vec![key_entry(true)], false)).is_ok());
+        assert!(
+            ensure_bind_auth_policy("0.0.0.0", &keys_with(vec![key_entry(true)], false)).is_ok()
+        );
     }
 
     // ==================== P2 修复9：优雅停机轮询 ====================
@@ -256,7 +260,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         });
         let started = std::time::Instant::now();
-        assert!(!wait_task_finished(&slow, std::time::Duration::from_millis(150)));
+        assert!(!wait_task_finished(
+            &slow,
+            std::time::Duration::from_millis(150)
+        ));
         assert!(started.elapsed() >= std::time::Duration::from_millis(150));
         slow.abort();
     }
@@ -332,15 +339,20 @@ fn spawn_wb_health_probe(state: Arc<ApiSharedState>) {
                         Err(e) => {
                             crate::fs_utils::app_log(
                                 &state.data_dir,
-                                &format!("BuddyAI Intl 模型目录动态替换失败（保持静态兜底）: {}", e),
+                                &format!(
+                                    "BuddyAI Intl 模型目录动态替换失败（保持静态兜底）: {}",
+                                    e
+                                ),
                             );
                         }
                     }
                 }
             }
         }
-        const PROBE_URL: &str =
-            concat!("https://copilot.tencent.com", "/console/enterprises/personal/models");
+        const PROBE_URL: &str = concat!(
+            "https://copilot.tencent.com",
+            "/console/enterprises/personal/models"
+        );
         // G8 审查修复：buddy-ai 国际上游探针目标（无凭证根路径 GET，同款「有
         // HTTP 响应 = 在线」口径；引用 wb_common 常量避免双写漂移）
         const BUDDY_AI_PROBE_URL: &str = crate::tasks::wb_common::BILLING_BASE_GLOBAL;
@@ -361,16 +373,14 @@ fn spawn_wb_health_probe(state: Arc<ApiSharedState>) {
             // 无凭证探活判定（CN/Intl 共用）：任何 HTTP 响应（含 401）= 服务在线。
             // UA 沿用原 CN 探针口径——部分 WAF 对缺 UA 连接直接重置（Err）会被
             // 误判不可达，保留 WB_UA 与既有判定行为零差异
-            let probe_ok = |url: &str| {
-                match agent
-                    .get(url)
-                    .set("User-Agent", super::wb_upstream::WB_UA)
-                    .call()
-                {
-                    Ok(_) => true,
-                    Err(ureq::Error::Status(_, _)) => true,
-                    Err(_) => false,
-                }
+            let probe_ok = |url: &str| match agent
+                .get(url)
+                .set("User-Agent", super::wb_upstream::WB_UA)
+                .call()
+            {
+                Ok(_) => true,
+                Err(ureq::Error::Status(_, _)) => true,
+                Err(_) => false,
             };
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -378,7 +388,9 @@ fn spawn_wb_health_probe(state: Arc<ApiSharedState>) {
                 .unwrap_or(0);
             let ok = probe_ok(PROBE_URL);
             state.wb_probe_ts_ms.store(now, Ordering::Relaxed);
-            state.wb_probe_ok.store(if ok { 1 } else { 0 }, Ordering::Relaxed);
+            state
+                .wb_probe_ok
+                .store(if ok { 1 } else { 0 }, Ordering::Relaxed);
             if !ok {
                 // 失败明示（§2.2 接口稳定性）：记日志不静默
                 eprintln!("[wb-probe] 上游健康检测失败: {PROBE_URL}");

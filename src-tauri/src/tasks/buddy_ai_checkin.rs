@@ -226,9 +226,9 @@ pub fn fetch_dosage_info(
     // 无 data 信封 = 响应不可信（登录失效/接口变更），维持 None 口径——调用方
     // 跳过回写，不得把 total=0 写进池
     digv(&v, &["data"])?; // 无 data 信封 = 响应不可信（登录失效/接口变更），维持
-    // None 口径——调用方跳过回写，不得把 total=0 写进池。解析本身以整个响应为
-    // 范围（issue #179：包收集/total 深挖/骨架都不再受固定 Response/Data 层级
-    // 约束），无需再下钻 core
+                          // None 口径——调用方跳过回写，不得把 total=0 写进池。解析本身以整个响应为
+                          // 范围（issue #179：包收集/total 深挖/骨架都不再受固定 Response/Data 层级
+                          // 约束），无需再下钻 core
     Some(parse_dosage_body(&v))
 }
 
@@ -268,14 +268,11 @@ pub fn parse_dosage_body(root: &Value) -> DosageInfo {
             }
         }
         // 旧字段兼容：数值/数字字符串 ExpiredTime（秒/毫秒归一）
-        let expired_num = a
-            .get("ExpiredTime")
-            .and_then(Value::as_f64)
-            .or_else(|| {
-                a.get("ExpiredTime")
-                    .and_then(Value::as_str)
-                    .and_then(|s| s.trim().parse::<f64>().ok())
-            });
+        let expired_num = a.get("ExpiredTime").and_then(Value::as_f64).or_else(|| {
+            a.get("ExpiredTime")
+                .and_then(Value::as_str)
+                .and_then(|s| s.trim().parse::<f64>().ok())
+        });
         if let Some(t) = expired_num {
             let secs = if t > 1e12 { t / 1000.0 } else { t };
             if (status == 0 || status == 3) && secs > now as f64 {
@@ -299,7 +296,8 @@ pub fn parse_dosage_body(root: &Value) -> DosageInfo {
         });
     }
     // TotalDosage 从整个响应递归深挖（core 内固定层级外的候选也命中；dig 全树递归）
-    let total = dig_f64(root, "TotalDosage").unwrap_or_else(|| packages.iter().map(|p| p.remain).sum());
+    let total =
+        dig_f64(root, "TotalDosage").unwrap_or_else(|| packages.iter().map(|p| p.remain).sum());
     // 解析诊断（issue #179）：明细为空（形状可能变化）或未知 Status 时携带证据，
     // 调用方落 app_log——修复前此场景完全静默，无法定位。骨架基于整个响应
     // （包容器挪出 core 时骨架仍能看到新容器名）
@@ -343,11 +341,7 @@ fn dig_f64(v: &Value, key: &str) -> Option<f64> {
 
 /// 网页腿公共头（§4.5：Bearer 账号 token + X-User-Id + Chrome UA + Origin/Referer，
 /// 不带 X-IDE-* 指纹头）
-fn web_headers<'a>(
-    req: ureq::Request,
-    token: &str,
-    uid: &str,
-) -> ureq::Request {
+fn web_headers<'a>(req: ureq::Request, token: &str, uid: &str) -> ureq::Request {
     const CHROME_UA: &str =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     req.set("Authorization", &format!("Bearer {token}"))
@@ -453,7 +447,10 @@ fn process_account(
         .and_then(|t| t.get(acct_id))
         .cloned()
         .unwrap_or_default();
-    let last = rec.get("last_daily_chat").and_then(Value::as_str).unwrap_or("");
+    let last = rec
+        .get("last_daily_chat")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if last == today_stamp() {
         return result_ev(acct_id, nickname, "already", "今日已完成活跃打卡");
     }
@@ -483,10 +480,16 @@ fn process_account(
     // 失败（Msg 类：into_json 失败/data.id 缺失）时重发会在服务端再建一个会话 →
     // 孤儿会话累积；失败直接 fail 交整轮冷却由下一轮重打。对齐 session/prompt 不重试口径）
     let conv_id = (|| {
-        let resp = web_headers(agent.post(&format!("{base}/console/as/conversations/")), token, uid)
-            .set("Content-Type", "application/json")
-            .send_string(&body.to_string())?;
-        let v: Value = resp.into_json().map_err(|e| BackoffErr::Msg(e.to_string()))?;
+        let resp = web_headers(
+            agent.post(&format!("{base}/console/as/conversations/")),
+            token,
+            uid,
+        )
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())?;
+        let v: Value = resp
+            .into_json()
+            .map_err(|e| BackoffErr::Msg(e.to_string()))?;
         // 2026-10-16 实抓修复：dig 是「任意键命中即返回」语义（find_map 逐键全树搜），
         // ["data","id"] 会命中 data 对象本身导致 as_str() 失败——改用 path 严格逐段下钻；
         // id 以字符串为主，兼容数字形态
@@ -515,12 +518,16 @@ fn process_account(
     // ② 取沙箱（link + 独立 token + sessionId）
     let sess = with_backoff(|| {
         let resp = web_headers(
-            agent.get(&format!("{base}/console/as/conversations/{conv_id}/session")),
+            agent.get(&format!(
+                "{base}/console/as/conversations/{conv_id}/session"
+            )),
             token,
             uid,
         )
         .call()?;
-        let v: Value = resp.into_json().map_err(|e| BackoffErr::Msg(e.to_string()))?;
+        let v: Value = resp
+            .into_json()
+            .map_err(|e| BackoffErr::Msg(e.to_string()))?;
         let d = v.get("data").cloned().unwrap_or(v.clone());
         let link = d.get("link").and_then(Value::as_str).map(|s| s.to_string());
         let stoken = d
@@ -533,7 +540,10 @@ fn process_account(
             .map(|s| s.to_string());
         match (link, stoken, sid) {
             (Some(l), Some(t), Some(s)) => Ok((l, t, s)),
-            _ => Err(BackoffErr::Msg(format!("取沙箱响应缺字段：{}", trim_json(&v)))),
+            _ => Err(BackoffErr::Msg(format!(
+                "取沙箱响应缺字段：{}",
+                trim_json(&v)
+            ))),
         }
     });
     let (link, sandbox_token, session_id) = match sess {
@@ -560,7 +570,8 @@ fn process_account(
     // 在 with_backoff 闭包返回时 drop，服务端随即回收 ACP 连接，④ 全部
     // 404 {"error":"connection not found"}（响应体已由 4xx 诊断落盘佐证）
     let sse = with_backoff(|| {
-        let resp = sse_agent.get(&link)
+        let resp = sse_agent
+            .get(&link)
             .set("Accept", "text/event-stream")
             .set("Authorization", &format!("Bearer {sandbox_token}"))
             .set("User-Agent", "Mozilla/5.0")
@@ -657,7 +668,10 @@ fn process_account(
                             &rd_data_dir,
                             &format!("buddy-ai: ACP RPC 回执错误 id={id}: {m}"),
                         );
-                        if acp_ev_tx.send(format!("RPC 回执 id={id} 错误: {m}")).is_err() {
+                        if acp_ev_tx
+                            .send(format!("RPC 回执 id={id} 错误: {m}"))
+                            .is_err()
+                        {
                             break;
                         }
                     } else if acp_ev_tx.send(format!("RPC 回执 id={id} ok")).is_err() {
@@ -670,9 +684,7 @@ fn process_account(
 
     // ④ ACP JSON-RPC 四连（HTTP 202/200 即受理；set_model 必发——省钱红线）。
     // payload 形态按 ACP 规范 + workbuddy2api-hub run_turn 口径构造；R-4 实测全 202。
-    let rpc = |id: u32, method: &str, params: Value| {
-        json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
-    };
+    let rpc = |id: u32, method: &str, params: Value| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
     let steps: [(u32, &str, Value); 4] = [
         (
             1,
@@ -770,7 +782,8 @@ fn process_account(
         }
     }
     // ⑤ 完成判定轮询（data.status == "completed"，180s 超时）
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(COMPLETE_TIMEOUT_SECS);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(COMPLETE_TIMEOUT_SECS);
     let mut completed = false;
     let mut poll_rounds = 0u64;
     // 诊断追踪（2026-10-16 21:05 超时事故教训：此前轮询期错误被 _ => continue
@@ -809,7 +822,9 @@ fn process_account(
                 uid,
             )
             .call()?;
-            let v: Value = resp.into_json().map_err(|e| BackoffErr::Msg(e.to_string()))?;
+            let v: Value = resp
+                .into_json()
+                .map_err(|e| BackoffErr::Msg(e.to_string()))?;
             Ok(v.get("data")
                 .and_then(|d| d.get("status"))
                 .and_then(Value::as_str)
@@ -848,16 +863,13 @@ fn process_account(
                 // 的 Status 错误文案），400-499（除 408/429）确定性失败直接退出；
                 // 408/429/5xx/网络抖动保留重试。早退走普通 fail（调度器 buddy-ai
                 // 打卡分支已无 failed_permanent 判定，全部失败交冷却重试）
-                let poll_code = e
-                    .rsplit("HTTP ")
-                    .next()
-                    .and_then(|rest| {
-                        rest.chars()
-                            .take_while(|c| c.is_ascii_digit())
-                            .collect::<String>()
-                            .parse::<u16>()
-                            .ok()
-                    });
+                let poll_code = e.rsplit("HTTP ").next().and_then(|rest| {
+                    rest.chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect::<String>()
+                        .parse::<u16>()
+                        .ok()
+                });
                 if let Some(code) = poll_code {
                     if (400..500).contains(&code) && code != 408 && code != 429 {
                         last_status = if e.contains("HTTP 401") || e.contains("HTTP 403") {
@@ -921,7 +933,9 @@ fn process_account(
         new_rec = json!({});
     }
     new_rec["last_daily_chat"] = json!(today_stamp());
-    if let Err(e) = crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, acct_id, &new_rec) {
+    if let Err(e) =
+        crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, acct_id, &new_rec)
+    {
         return fail(format!("打卡幂等戳落盘失败（记为未完成防假打卡）：{e}"));
     }
     // 池快照回写（after 口径；before/after 不可用时跳过不阻塞成功语义）
@@ -934,7 +948,10 @@ fn process_account(
             info.expire_secs,
             Some(packages),
         ) {
-            crate::fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 打卡积分回写失败 {acct_id}: {err}"));
+            crate::fs_utils::app_log(
+                &state.data_dir,
+                &format!("buddy-ai: 打卡积分回写失败 {acct_id}: {err}"),
+            );
         }
     }
     // 审查 #4：打卡到账同步拨进运行期网关 buddy_ai_pool（qoder/wb 先例）——
@@ -958,9 +975,11 @@ fn process_account(
         shared.buddy_ai_pool.update_credits_snapshot(&m);
     }
     let msg = match gain {
-        Some(g) => format!("活跃打卡完成，积分 +{g:.0}（{:.0} → {:.0}）",
+        Some(g) => format!(
+            "活跃打卡完成，积分 +{g:.0}（{:.0} → {:.0}）",
             before.as_ref().map(|b| b.total).unwrap_or(0.0),
-            after.as_ref().map(|a| a.total).unwrap_or(0.0)),
+            after.as_ref().map(|a| a.total).unwrap_or(0.0)
+        ),
         None => "活跃打卡完成（会话 completed，奖励自动入账）".to_string(),
     };
     let mut ev = result_ev(acct_id, nickname, "success", &msg);
@@ -986,13 +1005,16 @@ fn acp_answer_request(
     let payload = if method == "session/request_permission" {
         // 只放行 allow 选项：无 allow 可选时回 cancelled（兜底选第一个 option 可能
         // 选中 reject/deny 项，导致 turn 被拒绝提前终止）
-        let allow = params.get("options").and_then(Value::as_array).and_then(|os| {
-            os.iter().find(|o| {
-                o.get("kind")
-                    .and_then(Value::as_str)
-                    .map_or(false, |k| k.starts_with("allow"))
-            })
-        });
+        let allow = params
+            .get("options")
+            .and_then(Value::as_array)
+            .and_then(|os| {
+                os.iter().find(|o| {
+                    o.get("kind")
+                        .and_then(Value::as_str)
+                        .map_or(false, |k| k.starts_with("allow"))
+                })
+            });
         match allow {
             Some(o) => {
                 let oid = o
@@ -1101,7 +1123,11 @@ pub fn run_checkin_round(
     // 花名册经 buddy_ai.rs 公开 helper（WbPool 字段不对 tasks 暴露）；
     // 仅含凭证账号参与（无凭证跳过——手工导入无 rt 也打不了卡）
     let store = crate::tasks::wb_common::buddy_ai_token_store_load(&state.data_dir);
-    let tokens = store.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
+    let tokens = store
+        .get("tokens")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let roster = crate::commands::workbuddy::buddy_pool_roster(state);
     let accounts: Vec<(String, String, String)> = roster
         .into_iter()
@@ -1143,10 +1169,17 @@ pub fn run_checkin_round(
         }
         // 单账号失败不中断整轮；凭证在锁外读（secure 回填），网络链全程无池锁
         let rec = tokens.get(id).cloned().unwrap_or_default();
-        let token = rec.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
+        let token = rec
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         // X-User-Id：池 uid 优先（OAuth/导入时落库），token rec uid 兜底
         let uid = if pool_uid.is_empty() {
-            rec.get("uid").and_then(Value::as_str).unwrap_or("").to_string()
+            rec.get("uid")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
         } else {
             pool_uid.clone()
         };
@@ -1154,7 +1187,9 @@ pub fn run_checkin_round(
         // rec.domain 非默认域的账号会打到错误主机——与积分/用量路径口径一致）。
         // buddy-ai 池只收国际账号：domain 缺省/非法一律回落 Global 官方域
         let base = match rec.get("domain").and_then(Value::as_str) {
-            Some(d) if d.contains(".workbuddy.ai") => crate::tasks::wb_common::region_activity_base(d),
+            Some(d) if d.contains(".workbuddy.ai") => {
+                crate::tasks::wb_common::region_activity_base(d)
+            }
             _ => crate::tasks::wb_common::BILLING_BASE_GLOBAL,
         };
         // 开跑即报（长静默修复）：此前逐账号事件仅在处理完成后发出，
@@ -1164,7 +1199,17 @@ pub fn run_checkin_round(
             "name": name,
             "message": format!("开始处理（{}/{}），六步链预计 1-3 分钟…", i + 1, accounts.len()),
         }));
-        let mut ev = process_account(state, &agent, id, name, &token, &uid, base, shared.as_ref(), &mut *emit);
+        let mut ev = process_account(
+            state,
+            &agent,
+            id,
+            name,
+            &token,
+            &uid,
+            base,
+            shared.as_ref(),
+            &mut *emit,
+        );
         ev["index"] = json!(i + 1);
         emit(&ev);
         events.push(ev);
@@ -1191,8 +1236,18 @@ pub fn run_checkin_round(
         // BM-4 审查修复：already 是 no-op 非最终态——当日已有 success（含 reward）
         // 行时，重跑产生的 already 事件不得覆盖（否则调度成功后任何一次手动重跑
         // 都会把当日奖励行抹成空 already，趋势/日历丢数据）。仅 fail/success 覆盖
-        let uid_of = |r: &Value| r.get("user_id").and_then(Value::as_str).unwrap_or("").to_string();
-        let ev_uid = |e: &Value| e.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let uid_of = |r: &Value| {
+            r.get("user_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let ev_uid = |e: &Value| {
+            e.get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         let success_today: std::collections::HashSet<String> = merged
             .iter()
             .filter(|r| {
@@ -1207,8 +1262,7 @@ pub fn run_checkin_round(
                 let st = e.get("status").and_then(Value::as_str);
                 // already 非最终态不覆盖；当日已有 success 行时迟到 fail 也不覆盖
                 //（正常流到不了——成功已落戳；多端/手工清戳场景防奖励行被抹）
-                st != Some("already")
-                    && !(st == Some("fail") && success_today.contains(&ev_uid(e)))
+                st != Some("already") && !(st == Some("fail") && success_today.contains(&ev_uid(e)))
             })
             .map(ev_uid)
             .collect();
@@ -1230,9 +1284,7 @@ pub fn run_checkin_round(
             // 迟到 fail 事件同样跳过不落（否则旧行保留 + fail 行新增 = 同 uid 同日
             // 双行，前端趋势/日历按行取数语义漂移）
             let st = e.get("status").and_then(Value::as_str);
-            if (st == Some("already") || st == Some("fail"))
-                && success_today.contains(&ev_uid(e))
-            {
+            if (st == Some("already") || st == Some("fail")) && success_today.contains(&ev_uid(e)) {
                 continue;
             }
             merged.push(json!({
@@ -1261,7 +1313,10 @@ pub fn run_checkin_round(
         }
         root["results"] = Value::Array(merged);
         if let Err(err) = crate::store::docs::buddy_ai_checkin_results_save(&db, &root) {
-            crate::fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 打卡结果落库失败: {err}"));
+            crate::fs_utils::app_log(
+                &state.data_dir,
+                &format!("buddy-ai: 打卡结果落库失败: {err}"),
+            );
         }
     }
 
@@ -1278,7 +1333,10 @@ mod tests {
     #[test]
     fn backoff_caps_at_15s() {
         let secs = |a: u32| 1u64.saturating_mul(1 << a.min(4)).min(15);
-        assert_eq!((secs(0), secs(1), secs(2), secs(3), secs(4), secs(5)), (1, 2, 4, 8, 15, 15));
+        assert_eq!(
+            (secs(0), secs(1), secs(2), secs(3), secs(4), secs(5)),
+            (1, 2, 4, 8, 15, 15)
+        );
     }
 
     /// 幂等戳日期口径：YYYY-MM-DD
@@ -1358,9 +1416,15 @@ mod tests {
     #[test]
     fn pkg_f64_precise_priority() {
         let a = json!({"CapacityRemainPrecise": "248.05", "CapacityRemain": 248});
-        assert_eq!(pkg_f64(&a, "CapacityRemainPrecise", "CapacityRemain"), 248.05);
+        assert_eq!(
+            pkg_f64(&a, "CapacityRemainPrecise", "CapacityRemain"),
+            248.05
+        );
         let b = json!({"CapacityRemain": 100});
-        assert_eq!(pkg_f64(&b, "CapacityRemainPrecise", "CapacityRemain"), 100.0);
+        assert_eq!(
+            pkg_f64(&b, "CapacityRemainPrecise", "CapacityRemain"),
+            100.0
+        );
         let c = json!({});
         assert_eq!(pkg_f64(&c, "CapacityRemainPrecise", "CapacityRemain"), 0.0);
     }
@@ -1458,10 +1522,12 @@ mod tests {
             .unwrap()
             .timestamp();
         let date_only = offset
-            .from_local_datetime(&chrono::NaiveDate::parse_from_str("2035-02-03", "%Y-%m-%d")
-                .unwrap()
-                .and_hms_opt(23, 59, 59)
-                .unwrap())
+            .from_local_datetime(
+                &chrono::NaiveDate::parse_from_str("2035-02-03", "%Y-%m-%d")
+                    .unwrap()
+                    .and_hms_opt(23, 59, 59)
+                    .unwrap(),
+            )
             .single()
             .unwrap()
             .timestamp();
@@ -1482,7 +1548,10 @@ mod tests {
         ]});
         let info = parse_dosage_body(&core);
         assert_eq!(info.packages.len(), 1, "未知状态保留");
-        assert!(info.packages[0].expire_secs.is_some(), "明细 fail-open 保留到期");
+        assert!(
+            info.packages[0].expire_secs.is_some(),
+            "明细 fail-open 保留到期"
+        );
         assert_eq!(info.expire_secs, None, "未知状态包到期不入「最近到期」汇总");
         let diag = info.parse_diag.expect("未知状态出诊断");
         assert!(diag.contains("7"), "诊断携带原始 Status 值");

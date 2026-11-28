@@ -7,7 +7,7 @@ use tauri::{AppHandle, State};
 
 use crate::fs_utils;
 use crate::state::AppState;
-use crate::switcher::{Action, RunArgs, TauriSink, TargetApp};
+use crate::switcher::{Action, RunArgs, TargetApp, TauriSink};
 
 /// 登录态快照信息
 #[derive(Serialize, Clone)]
@@ -221,7 +221,12 @@ fn cached_stats(path: &Path, slot_mtime_ms: i64, data_dir: &Path) -> Option<(u64
 
 fn store_stats(path: &Path, slot_mtime_ms: i64, size: u64, files: u64, data_dir: &Path) {
     let key = path.to_string_lossy().to_string();
-    let v = CachedDirStats { size, files, slot_mtime_ms, at_ms: now_ms() };
+    let v = CachedDirStats {
+        size,
+        files,
+        slot_mtime_ms,
+        at_ms: now_ms(),
+    };
     if let Ok(mut cache) = stats_cache().lock() {
         cache.insert(key.clone(), v);
     }
@@ -318,8 +323,9 @@ fn list_profiles_blocking(dir: &Path, data_dir: &Path, fresh: bool) -> Vec<Profi
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| {
-                    let dt =
-                        chrono::DateTime::<chrono::Local>::from(std::time::SystemTime::UNIX_EPOCH + d);
+                    let dt = chrono::DateTime::<chrono::Local>::from(
+                        std::time::SystemTime::UNIX_EPOCH + d,
+                    );
                     dt.format("%Y-%m-%d %H:%M:%S").to_string()
                 })
                 .unwrap_or_else(|| "-".to_string());
@@ -340,7 +346,11 @@ fn list_profiles_blocking(dir: &Path, data_dir: &Path, fresh: bool) -> Vec<Profi
     let mut sizes: Vec<Option<(u64, u64)>> = vec![None; slots.len()];
     let mut pending: Vec<(usize, PathBuf)> = Vec::new();
     for (i, (_, path, mtime, _)) in slots.iter().enumerate() {
-        let hit = if fresh { None } else { cached_stats(path, *mtime, data_dir) };
+        let hit = if fresh {
+            None
+        } else {
+            cached_stats(path, *mtime, data_dir)
+        };
         match hit {
             Some(v) => sizes[i] = Some(v),
             None => pending.push((i, path.clone())),
@@ -380,7 +390,12 @@ fn list_profiles_blocking(dir: &Path, data_dir: &Path, fresh: bool) -> Vec<Profi
         .enumerate()
         .map(|(i, (slot, _, _, last_modified))| {
             let (size, files) = sizes[i].unwrap_or((0, 0));
-            ProfileInfo { slot, size_bytes: size, file_count: files, last_modified }
+            ProfileInfo {
+                slot,
+                size_bytes: size,
+                file_count: files,
+                last_modified,
+            }
         })
         .collect();
     // 按修改时间倒序
@@ -519,10 +534,12 @@ pub fn profile_delete(
     if !slot_dir.exists() {
         return Ok(()); // 不存在视为已删除
     }
-    std::fs::remove_dir_all(&slot_dir)
-        .map_err(|e| format!("删除快照失败: {e}"))?;
+    std::fs::remove_dir_all(&slot_dir).map_err(|e| format!("删除快照失败: {e}"))?;
     invalidate_profile_stats(&slot_dir, &state.data_dir);
-    fs_utils::app_log(&state.data_dir, &format!("已删除登录态快照: user_id={user_id}"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("已删除登录态快照: user_id={user_id}"),
+    );
     Ok(())
 }
 
@@ -558,9 +575,15 @@ mod tests {
     #[test]
     fn dir_stats_many_matches_serial_order() {
         let root = tmp_root("many");
-        let slots: Vec<PathBuf> = (0..6).map(|i| make_slot(&root, &format!("slot{i}"), i)).collect();
+        let slots: Vec<PathBuf> = (0..6)
+            .map(|i| make_slot(&root, &format!("slot{i}"), i))
+            .collect();
         let serial: Vec<(u64, u64)> = slots.iter().map(|p| dir_stats(p)).collect();
-        assert_eq!(dir_stats_many(&slots), serial, "并行结果需与串行逐项一致且保序");
+        assert_eq!(
+            dir_stats_many(&slots),
+            serial,
+            "并行结果需与串行逐项一致且保序"
+        );
         assert_eq!(dir_stats_many(&[]), Vec::<(u64, u64)>::new());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -571,10 +594,22 @@ mod tests {
         let probe = tmp_root("primitive").join("slot-probe");
         let data_dir = tmp_root("primitive_kv");
         store_stats(&probe, 111, 4096, 7, &data_dir);
-        assert_eq!(cached_stats(&probe, 111, &data_dir), Some((4096, 7)), "同 mtime 应命中");
-        assert_eq!(cached_stats(&probe, 222, &data_dir), None, "mtime 变化应视为失效");
+        assert_eq!(
+            cached_stats(&probe, 111, &data_dir),
+            Some((4096, 7)),
+            "同 mtime 应命中"
+        );
+        assert_eq!(
+            cached_stats(&probe, 222, &data_dir),
+            None,
+            "mtime 变化应视为失效"
+        );
         invalidate_profile_stats(&probe, &data_dir);
-        assert_eq!(cached_stats(&probe, 111, &data_dir), None, "显式失效后不应命中");
+        assert_eq!(
+            cached_stats(&probe, 111, &data_dir),
+            None,
+            "显式失效后不应命中"
+        );
         let _ = std::fs::remove_dir_all(probe.parent().unwrap());
         let _ = std::fs::remove_dir_all(&data_dir);
     }
@@ -612,7 +647,8 @@ mod tests {
         let root = tmp_root("cache");
         let slot = make_slot(&root, "u1", 2);
         // 日志用的 data_dir 必须是 root 之外（否则会被当成第二个槽位）
-        let data_dir = std::env::temp_dir().join(format!("profiles_perf_cache_data_{}", std::process::id()));
+        let data_dir =
+            std::env::temp_dir().join(format!("profiles_perf_cache_data_{}", std::process::id()));
         std::fs::create_dir_all(&data_dir).unwrap();
 
         let first = list_profiles_blocking(&root, &data_dir, false);

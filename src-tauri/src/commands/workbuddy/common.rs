@@ -40,7 +40,10 @@ pub(super) fn wb_data_dir() -> PathBuf {
 }
 
 pub(super) fn snapshot_json_path() -> PathBuf {
-    wb_data_dir().join("storage").join("skeleton").join("account-snapshot.json")
+    wb_data_dir()
+        .join("storage")
+        .join("skeleton")
+        .join("account-snapshot.json")
 }
 
 pub(super) fn account_id_of(token: &str) -> String {
@@ -247,7 +250,13 @@ pub(crate) fn load_settings(state: &AppState) -> WorkBuddySettings {
 /// 桌面通知（有 AppHandle 时）+ Bark/通用 Webhook/Server酱/PushPlus 可选渠道。
 /// 配置来自 app Settings（kv `app_settings`，通知渠道面板维护）；
 /// 总开关 + 事件开关过滤；渠道失败静默记日志，不影响主流程。
-pub fn push_notify(app: Option<&AppHandle>, data_dir: &std::path::Path, title: &str, body: &str, event: crate::notify::NotifyEvent) {
+pub fn push_notify(
+    app: Option<&AppHandle>,
+    data_dir: &std::path::Path,
+    title: &str,
+    body: &str,
+    event: crate::notify::NotifyEvent,
+) {
     let Some(channels) = resolve_notify_channels(data_dir, event) else {
         return;
     };
@@ -258,7 +267,13 @@ pub fn push_notify(app: Option<&AppHandle>, data_dir: &std::path::Path, title: &
 /// 线程快路径（过滤命中直接返回，零开销），四渠道 HTTP 分发（最坏 ~40s）移交
 /// 后台线程——托盘菜单回调运行在主线程，同步版会让 UI 事件循环（托盘/菜单
 /// 响应）最长卡 40s。同步版保持原语义供后台任务线程与同步时序测试使用。
-pub fn push_notify_bg(app: Option<AppHandle>, data_dir: std::path::PathBuf, title: &str, body: &str, event: crate::notify::NotifyEvent) {
+pub fn push_notify_bg(
+    app: Option<AppHandle>,
+    data_dir: std::path::PathBuf,
+    title: &str,
+    body: &str,
+    event: crate::notify::NotifyEvent,
+) {
     push_notify_bg_on_done(app, data_dir, title, body, event, || ());
 }
 
@@ -308,9 +323,18 @@ fn resolve_notify_channels(
     }
     Some(crate::notify::NotifyChannels {
         bark_url: s.notify_bark_url.clone().filter(|x| !x.trim().is_empty()),
-        wechat_webhook: s.notify_webhook_url.clone().filter(|x| !x.trim().is_empty()),
-        serverchan_sendkey: s.notify_serverchan_sendkey.clone().filter(|x| !x.trim().is_empty()),
-        pushplus_token: s.notify_pushplus_token.clone().filter(|x| !x.trim().is_empty()),
+        wechat_webhook: s
+            .notify_webhook_url
+            .clone()
+            .filter(|x| !x.trim().is_empty()),
+        serverchan_sendkey: s
+            .notify_serverchan_sendkey
+            .clone()
+            .filter(|x| !x.trim().is_empty()),
+        pushplus_token: s
+            .notify_pushplus_token
+            .clone()
+            .filter(|x| !x.trim().is_empty()),
         pushplus_template: s.notify_pushplus_template.clone(),
         pushplus_topic: s.notify_pushplus_topic.clone(),
     })
@@ -333,16 +357,32 @@ pub(super) fn as_ts_seconds(v: Option<&serde_json::Value>) -> Option<i64> {
     let raw = v?;
     if let Some(ms) = raw.as_i64() {
         // expiresAtMs 毫秒级（>1e12），统一折算秒
-        return Some(if ms > 1_000_000_000_000 { ms / 1000 } else { ms });
+        return Some(if ms > 1_000_000_000_000 {
+            ms / 1000
+        } else {
+            ms
+        });
     }
     if let Some(f) = raw.as_f64() {
-        return Some(if f > 1_000_000_000_000.0 { (f / 1000.0) as i64 } else { f as i64 });
+        return Some(if f > 1_000_000_000_000.0 {
+            (f / 1000.0) as i64
+        } else {
+            f as i64
+        });
     }
     raw.as_str().and_then(|s| {
         chrono::DateTime::parse_from_rfc3339(s)
             .ok()
             .map(|d| d.timestamp())
-            .or_else(|| s.parse::<i64>().ok().map(|ms| if ms > 1_000_000_000_000 { ms / 1000 } else { ms }))
+            .or_else(|| {
+                s.parse::<i64>().ok().map(|ms| {
+                    if ms > 1_000_000_000_000 {
+                        ms / 1000
+                    } else {
+                        ms
+                    }
+                })
+            })
     })
 }
 
@@ -368,7 +408,10 @@ pub(super) fn auth_key_names(raw: &serde_json::Value) -> String {
     }
     let mut names: Vec<String> = Vec::new();
     if let Some(map) = raw.as_object() {
-        names.extend(map.iter().map(|(k, v)| format!("{k}（{}）", json_type_name(v))));
+        names.extend(
+            map.iter()
+                .map(|(k, v)| format!("{k}（{}）", json_type_name(v))),
+        );
         for wk in ["auth", "account"] {
             if let Some(child) = map.get(wk).and_then(|v| v.as_object()) {
                 names.extend(
@@ -379,7 +422,11 @@ pub(super) fn auth_key_names(raw: &serde_json::Value) -> String {
             }
         }
     }
-    if names.is_empty() { "（对象无键）".into() } else { names.join(", ") }
+    if names.is_empty() {
+        "（对象无键）".into()
+    } else {
+        names.join(", ")
+    }
 }
 
 /// auth 文件 access token 提取 + 失败原因分类（issue #58）：
@@ -399,7 +446,9 @@ pub(super) fn extract_access_token_with_hint(
     decrypt_hint: Option<&str>,
 ) -> Result<String, String> {
     for k in ["accessToken", "access_token", "token"] {
-        let Some(v) = fs_utils::dig(raw, &[k]) else { continue };
+        let Some(v) = fs_utils::dig(raw, &[k]) else {
+            continue;
+        };
         if let Some(s) = v.as_str() {
             if !s.is_empty() {
                 return Ok(s.to_string());
@@ -409,9 +458,7 @@ pub(super) fn extract_access_token_with_hint(
             ));
         }
         if crate::workbuddy_atrest::is_encrypted_wrapper(v) {
-            let hint = decrypt_hint
-                .map(|h| format!("（{h}）"))
-                .unwrap_or_default();
+            let hint = decrypt_hint.map(|h| format!("（{h}）")).unwrap_or_default();
             return Err(format!(
                 "auth 文件凭证不可用：键 {k} 为客户端字段级加密形态（$wbEncrypted）且自动解密未成功{hint}；\
                  解密密钥随客户端分发，请确认本机已安装 WorkBuddy / CodeBuddy 桌面客户端，或重试（首次解密约需数秒）"
@@ -436,17 +483,25 @@ pub fn workbuddy_settings_get(state: State<AppState>) -> WorkBuddySettings {
 }
 
 #[tauri::command]
-pub fn workbuddy_settings_set(state: State<AppState>, patch: WorkBuddySettings) -> Result<(), String> {
+pub fn workbuddy_settings_set(
+    state: State<AppState>,
+    patch: WorkBuddySettings,
+) -> Result<(), String> {
     crate::store::db(&state.data_dir).kv_set("workbuddy_settings", &patch)
 }
 
 // ── 工具侧凭证副本写入（F-10 双源化）───────────────────────────────────────
 
-pub(super) fn upsert_token_store(state: &AppState, id: &str, creds: &serde_json::Value) -> Result<(), String> {
+pub(super) fn upsert_token_store(
+    state: &AppState,
+    id: &str,
+    creds: &serde_json::Value,
+) -> Result<(), String> {
     // H-1：表级读改写互斥（与 tasks 侧 save_token_store 共用 WB_TOKEN_STORE_LOCK，
     // 导入/OAuth 与签到/积分刷新并发写不互相覆盖）
-    let _table =
-        crate::tasks::wb_common::WB_TOKEN_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _table = crate::tasks::wb_common::WB_TOKEN_STORE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // 凭证收敛（P0-1）：读走 secure 回填，写走 secure 占位（敏感字段进 vault，DB 不落明文）
     let existing = crate::tasks::wb_common::token_store_load_secure(&state.data_dir);
     let mut rec = existing
@@ -470,8 +525,9 @@ pub(super) fn upsert_token_store(state: &AppState, id: &str, creds: &serde_json:
 /// 每账号续期互斥（审查 P1）：外层 std Mutex 只保护锁表本身（短临界区），
 /// 内层 tokio Mutex 才是账号级互斥——try_lock 拿不到即拒绝，不排队不阻塞。
 /// 锁表用 OnceLock 惰性初始化（HashMap::new 非 const，无法直接用于 static）。
-pub(super) fn wb_renew_locks(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>> {
+pub(super) fn wb_renew_locks() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>,
+> {
     static LOCKS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     > = std::sync::OnceLock::new();
@@ -551,7 +607,9 @@ mod tests {
     }
 
     fn seed_app_settings(dir: &std::path::Path, json: &str) {
-        crate::store::db(dir).kv_set_raw("app_settings", json).unwrap();
+        crate::store::db(dir)
+            .kv_set_raw("app_settings", json)
+            .unwrap();
     }
 
     fn read_log(dir: &std::path::Path) -> String {
@@ -566,7 +624,10 @@ mod tests {
     }
 
     fn assert_not_sent(dir: &std::path::Path) {
-        assert!(!read_log(dir).contains("通知渠道"), "不应有任何渠道发送记录");
+        assert!(
+            !read_log(dir).contains("通知渠道"),
+            "不应有任何渠道发送记录"
+        );
     }
 
     /// 总开关关闭：事件开关/渠道配置再齐也全静默

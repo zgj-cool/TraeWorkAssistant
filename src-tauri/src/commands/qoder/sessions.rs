@@ -10,9 +10,9 @@
 //! ① `session_id` 非空的行按 (date, uid, session_id) 成桶（新写入路径 seed 由
 //!    首条 user 指纹兜底，同会话 session_id 稳定 → 一行一会话）；
 //! ② 各桶再按 (date, uid, 桶内最新 preview) 二次归并——兜底覆盖**修复前已落库**
-//!    的随机 session_id 行（同轮请求 preview 相同，即使 sid 各异也归并展示，
-//!    当天数据即时生效，无需等定时合并）。credits/pt/ct 求和、ts/model/preview
-//!    取桶内最新请求，mode 复用为「N 次请求」徽标（Qoder 无 mode 语义）。
+//!    的随机 session_id 行（同轮请求 preview 相同，即使 sid 各异也归并展示）。
+//!    credits/pt/ct 求和、ts/model/preview 取桶内最新请求，
+//!    mode 复用为「N 次请求」徽标（Qoder 无 mode 语义）。
 //! `session_id` 为空的失败早退行（uid="none"）同走 preview 归并（同说明合并、
 //! 合计诚实），不隐藏。积分合计恒一致（行和 = 会话和）。
 //! 口径差异：Qoder 侧无官网明细，故 cost_money/缓存 token 恒为空或 0。
@@ -53,7 +53,15 @@ struct SessionAgg {
 }
 
 impl SessionAgg {
-    fn push(&mut self, request_id: &str, ts: i64, sid: &str, model: &str, preview: &str, row: &RawSessionRow) {
+    fn push(
+        &mut self,
+        request_id: &str,
+        ts: i64,
+        sid: &str,
+        model: &str,
+        preview: &str,
+        row: &RawSessionRow,
+    ) {
         self.credits += row.6;
         self.pt += row.7.max(0);
         self.ct += row.8.max(0);
@@ -227,7 +235,12 @@ pub fn qoder_sessions_query(
         for row in it.by_ref() {
             rows.push(row?);
         }
-        Ok(aggregate_session_rows(rows, &name_of, uid_filter, model_filter))
+        Ok(aggregate_session_rows(
+            rows,
+            &name_of,
+            uid_filter,
+            model_filter,
+        ))
     })?;
 
     let (mut rows, models) = raw;
@@ -285,7 +298,6 @@ fn load_account_names(state: &AppState) -> HashMap<String, String> {
 /// 键口径与读时聚合一致：`session_id` 精确匹配（新数据跨轮全捞）∪
 /// `preview` 精确匹配（历史随机 sid 行同轮全捞），限定同日同账号防跨会话误捞
 /// （不同会话恰好同说明文本时可能多捞，同日同账号范围内可接受）。
-/// 已被定时合并的历史区间仅剩聚合行（展开返回单行），诚实口径。
 #[tauri::command(async)]
 pub fn qoder_session_detail_query(
     state: State<'_, AppState>,
@@ -298,7 +310,8 @@ pub fn qoder_session_detail_query(
     let sid = session_id.trim().to_string();
     let pv = preview.trim().to_string();
     // 官网行级明细命中 → 直接返回（未采集/未命中 → 网关流水明细）
-    if let Some(rows) = super::web_collect::web_session_detail_query(&state, &date, &uid, &sid, &pv) {
+    if let Some(rows) = super::web_collect::web_session_detail_query(&state, &date, &uid, &sid, &pv)
+    {
         return Ok(rows);
     }
     let name_of = load_account_names(&state);
@@ -320,22 +333,19 @@ pub fn qoder_session_detail_query(
         };
         let mut stmt = c.prepare(sql)?;
         let mut rows: Vec<UsageSessionView> = Vec::new();
-        let mut it = stmt.query_map(
-            rusqlite::params![date, uid, sid, pv],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, f64>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                ))
-            },
-        )?;
+        let mut it = stmt.query_map(rusqlite::params![date, uid, sid, pv], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, f64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+            ))
+        })?;
         while let Some(r) = it.next() {
             let (rid, row_sid, ts, model, credits, pt, ct, row_preview, record_id) = r?;
             let _ = rid; // request_id 不外显（幂等键内部用途）
@@ -366,8 +376,30 @@ pub fn qoder_session_detail_query(
 mod tests {
     use super::*;
 
-    fn row(rid: &str, sid: &str, uid: &str, date: &str, ts: i64, model: &str, credits: f64, pt: i64, ct: i64, preview: &str) -> RawSessionRow {
-        (rid.into(), sid.into(), uid.into(), date.into(), ts, model.into(), credits, pt, ct, preview.into())
+    fn row(
+        rid: &str,
+        sid: &str,
+        uid: &str,
+        date: &str,
+        ts: i64,
+        model: &str,
+        credits: f64,
+        pt: i64,
+        ct: i64,
+        preview: &str,
+    ) -> RawSessionRow {
+        (
+            rid.into(),
+            sid.into(),
+            uid.into(),
+            date.into(),
+            ts,
+            model.into(),
+            credits,
+            pt,
+            ct,
+            preview.into(),
+        )
     }
 
     /// 修复验证核心场景：修复前落库的随机 session_id 行（同轮 preview 相同）
@@ -377,15 +409,92 @@ mod tests {
     fn aggregate_merges_by_sid_then_preview() {
         let rows = vec![
             // 修复前旧行：同轮同 preview、随机 sid 各异 → 两遍归并成一行
-            row("r1", "aaaa", "u1", "2026-10-12", 100, "gpt", 0.31, 686, 14, "审查代码"),
-            row("r2", "bbbb", "u1", "2026-10-12", 200, "gpt", 0.35, 60, 14, "审查代码"),
-            row("r3", "cccc", "u1", "2026-10-12", 300, "gpt", 0.14, 54, 26, "审查代码"),
+            row(
+                "r1",
+                "aaaa",
+                "u1",
+                "2026-10-12",
+                100,
+                "gpt",
+                0.31,
+                686,
+                14,
+                "审查代码",
+            ),
+            row(
+                "r2",
+                "bbbb",
+                "u1",
+                "2026-10-12",
+                200,
+                "gpt",
+                0.35,
+                60,
+                14,
+                "审查代码",
+            ),
+            row(
+                "r3",
+                "cccc",
+                "u1",
+                "2026-10-12",
+                300,
+                "gpt",
+                0.14,
+                54,
+                26,
+                "审查代码",
+            ),
             // 修复后新行：稳定 sid 跨轮（preview 不同）→ sid 桶会话级归并（代表取最新行）
-            row("r4", "sess-1", "u1", "2026-10-12", 400, "gpt", 1.0, 10, 5, "第二轮"),
-            row("r5", "sess-1", "u1", "2026-10-12", 500, "gpt", 2.0, 20, 8, "第三轮"),
+            row(
+                "r4",
+                "sess-1",
+                "u1",
+                "2026-10-12",
+                400,
+                "gpt",
+                1.0,
+                10,
+                5,
+                "第二轮",
+            ),
+            row(
+                "r5",
+                "sess-1",
+                "u1",
+                "2026-10-12",
+                500,
+                "gpt",
+                2.0,
+                20,
+                8,
+                "第三轮",
+            ),
             // 空 sid 失败行：同 preview 归并
-            row("r6", "", "none", "2026-10-12", 600, "gpt", 0.0, 0, 0, "超时"),
-            row("r7", "", "none", "2026-10-12", 700, "gpt", 0.0, 0, 0, "超时"),
+            row(
+                "r6",
+                "",
+                "none",
+                "2026-10-12",
+                600,
+                "gpt",
+                0.0,
+                0,
+                0,
+                "超时",
+            ),
+            row(
+                "r7",
+                "",
+                "none",
+                "2026-10-12",
+                700,
+                "gpt",
+                0.0,
+                0,
+                0,
+                "超时",
+            ),
         ];
         let name_of = HashMap::new();
         let (views, models) = aggregate_session_rows(rows, &name_of, None, None);

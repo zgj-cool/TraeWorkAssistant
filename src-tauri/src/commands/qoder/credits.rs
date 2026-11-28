@@ -38,6 +38,7 @@ pub async fn qoder_web_usage_today() -> Result<Value, String> {
 /// 积分快照时序（趋势图/到期日历数据源；365 天）
 #[tauri::command]
 pub fn qoder_credits_history_list(state: State<AppState>) -> Result<Value, String> {
-    let snapshots = crate::store::docs::qoder_credits_history_load(&crate::store::db(&state.data_dir));
+    let snapshots =
+        crate::store::docs::qoder_credits_history_load(&crate::store::db(&state.data_dir));
     Ok(serde_json::json!({ "snapshots": snapshots }))
 }

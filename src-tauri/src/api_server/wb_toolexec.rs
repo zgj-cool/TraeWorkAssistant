@@ -31,8 +31,12 @@ pub fn responses_declares_web_search(body: &Value) -> bool {
     body.get("tools")
         .and_then(|t| t.as_array())
         .map_or(false, |arr| {
-            arr.iter()
-                .any(|t| matches!(t.get("type").and_then(|v| v.as_str()), Some("web_search") | Some("web_search_preview")))
+            arr.iter().any(|t| {
+                matches!(
+                    t.get("type").and_then(|v| v.as_str()),
+                    Some("web_search") | Some("web_search_preview")
+                )
+            })
         })
 }
 
@@ -41,7 +45,9 @@ pub fn responses_declares_web_search(body: &Value) -> bool {
 /// 注入（红线：仅代理注入的工具可代执行——同名工具属客户端自有语义，代理
 /// 不得按名劫持，调用方须跳过代执行循环，工具调用照常透传客户端自行执行）
 pub fn inject_proxy_tools(chat_body: &mut Value) -> bool {
-    let Some(obj) = chat_body.as_object_mut() else { return false };
+    let Some(obj) = chat_body.as_object_mut() else {
+        return false;
+    };
     let tools = obj.entry("tools".to_string()).or_insert_with(|| json!([]));
     if let Some(arr) = tools.as_array_mut() {
         let has = |arr: &[Value], name: &str| -> bool {
@@ -115,7 +121,11 @@ pub fn extract_proxy_calls(completion: &Value) -> Vec<(String, String, String)> 
                     if name != TOOL_SEARCH && name != TOOL_OPEN_URL {
                         return None;
                     }
-                    let id = tc.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
+                    let id = tc
+                        .get("id")
+                        .and_then(|i| i.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let args = tc
                         .pointer("/function/arguments")
                         .and_then(|a| a.as_str())
@@ -133,7 +143,11 @@ pub fn execute(name: &str, arguments: &str) -> (String, bool) {
     let args: Value = serde_json::from_str(arguments).unwrap_or(json!({}));
     match name {
         TOOL_SEARCH => {
-            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let q = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if q.is_empty() {
                 return ("error: empty query".into(), false);
             }
@@ -142,7 +156,11 @@ pub fn execute(name: &str, arguments: &str) -> (String, bool) {
             (r.unwrap_or_else(|e| format!("error: {e}")), ok)
         }
         TOOL_OPEN_URL => {
-            let u = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let u = args
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if u.is_empty() {
                 return ("error: empty url".into(), false);
             }
@@ -292,7 +310,10 @@ fn web_search(query: &str) -> Result<String, String> {
         .build();
     let resp = agent
         .get(&url)
-        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        .set(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        )
         .set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         .call()
         .map_err(|e| format!("搜索请求失败: {e}"))?;
@@ -303,7 +324,13 @@ fn web_search(query: &str) -> Result<String, String> {
     }
     let mut out = String::new();
     for (i, (title, url, snippet)) in results.iter().take(SEARCH_RESULTS_LIMIT).enumerate() {
-        out.push_str(&format!("{}. {}\n   {}\n   {}\n\n", i + 1, title, url, snippet));
+        out.push_str(&format!(
+            "{}. {}\n   {}\n   {}\n\n",
+            i + 1,
+            title,
+            url,
+            snippet
+        ));
     }
     Ok(out)
 }
@@ -313,12 +340,17 @@ fn parse_ddg_results(html: &str) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(pos) = html[from..].find("result__a") {
-        let anchor_start = html[from + pos..].find("<a").map(|p| from + pos + p).unwrap_or(usize::MAX);
+        let anchor_start = html[from + pos..]
+            .find("<a")
+            .map(|p| from + pos + p)
+            .unwrap_or(usize::MAX);
         if anchor_start == usize::MAX {
             break;
         }
         let seg = &html[anchor_start..];
-        let Some(anchor_end) = seg.find("</a>") else { break };
+        let Some(anchor_end) = seg.find("</a>") else {
+            break;
+        };
         let anchor = &seg[..anchor_end];
         let title = strip_tags(anchor);
         // href 提取（uddg 参数内含真实 url，形如 //duckduckgo.com/l/?uddg=<enc>)
@@ -349,7 +381,11 @@ fn parse_ddg_results(html: &str) -> Vec<(String, String, String)> {
 /// uddg 参数解码：//duckduckgo.com/l/?uddg=<percent-encoded>&rut=...
 fn decode_uddg(link: &str) -> String {
     let Some(p) = link.find("uddg=") else {
-        return if link.starts_with("//") { format!("https:{link}") } else { link.to_string() };
+        return if link.starts_with("//") {
+            format!("https:{link}")
+        } else {
+            link.to_string()
+        };
     };
     let raw = &link[p + 5..];
     let end = raw.find('&').unwrap_or(raw.len());
@@ -363,7 +399,10 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            if let (Some(h), Some(l)) = (hex_val(bytes.get(i + 1).copied()), hex_val(bytes.get(i + 2).copied())) {
+            if let (Some(h), Some(l)) = (
+                hex_val(bytes.get(i + 1).copied()),
+                hex_val(bytes.get(i + 2).copied()),
+            ) {
                 out.push(h * 16 + l);
                 i += 3;
                 continue;
@@ -433,7 +472,10 @@ fn open_url(url: &str) -> Result<String, String> {
         url_allowed(&current)?;
         let _ = match agent
             .get(&current)
-            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .set(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            )
             .call()
         {
             Ok(resp) => return finish_open_url(resp),
@@ -462,7 +504,10 @@ fn resolve_redirect_target(current: &str, location: &str) -> Result<String, Stri
         let scheme = &current[..current.find("://").unwrap_or(0)];
         return Ok(format!("{scheme}://{rest_loc}"));
     }
-    if let Some(rest) = current.strip_prefix("http://").or_else(|| current.strip_prefix("https://")) {
+    if let Some(rest) = current
+        .strip_prefix("http://")
+        .or_else(|| current.strip_prefix("https://"))
+    {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         if !authority.is_empty() {
             if loc.starts_with('/') {
@@ -471,7 +516,10 @@ fn resolve_redirect_target(current: &str, location: &str) -> Result<String, Stri
             }
         }
     }
-    Err(format!("不支持的重定向 Location 形态: {}", &loc.chars().take(80).collect::<String>()))
+    Err(format!(
+        "不支持的重定向 Location 形态: {}",
+        &loc.chars().take(80).collect::<String>()
+    ))
 }
 
 fn finish_open_url(resp: ureq::Response) -> Result<String, String> {
@@ -566,7 +614,11 @@ mod tests {
         assert_eq!(tools[1]["function"]["name"], json!("open_url"));
         let msgs = body["messages"].as_array().unwrap();
         assert_eq!(msgs.len(), 3);
-        assert_eq!(msgs[1]["role"], json!("system"), "提示插在 instructions 之后、首条用户消息之前");
+        assert_eq!(
+            msgs[1]["role"],
+            json!("system"),
+            "提示插在 instructions 之后、首条用户消息之前"
+        );
         // 重复注入：同名冲突 → 返回 false 且不再改动（工具数不变）
         assert!(!inject_proxy_tools(&mut body));
         assert_eq!(body["tools"].as_array().unwrap().len(), 2);
@@ -623,9 +675,21 @@ mod tests {
     #[test]
     fn search_call_items_projection() {
         let records = vec![
-            SearchRecord { tool: TOOL_SEARCH.into(), query: "rust 1.0".into(), ok: true },
-            SearchRecord { tool: TOOL_OPEN_URL.into(), query: "https://a".into(), ok: true },
-            SearchRecord { tool: TOOL_SEARCH.into(), query: "axum".into(), ok: false },
+            SearchRecord {
+                tool: TOOL_SEARCH.into(),
+                query: "rust 1.0".into(),
+                ok: true,
+            },
+            SearchRecord {
+                tool: TOOL_OPEN_URL.into(),
+                query: "https://a".into(),
+                ok: true,
+            },
+            SearchRecord {
+                tool: TOOL_SEARCH.into(),
+                query: "axum".into(),
+                ok: false,
+            },
         ];
         let items = search_call_items(&records, "resp_1");
         assert_eq!(items.len(), 2);
@@ -679,7 +743,10 @@ mod tests {
             "169.254.169.254",
             "0.0.0.0",
         ] {
-            assert!(url_allowed(&format!("http://{host}/")).is_err(), "应拒绝 {host}");
+            assert!(
+                url_allowed(&format!("http://{host}/")).is_err(),
+                "应拒绝 {host}"
+            );
         }
         // 172.32 属公网 → 放行
         assert!(url_allowed("http://172.32.0.1/").is_ok());
@@ -688,19 +755,35 @@ mod tests {
         assert!(url_allowed("http://localhost:8080/x").is_err());
         assert!(url_allowed("http://api.localhost/").is_err());
         // IPv6 环回/未指定/唯一本地/链路本地/IPv4 映射环回
-        for host in ["[::1]", "[::]", "[fc00::1]", "[fd12::a]", "[fe80::1]", "[::ffff:127.0.0.1]"] {
-            assert!(url_allowed(&format!("http://{host}/")).is_err(), "应拒绝 {host}");
+        for host in [
+            "[::1]",
+            "[::]",
+            "[fc00::1]",
+            "[fd12::a]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            assert!(
+                url_allowed(&format!("http://{host}/")).is_err(),
+                "应拒绝 {host}"
+            );
         }
         // 纯数字整型 IP 字面量（2130706433 = 127.0.0.1）与空 host
         assert!(url_allowed("http://2130706433/").is_err());
         assert!(url_allowed("http://").is_err());
         // 审查 P2：WHATWG IPv4 变体（十六进制/八进制/缺段）——旧前缀匹配可被绕过
         for host in ["0x7f000001", "0177.0.0.1", "127.1", "0x7f.1", "0x7f.0.0.1"] {
-            assert!(url_allowed(&format!("http://{host}/")).is_err(), "应拒绝 {host}");
+            assert!(
+                url_allowed(&format!("http://{host}/")).is_err(),
+                "应拒绝 {host}"
+            );
         }
         // 审查 P2：非 IP 域名不因 IP 样式前缀被误伤
         for host in ["10.orbit.com", "127.example.com", "192.168.example.org"] {
-            assert!(url_allowed(&format!("http://{host}/")).is_ok(), "应放行 {host}");
+            assert!(
+                url_allowed(&format!("http://{host}/")).is_ok(),
+                "应放行 {host}"
+            );
         }
     }
 
@@ -710,7 +793,10 @@ mod tests {
         let (out, ok) = execute(TOOL_OPEN_URL, r#"{"url":"http://127.0.0.1:9000/admin"}"#);
         assert!(!ok);
         assert!(out.contains("受限"));
-        let (out, ok) = execute(TOOL_OPEN_URL, r#"{"url":"http://169.254.169.254/latest/meta-data"}"#);
+        let (out, ok) = execute(
+            TOOL_OPEN_URL,
+            r#"{"url":"http://169.254.169.254/latest/meta-data"}"#,
+        );
         assert!(!ok);
         assert!(out.contains("受限"));
     }

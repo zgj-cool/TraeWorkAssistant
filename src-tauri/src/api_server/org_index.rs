@@ -33,23 +33,20 @@ fn load_index(data_dir: &Path) -> Result<OrgIndex, String> {
         Vec<(String, String)>,
         Vec<(String, String)>,
         Vec<(String, String)>,
-    ) = store
-        .with_conn(|c| {
-            let read_pairs = |sql: &str| -> rusqlite::Result<Vec<(String, String)>> {
-                let mut stmt = c.prepare(sql)?;
-                let rows = stmt
-                    .query_map([], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(rows)
-            };
-            let members = read_pairs("SELECT uid, group_id FROM group_members")?;
-            let wb = read_pairs("SELECT pk, data FROM wb_accounts")?;
-            let qoder = read_pairs("SELECT pk, data FROM qoder_accounts")?;
-            let tags = read_pairs("SELECT pk, data FROM account_tags")?;
-            Ok((members, [wb, qoder].concat(), tags))
-        })?;
+    ) = store.with_conn(|c| {
+        let read_pairs = |sql: &str| -> rusqlite::Result<Vec<(String, String)>> {
+            let mut stmt = c.prepare(sql)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        };
+        let members = read_pairs("SELECT uid, group_id FROM group_members")?;
+        let wb = read_pairs("SELECT pk, data FROM wb_accounts")?;
+        let qoder = read_pairs("SELECT pk, data FROM qoder_accounts")?;
+        let tags = read_pairs("SELECT pk, data FROM account_tags")?;
+        Ok((members, [wb, qoder].concat(), tags))
+    })?;
     let mut idx = OrgIndex::default();
     // Trae 成员：group_members 表
     for (uid, gid) in member_rows {
@@ -67,7 +64,10 @@ fn load_index(data_dir: &Path) -> Result<OrgIndex, String> {
             continue;
         };
         if !gid.is_empty() {
-            idx.group_members.entry(gid.to_string()).or_default().push(id.to_string());
+            idx.group_members
+                .entry(gid.to_string())
+                .or_default()
+                .push(id.to_string());
         }
     }
     // 跨池账号 uid → 绑定的 tag id 列表
@@ -114,11 +114,7 @@ pub fn prefixed_uid(uid: &str) -> String {
 
 /// D5 交集展开：组与标签两维度间取交集，单一维度勾选时退化为该维度成员集，
 /// 均空 = 不参与约束（返回空列表）。结果带池前缀、去重升序（确定性便于预览）。
-pub fn expand(
-    allowed_groups: &[String],
-    allowed_tags: &[String],
-    idx: &OrgIndex,
-) -> Vec<String> {
+pub fn expand(allowed_groups: &[String], allowed_tags: &[String], idx: &OrgIndex) -> Vec<String> {
     let in_groups: Option<HashSet<String>> = (!allowed_groups.is_empty()).then(|| {
         allowed_groups
             .iter()
@@ -185,17 +181,27 @@ mod tests {
     fn expand_intersection_and_single_dimension() {
         let i = idx(
             &[("shg_a", &["u1", "wb-2", "qd-3"])],
-            &[("u1", &["tag_1"]), ("wb-2", &["tag_1", "tag_2"]), ("qd-3", &["tag_2"])],
+            &[
+                ("u1", &["tag_1"]),
+                ("wb-2", &["tag_1", "tag_2"]),
+                ("qd-3", &["tag_2"]),
+            ],
         );
         let ga = &["shg_a".to_string()];
         // 组 ∩ 标签（D5）：仅 u1 与 wb-2 同时满足
-        assert_eq!(expand(ga, &["tag_1".to_string()], &i), vec!["buddy:wb-2", "trae:u1"]);
+        assert_eq!(
+            expand(ga, &["tag_1".to_string()], &i),
+            vec!["buddy:wb-2", "trae:u1"]
+        );
         // 单维度退化
         assert_eq!(
             expand(ga, &[], &i),
             vec!["buddy:wb-2", "qoder:qd-3", "trae:u1"]
         );
-        assert_eq!(expand(&[], &["tag_2".to_string()], &i), vec!["buddy:wb-2", "qoder:qd-3"]);
+        assert_eq!(
+            expand(&[], &["tag_2".to_string()], &i),
+            vec!["buddy:wb-2", "qoder:qd-3"]
+        );
         // 均空 = 不约束
         assert!(expand(&[], &[], &i).is_empty());
         // 交集为空集（组内无人带标签）→ 空集（运行时该池无可取号账号）
@@ -211,7 +217,9 @@ mod tests {
 
     #[test]
     fn tag_uid_set_none_when_empty() {
-        let m = [("u1".to_string(), vec!["t1".to_string()])].into_iter().collect();
+        let m = [("u1".to_string(), vec!["t1".to_string()])]
+            .into_iter()
+            .collect();
         assert!(tag_uid_set(&[], &m).is_none());
         let s = tag_uid_set(&["t1".to_string()], &m).unwrap();
         assert!(s.contains("u1"));

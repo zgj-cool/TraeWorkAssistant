@@ -33,7 +33,10 @@ pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
 /// （如 Qoder 原生风控身份解析失败时落 app.log）。
 pub fn app_log_default(msg: &str) {
     if let Ok(appdata) = std::env::var("APPDATA") {
-        app_log(&PathBuf::from(appdata).join(crate::state::DATA_DIR_NAME), msg);
+        app_log(
+            &PathBuf::from(appdata).join(crate::state::DATA_DIR_NAME),
+            msg,
+        );
     }
 }
 
@@ -117,7 +120,10 @@ pub fn ensure_uid_safe(uid: &str) -> Result<(), String> {
         || uid.contains("..")
         || uid == "."
     {
-        return Err(format!("非法账号标识: {}", &uid.chars().take(24).collect::<String>()));
+        return Err(format!(
+            "非法账号标识: {}",
+            &uid.chars().take(24).collect::<String>()
+        ));
     }
     Ok(())
 }
@@ -127,7 +133,9 @@ pub fn now_iso() -> String {
     // DateTime::parse_from_rfc3339 解析恒失败，消费端 credits_fetched_at 恒 None，
     // reserve 过滤与 24h 陈旧判定整体失效（fail-open）。带偏移后 rfc3339 直接可解析；
     // 存量裸串由 parse_ts_loose 二级兜底覆盖。
-    chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+    chrono::Local::now()
+        .format("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
 }
 
 pub fn now_ts() -> String {
@@ -253,7 +261,9 @@ pub fn app_log(data_dir: &Path, msg: &str) {
 // "auth"/"account"：CodeBuddy 桌面端 auth 文件为嵌套结构（token/到期在 .auth.*，
 // 账号信息在 .account.*，实测 2026-09 结构 {account, accounts, allAccounts, auth}），
 // 追加这两个包裹键后 dig() 为原 workbuddy 本地实现的超集，语义安全。
-const ENVELOPE_KEYS: [&str; 7] = ["data", "result", "resp", "response", "info", "auth", "account"];
+const ENVELOPE_KEYS: [&str; 7] = [
+    "data", "result", "resp", "response", "info", "auth", "account",
+];
 const DIG_MAX_DEPTH: usize = 8;
 
 /// 在 `v` 中按顺序查找 keys 中的任一键，返回第一个命中值。
@@ -286,14 +296,13 @@ fn dig_key<'a>(v: &'a serde_json::Value, key: &str, depth: usize) -> Option<&'a 
                 return Some(hit);
             }
             // 沿信封包裹键下钻
-            ENVELOPE_KEYS
-                .iter()
-                .find_map(|wk| map.get(*wk).and_then(|child| dig_key(child, key, depth + 1)))
+            ENVELOPE_KEYS.iter().find_map(|wk| {
+                map.get(*wk)
+                    .and_then(|child| dig_key(child, key, depth + 1))
+            })
         }
         // 列表包裹：同层展开各元素查找
-        serde_json::Value::Array(arr) => arr
-            .iter()
-            .find_map(|item| dig_key(item, key, depth + 1)),
+        serde_json::Value::Array(arr) => arr.iter().find_map(|item| dig_key(item, key, depth + 1)),
         _ => None,
     }
 }
@@ -331,7 +340,9 @@ mod tests {
     fn parse_ts_loose_parses_produced_formats() {
         use chrono::TimeZone;
         // now_iso() 产出串（含偏移）
-        let iso = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string();
+        let iso = chrono::Local::now()
+            .format("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string();
         assert!(parse_ts_loose(&iso).is_some());
         // 历史 now_iso() 裸串（无偏移）
         let bare_iso = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
@@ -344,9 +355,14 @@ mod tests {
         assert_eq!(parse_ts_loose("1791849600000"), Some(1791849600));
         // 东八区裸串：2026-10-13 08:00:00 +08:00 = 2026-10-13T00:00:00Z
         let cn = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
-        let expect = cn.from_local_datetime(
-            &chrono::NaiveDateTime::parse_from_str("2026-10-13 08:00:00", "%Y-%m-%d %H:%M:%S").unwrap(),
-        ).single().unwrap().timestamp();
+        let expect = cn
+            .from_local_datetime(
+                &chrono::NaiveDateTime::parse_from_str("2026-10-13 08:00:00", "%Y-%m-%d %H:%M:%S")
+                    .unwrap(),
+            )
+            .single()
+            .unwrap()
+            .timestamp();
         assert_eq!(parse_ts_loose("2026-10-13 08:00:00"), Some(expect));
         // 非法输入
         assert_eq!(parse_ts_loose(""), None);
@@ -366,8 +382,12 @@ mod tests {
             Some("20101")
         );
         // dig 命中 ResponseMetadata 对象本身 → as_str() 为 None（非字符串）
-        assert!(dig(&v, &["ResponseMetadata", "Error", "Code"]).and_then(|x| x.as_str()).is_none());
-        assert!(dig(&v, &["ResponseMetadata"]).map(|x| x.is_object()).unwrap_or(false));
+        assert!(dig(&v, &["ResponseMetadata", "Error", "Code"])
+            .and_then(|x| x.as_str())
+            .is_none());
+        assert!(dig(&v, &["ResponseMetadata"])
+            .map(|x| x.is_object())
+            .unwrap_or(false));
         // 路径首段不存在时不沿包裹键跳层（严格语义）
         assert!(path(&v, &["Error", "Code"]).is_none());
         // 数字 code 经 path 取值同样可用

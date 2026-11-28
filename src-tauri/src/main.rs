@@ -1,8 +1,9 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod commands;
+mod api_server;
 mod checkin_results;
+mod commands;
 mod device_proxy;
 mod doubao_checkin_results;
 mod events;
@@ -17,7 +18,6 @@ mod store;
 mod switcher;
 mod tasks;
 mod vault;
-mod api_server;
 mod workbuddy_atrest;
 mod workbuddy_cli;
 
@@ -196,7 +196,10 @@ fn reveal_main_window(app: &tauri::AppHandle) -> bool {
 #[tauri::command]
 fn window_logically_maximized(app: tauri::AppHandle) -> bool {
     app.try_state::<MainWindowReveal>()
-        .map(|g| g.logically_maximized.load(std::sync::atomic::Ordering::SeqCst))
+        .map(|g| {
+            g.logically_maximized
+                .load(std::sync::atomic::Ordering::SeqCst)
+        })
         .unwrap_or(false)
 }
 
@@ -359,13 +362,7 @@ fn pick_best_monitor<'a>(
 
 /// 修复后几何纯计算（物理像素 x, y, w, h）：保留用户尺寸并钳制到工作区；
 /// 仅退化时按目标显示器 DPI 重置默认尺寸；nw ≤ mw 保证 clamp 区间合法
-fn repaired_geometry(
-    wx: i32,
-    wy: i32,
-    ww: i32,
-    wh: i32,
-    m: &MonitorGeom,
-) -> (i32, i32, u32, u32) {
+fn repaired_geometry(wx: i32, wy: i32, ww: i32, wh: i32, m: &MonitorGeom) -> (i32, i32, u32, u32) {
     let (nw, nh) = if ww < MIN_SIZE_PX as i32 || wh < MIN_SIZE_PX as i32 {
         (
             ((1180.0 * m.scale) as i32).min(m.w),
@@ -1435,8 +1432,8 @@ document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();",
                 h.server.stop(); // 发送 shutdown 信号；句柄 drop 亦触发退出
             }
             // 应用退出时停止 API 服务
-            let api_state = app_handle
-                .state::<Mutex<Option<commands::api_server::ApiServerRuntime>>>();
+            let api_state =
+                app_handle.state::<Mutex<Option<commands::api_server::ApiServerRuntime>>>();
             let mut ag = api_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mut rt) = ag.take() {
                 let state = app_handle.state::<AppState>();
@@ -1450,7 +1447,10 @@ document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();",
             // 代理从未启动/已正常停止则不触碰，避免误关用户自己的 VPN
             if let Err(e) = commands::proxy::restore_system_proxy_on_exit(proxy_was_running) {
                 if let Some(state) = app_handle.try_state::<AppState>() {
-                    fs_utils::app_log(&state.data_dir, &format!("应用退出：还原系统代理失败(可手动关闭): {e}"));
+                    fs_utils::app_log(
+                        &state.data_dir,
+                        &format!("应用退出：还原系统代理失败(可手动关闭): {e}"),
+                    );
                 }
             }
             // 兜底强制退出（Python 版为独立进程 kill 瞬退、无此问题；Rust 进程内化后，
@@ -1458,7 +1458,10 @@ document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();",
             // 「正在停止进程内代理」后进程挂死，用户重复点关闭 9 次）。上方清理均为
             // 同步快操作且已完成，2 秒后无条件 process::exit 保证必然退出。
             if let Some(state) = app_handle.try_state::<AppState>() {
-                fs_utils::app_log(&state.data_dir, "应用退出：清理完成，2 秒内强制退出（兜底防析构卡死）");
+                fs_utils::app_log(
+                    &state.data_dir,
+                    "应用退出：清理完成，2 秒内强制退出（兜底防析构卡死）",
+                );
             }
             std::thread::spawn(|| {
                 std::thread::sleep(std::time::Duration::from_secs(2));
@@ -1524,17 +1527,29 @@ mod geometry_tests {
     fn repaired_geometry_clamps_into_work_area() {
         let m = mon(0, 0, 1920, 1040);
         // 屏外窗口：仅平移回工作区原点，尺寸原样保留
-        assert_eq!(repaired_geometry(-4000, -3000, 1280, 800, &m), (0, 0, 1280, 800));
+        assert_eq!(
+            repaired_geometry(-4000, -3000, 1280, 800, &m),
+            (0, 0, 1280, 800)
+        );
         // 超大窗口：尺寸钳制到工作区，位置钳到原点（nw == mw 时 clamp 区间收缩为单点，合法）
-        assert_eq!(repaired_geometry(-500, -500, 4000, 3000, &m), (0, 0, 1920, 1040));
+        assert_eq!(
+            repaired_geometry(-500, -500, 4000, 3000, &m),
+            (0, 0, 1920, 1040)
+        );
         // 退化尺寸：1180*1.5=1770 > 1360 → 按工作区钳制；760*1.5=1140 > 768 同理
         let hidpi = MonitorGeom {
             scale: 1.5,
             ..mon(0, 0, 1360, 768)
         };
-        assert_eq!(repaired_geometry(100, 100, 100, 800, &hidpi), (0, 0, 1360, 768));
+        assert_eq!(
+            repaired_geometry(100, 100, 100, 800, &hidpi),
+            (0, 0, 1360, 768)
+        );
         // 未越界窗口不改变位置（保留用户相对摆放）
-        assert_eq!(repaired_geometry(300, 200, 1280, 800, &m), (300, 200, 1280, 800));
+        assert_eq!(
+            repaired_geometry(300, 200, 1280, 800, &m),
+            (300, 200, 1280, 800)
+        );
     }
 
     /// 托盘恢复缩放闪烁：尺寸与隐藏时记录的最大化尺寸一致 → 无需重建；

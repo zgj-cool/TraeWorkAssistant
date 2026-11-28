@@ -30,7 +30,9 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::State;
 
-use super::common::{account_id_of, ide_data_dir, ide_data_dir_candidates, with_pool_mut, QoderAccount};
+use super::common::{
+    account_id_of, ide_data_dir, ide_data_dir_candidates, with_pool_mut, QoderAccount,
+};
 use crate::state::AppState;
 use crate::tasks::qoder_common::{self, QoderCreds};
 use crate::tasks::qoder_device::QoderDeviceProfile;
@@ -111,8 +113,9 @@ fn read_vscdb_key(vscdb: &Path, key: &str) -> Result<Option<String>, String> {
     } else {
         ""
     };
-    let conn = rusqlite::Connection::open_with_flags(vscdb, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("state.vscdb 打开失败（可能被 IDE 占用{wal_hint}）: {e}"))?;
+    let conn =
+        rusqlite::Connection::open_with_flags(vscdb, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("state.vscdb 打开失败（可能被 IDE 占用{wal_hint}）: {e}"))?;
     conn.busy_timeout(std::time::Duration::from_millis(1500))
         .map_err(|e| format!("state.vscdb busy_timeout 设置失败: {e}"))?;
     let mut stmt = conn
@@ -133,9 +136,9 @@ fn read_vscdb_key(vscdb: &Path, key: &str) -> Result<Option<String>, String> {
         .map_err(|e| format!("state.vscdb 键值类型读取失败: {e}"))?;
     match val {
         rusqlite::types::Value::Text(s) => Ok(Some(s)),
-        rusqlite::types::Value::Blob(b) => {
-            String::from_utf8(b).map(Some).map_err(|e| format!("state.vscdb BLOB 非 UTF-8: {e}"))
-        }
+        rusqlite::types::Value::Blob(b) => String::from_utf8(b)
+            .map(Some)
+            .map_err(|e| format!("state.vscdb BLOB 非 UTF-8: {e}")),
         _ => Ok(None),
     }
 }
@@ -178,15 +181,24 @@ pub struct IdeLogin {
 #[cfg(windows)]
 fn expire_ms_of(v: &serde_json::Value) -> Option<i64> {
     let raw = v.get("expireTime")?;
-    let ts = raw.as_i64().or_else(|| raw.as_str()?.trim().parse::<i64>().ok())?;
-    Some(if ts >= 1_000_000_000_000 { ts } else { ts * 1000 })
+    let ts = raw
+        .as_i64()
+        .or_else(|| raw.as_str()?.trim().parse::<i64>().ok())?;
+    Some(if ts >= 1_000_000_000_000 {
+        ts
+    } else {
+        ts * 1000
+    })
 }
 
 /// 读 IDE 存储当前登录态（未登录/解密失败 → Err，描述脱敏不含凭证）
 #[cfg(windows)]
 pub fn scan_ide_login(data_dir: &Path) -> Result<IdeLogin, String> {
     let key = ide_aes_key(data_dir)?;
-    let vscdb = data_dir.join("User").join("globalStorage").join("state.vscdb");
+    let vscdb = data_dir
+        .join("User")
+        .join("globalStorage")
+        .join("state.vscdb");
     let raw = read_vscdb_key(&vscdb, KEY_USER_INFO)?
         .ok_or("state.vscdb 无登录态（可能未登录或已清除）")?;
     let bytes = parse_buffer(&raw).ok_or("登录态键值形态不识别")?;
@@ -380,7 +392,9 @@ pub fn qoder_ide_scan(
         if let Some(acc) = fingerprint_aligned {
             crate::fs_utils::app_log(
                 &state.data_dir,
-                &format!("Qoder IDE 扫描：账号 {acc} 设备指纹已对齐本机真实指纹（issue #119 C 项）"),
+                &format!(
+                    "Qoder IDE 扫描：账号 {acc} 设备指纹已对齐本机真实指纹（issue #119 C 项）"
+                ),
             );
         }
         // 凭证入 token store（save_token_store 非空字段 merge，不抹掉存量字段）
@@ -407,7 +421,10 @@ pub fn qoder_ide_scan(
         }
         // 审查修复：落库失败时不再写「已导入」成功日志（误导排查），改为告警措辞
         if reason.is_empty() {
-            crate::fs_utils::app_log(&state.data_dir, &format!("Qoder IDE 存储账号已发现并导入: {effective_id}"));
+            crate::fs_utils::app_log(
+                &state.data_dir,
+                &format!("Qoder IDE 存储账号已发现并导入: {effective_id}"),
+            );
         } else {
             crate::fs_utils::app_log(
                 &state.data_dir,
@@ -462,7 +479,10 @@ mod tests {
         assert_eq!(decrypt_v10(&enc, &key).unwrap(), "{\"id\":\"u1\"}");
         assert!(decrypt_v10(&enc, &[8u8; 32]).is_none(), "错误密钥必须失败");
         assert!(decrypt_v10(b"v10", &key).is_none());
-        assert!(decrypt_v10(b"DPx0\x01\x02", &key).is_none(), "非 v10 前缀拒绝");
+        assert!(
+            decrypt_v10(b"DPx0\x01\x02", &key).is_none(),
+            "非 v10 前缀拒绝"
+        );
     }
 
     #[test]
@@ -508,7 +528,8 @@ mod tests {
 
     #[test]
     fn expire_time_字符串与数字形态兼容() {
-        let v: serde_json::Value = serde_json::from_str(r#"{"expireTime":"1791673619906"}"#).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(r#"{"expireTime":"1791673619906"}"#).unwrap();
         assert_eq!(expire_ms_of(&v), Some(1_791_673_619_906));
         let v: serde_json::Value = serde_json::from_str(r#"{"expireTime":1791673619906}"#).unwrap();
         assert_eq!(expire_ms_of(&v), Some(1_791_673_619_906));
@@ -598,7 +619,11 @@ mod tests {
             blob
         };
         std::fs::write(data_dir.join("auth.v1.dat"), &enc_broken).unwrap();
-        assert_eq!(scan_work_login_uid(&data_dir), None, "无 user.id 应返回 None");
+        assert_eq!(
+            scan_work_login_uid(&data_dir),
+            None,
+            "无 user.id 应返回 None"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -640,7 +665,10 @@ mod tests {
         // 64-hex（VS Code fork sha256 形态）→ 接受
         let mid64 = "f".repeat(64);
         std::fs::write(base.join("machineid"), &mid64).unwrap();
-        assert_eq!(capture_local_machine_id(&base).as_deref(), Some(mid64.as_str()));
+        assert_eq!(
+            capture_local_machine_id(&base).as_deref(),
+            Some(mid64.as_str())
+        );
 
         // trim 容忍首尾空白
         std::fs::write(base.join("machineid"), format!("  {mid32}\n")).unwrap();

@@ -53,10 +53,13 @@ pub fn capture_from_local(state: &AppState) -> Result<serde_json::Value, String>
     for app_dir in trae_app_dirs() {
         match capture_from_app_dir(&ctx, &app_dir) {
             Ok(n) => total += n,
-            Err(e) => ctx.log.log(&format!("[local] 目录 {} 捕获失败: {e}", app_dir.display())),
+            Err(e) => ctx
+                .log
+                .log(&format!("[local] 目录 {} 捕获失败: {e}", app_dir.display())),
         }
     }
-    ctx.log.log(&format!("[local] 本地捕获完成，新增/更新 {total} 个账号"));
+    ctx.log
+        .log(&format!("[local] 本地捕获完成，新增/更新 {total} 个账号"));
     Ok(serde_json::json!({ "ok": true, "captured": total }))
 }
 
@@ -101,10 +104,14 @@ fn decrypt_cookie(enc: &[u8], key: Option<&[u8]>) -> Option<String> {
         }
         let key = key?;
         let cipher = Aes256Gcm::new_from_slice(key).ok()?;
-        let plain = cipher.decrypt(Nonce::from_slice(&enc[3..15]), &enc[15..]).ok()?;
+        let plain = cipher
+            .decrypt(Nonce::from_slice(&enc[3..15]), &enc[15..])
+            .ok()?;
         return Some(String::from_utf8_lossy(&plain).to_string());
     }
-    crate::vault::dpapi::unprotect(enc).ok().map(|v| String::from_utf8_lossy(&v).to_string())
+    crate::vault::dpapi::unprotect(enc)
+        .ok()
+        .map(|v| String::from_utf8_lossy(&v).to_string())
 }
 
 /// 从一段文本里找 Cloud-IDE-JWT（对齐 Python `_find_cloud_ide_jwt`）：
@@ -124,8 +131,9 @@ fn find_cloud_ide_jwt(blob: &str) -> Option<String> {
     if let Some(caps) = prefix.captures(blob) {
         return valid_cloud_ide_jwt(&caps[1]);
     }
-    let jwt = JWT_RE
-        .get_or_init(|| regex::Regex::new(r"[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+").expect("jwt regex"));
+    let jwt = JWT_RE.get_or_init(|| {
+        regex::Regex::new(r"[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+").expect("jwt regex")
+    });
     for m in jwt.find_iter(blob) {
         if let Some(v) = valid_cloud_ide_jwt(m.as_str()) {
             return Some(v);
@@ -139,7 +147,8 @@ fn find_cloud_ide_jwt(blob: &str) -> Option<String> {
 #[cfg(windows)]
 fn capture_from_app_dir(ctx: &ProxyCtx, app_dir: &Path) -> Result<usize, String> {
     let mut found = 0usize;
-    ctx.log.log(&format!("[local] TRAE 数据目录: {}", app_dir.display()));
+    ctx.log
+        .log(&format!("[local] TRAE 数据目录: {}", app_dir.display()));
     if !app_dir.is_dir() {
         ctx.log.log("[local] 目录不存在，跳过");
         return Ok(0);
@@ -147,14 +156,18 @@ fn capture_from_app_dir(ctx: &ProxyCtx, app_dir: &Path) -> Result<usize, String>
     let key = match chrome_aes_key(app_dir) {
         Ok(k) => Some(k),
         Err(e) => {
-            ctx.log.log(&format!("[local] 未取得 AES 密钥({e})；将仅扫描明文值"));
+            ctx.log
+                .log(&format!("[local] 未取得 AES 密钥({e})；将仅扫描明文值"));
             None
         }
     };
 
     // 1) Cookies 数据库：主分区 + trae-webview 分区
     let mut dbs = vec![app_dir.join("Network").join("Cookies")];
-    let tw = app_dir.join("Partitions").join("trae-webview").join("Cookies");
+    let tw = app_dir
+        .join("Partitions")
+        .join("trae-webview")
+        .join("Cookies");
     if tw.exists() {
         dbs.push(tw);
     }
@@ -164,14 +177,20 @@ fn capture_from_app_dir(ctx: &ProxyCtx, app_dir: &Path) -> Result<usize, String>
         }
         match scan_cookies_db(ctx, &db, key.as_deref()) {
             Ok(n) => found += n,
-            Err(e) => ctx.log.log(&format!("[local] 读取 Cookies 失败 {}: {e}", db.display())),
+            Err(e) => ctx
+                .log
+                .log(&format!("[local] 读取 Cookies 失败 {}: {e}", db.display())),
         }
     }
 
     // 2) Local Storage leveldb 明文兜底扫描
     for ls in [
         app_dir.join("Local Storage").join("leveldb"),
-        app_dir.join("Partitions").join("trae-webview").join("Local Storage").join("leveldb"),
+        app_dir
+            .join("Partitions")
+            .join("trae-webview")
+            .join("Local Storage")
+            .join("leveldb"),
     ] {
         if !ls.is_dir() {
             continue;
@@ -238,8 +257,12 @@ fn scan_cookies_db(ctx: &ProxyCtx, db: &Path, key: Option<&[u8]>) -> Result<usiz
                     blob = d;
                 }
             }
-            let Some(hit) = find_cloud_ide_jwt(&blob) else { continue };
-            let Some(uid) = extract_user_id(&hit) else { continue };
+            let Some(hit) = find_cloud_ide_jwt(&blob) else {
+                continue;
+            };
+            let Some(uid) = extract_user_id(&hit) else {
+                continue;
+            };
             let status = update_account_jwt(ctx, &uid, &hit);
             ctx.log.log(&format!(
                 "[local] 命中 Cookies host={host} name={name} -> {status}"
@@ -262,19 +285,26 @@ fn scan_leveldb_dir(ctx: &ProxyCtx, ls: &Path) -> usize {
         regex::bytes::Regex::new(r"Cloud-IDE-JWT [A-Za-z0-9_\-\.=]+").expect("leveldb jwt regex")
     });
     let mut found = 0usize;
-    let Ok(entries) = std::fs::read_dir(ls) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(ls) else {
+        return 0;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if !(name.ends_with(".ldb") || name.ends_with(".log")) {
             continue;
         }
-        let Ok(data) = std::fs::read(entry.path()) else { continue };
+        let Ok(data) = std::fs::read(entry.path()) else {
+            continue;
+        };
         for m in re.find_iter(&data) {
             let hit = String::from_utf8_lossy(m.as_bytes()).to_string();
-            let Some(uid) = extract_user_id(&hit) else { continue };
+            let Some(uid) = extract_user_id(&hit) else {
+                continue;
+            };
             let status = update_account_jwt(ctx, &uid, &hit);
-            ctx.log.log(&format!("[local] 命中 leveldb {name} -> {status}"));
+            ctx.log
+                .log(&format!("[local] 命中 leveldb {name} -> {status}"));
             found += 1;
         }
     }

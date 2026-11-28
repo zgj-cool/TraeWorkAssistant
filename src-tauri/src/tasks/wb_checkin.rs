@@ -21,8 +21,8 @@ use serde_json::{json, Map, Value};
 use crate::fs_utils;
 use crate::state::AppState;
 
-use super::{http_agent, http_agent_with_proxy};
 use super::wb_common::{self, Creds};
+use super::{http_agent, http_agent_with_proxy};
 
 /// 盲盒抽取循环上限（防接口异常时死循环；正常 balance 会归零）
 const LOTTERY_MAX_DRAWS: usize = 20;
@@ -132,7 +132,11 @@ impl Urls {
     /// 备用域名端点表（§2.2 域名双探测）：主域名网络不可达时切换重试一次
     fn alt(&self) -> Urls {
         let bases = wb_common::billing_bases("");
-        let alt = if bases[0] == self.base { bases[1] } else { bases[0] };
+        let alt = if bases[0] == self.base {
+            bases[1]
+        } else {
+            bases[0]
+        };
         urls_for(alt)
     }
 }
@@ -166,7 +170,9 @@ fn py_truthy(v: Option<&Value>) -> bool {
 /// 修复前端「连签 [object Object] 天」展示）
 fn scalar_of(v: &Value) -> Option<f64> {
     if let Some(m) = v.as_object() {
-        for k in ["current", "days", "count", "value", "num", "total", "streak", "energy"] {
+        for k in [
+            "current", "days", "count", "value", "num", "total", "streak", "energy",
+        ] {
             if let Some(x) = m.get(k) {
                 if !x.is_null() {
                     return scalar_of(x);
@@ -222,9 +228,20 @@ fn deep_reward_dig(v: &Value, depth: usize) -> Option<f64> {
         Value::Object(m) => {
             for (k, val) in m {
                 let kl = k.to_ascii_lowercase();
-                let looks_reward = ["reward", "bonus", "earned", "add_integral", "add_credits", "addcredit", "integral_add", "gain", "obtain", "prize"]
-                    .iter()
-                    .any(|s| kl.contains(s));
+                let looks_reward = [
+                    "reward",
+                    "bonus",
+                    "earned",
+                    "add_integral",
+                    "add_credits",
+                    "addcredit",
+                    "integral_add",
+                    "gain",
+                    "obtain",
+                    "prize",
+                ]
+                .iter()
+                .any(|s| kl.contains(s));
                 if looks_reward {
                     if let Some(n) = num_or_none(Some(val)) {
                         return Some(n);
@@ -279,12 +296,17 @@ fn deep_balance_dig(v: &Value, depth: usize) -> Option<f64> {
 
 /// 奖励数额一律以接口返回为准，不硬编码（F-17 红线）；无奖励回退 raw 摘要
 fn reward_text(body: Option<&Value>, raw: &str) -> String {
-    let r = body.and_then(|b| fs_utils::dig(b, &["reward", "credits", "points", "amount", "value"]));
+    let r =
+        body.and_then(|b| fs_utils::dig(b, &["reward", "credits", "points", "amount", "value"]));
     match r {
         Some(v) if !v.is_null() => format!("+{v}"),
         _ => {
             let t: String = raw.chars().take(60).collect();
-            if t.is_empty() { "ok".to_string() } else { t }
+            if t.is_empty() {
+                "ok".to_string()
+            } else {
+                t
+            }
         }
     }
 }
@@ -320,7 +342,15 @@ fn checkin_status(
         }
         if status == 200 {
             if let Some(b) = body.filter(|b| b.is_object()) {
-                let mut v = fs_utils::dig(&b, &["today_checked_in", "todayCheckedIn", "checked_in", "checkedIn"]);
+                let mut v = fs_utils::dig(
+                    &b,
+                    &[
+                        "today_checked_in",
+                        "todayCheckedIn",
+                        "checked_in",
+                        "checkedIn",
+                    ],
+                );
                 if v.is_none() {
                     // 部分响应以 0/1 表达
                     v = fs_utils::dig(&b, &["checked", "is_checked"]);
@@ -346,7 +376,14 @@ fn checkin_do(
     agent: &ureq::Agent,
     headers: &[(String, String)],
     urls: &Urls,
-) -> (String, String, Option<f64>, bool, Option<f64>, Option<String>) {
+) -> (
+    String,
+    String,
+    Option<f64>,
+    bool,
+    Option<f64>,
+    Option<String>,
+) {
     let (mut status, mut body, mut raw) =
         wb_common::post_json_raw(agent, &urls.checkin_do, headers, &json!({}));
     if status == 0 {
@@ -360,20 +397,38 @@ fn checkin_do(
         }
     }
     if status == 401 {
-        return ("auth".into(), "登录态失效（401）".into(), None, false, None, None);
+        return (
+            "auth".into(),
+            "登录态失效（401）".into(),
+            None,
+            false,
+            None,
+            None,
+        );
     }
     let code: Option<i64> = body
         .as_ref()
         .and_then(|b| b.get("code"))
         .and_then(Value::as_i64)
-        .or_else(|| body.as_ref().and_then(|b| fs_utils::dig(b, &["code"])).and_then(Value::as_i64));
+        .or_else(|| {
+            body.as_ref()
+                .and_then(|b| fs_utils::dig(b, &["code"]))
+                .and_then(Value::as_i64)
+        });
     let message = body
         .as_ref()
         .and_then(|b| fs_utils::dig(b, &["message", "msg"]))
         .map(|v| s_of(Some(v)));
     if status == 0 {
         let head: String = raw.chars().take(120).collect();
-        return ("fail".into(), format!("网络不可达: {head}"), None, false, None, None);
+        return (
+            "fail".into(),
+            format!("网络不可达: {head}"),
+            None,
+            false,
+            None,
+            None,
+        );
     }
     if (200..=201).contains(&status) || code.is_some_and(|c| c == 0 || c == 200) {
         // 奖励数额以接口返回为准，不硬编码（F-17）；精确键未命中走递归深挖，
@@ -385,8 +440,18 @@ fn checkin_do(
             num_or_none(fs_utils::dig(
                 b,
                 &[
-                    "reward", "credits", "credit", "points", "amount", "integral", "score",
-                    "bonus", "reward_amount", "add_integral", "addCredits", "earned",
+                    "reward",
+                    "credits",
+                    "credit",
+                    "points",
+                    "amount",
+                    "integral",
+                    "score",
+                    "bonus",
+                    "reward_amount",
+                    "add_integral",
+                    "addCredits",
+                    "earned",
                 ],
             ))
             .or_else(|| deep_reward_dig(b, 0))
@@ -407,24 +472,47 @@ fn checkin_do(
         } else {
             None
         };
-        return ("success".into(), "签到成功".into(), reward, delayed, checkin_streak, dbg_keys);
+        return (
+            "success".into(),
+            "签到成功".into(),
+            reward,
+            delayed,
+            checkin_streak,
+            dbg_keys,
+        );
     }
     // 已签容错（F-15）：code:10001 / message 含「已签到」/「repeat」
     let msg_low = message.as_deref().unwrap_or("").to_ascii_lowercase();
     if code == Some(10001)
-        || ["已签到", "repeat", "already"].iter().any(|k| msg_low.contains(k))
+        || ["已签到", "repeat", "already"]
+            .iter()
+            .any(|k| msg_low.contains(k))
     {
         // already 响应同样可能带 streak_days（post-checkin 口径）
         let checkin_streak = body.as_ref().and_then(|b| streak_days_from(b));
-        return ("already".into(), "今日已签到".into(), None, false, checkin_streak, None);
+        return (
+            "already".into(),
+            "今日已签到".into(),
+            None,
+            false,
+            checkin_streak,
+            None,
+        );
     }
     let head: String = raw.chars().take(120).collect();
-    let shown = message
-        .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| if head.is_empty() { format!("HTTP {status}") } else { head });
+    let shown = message.filter(|m| !m.is_empty()).unwrap_or_else(|| {
+        if head.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            head
+        }
+    });
     (
         "fail".into(),
-        format!("{shown}（code={}）", code.map(|c| c.to_string()).unwrap_or_else(|| "None".into())),
+        format!(
+            "{shown}（code={}）",
+            code.map(|c| c.to_string()).unwrap_or_else(|| "None".into())
+        ),
         None,
         false,
         None,
@@ -440,7 +528,11 @@ fn collect_key_paths(v: &Value, prefix: &str, depth: usize, out: &mut Vec<String
     match v {
         Value::Object(m) => {
             for (k, val) in m {
-                let p = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let p = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 out.push(p.clone());
                 collect_key_paths(val, &p, depth + 1, out);
             }
@@ -458,7 +550,8 @@ fn collect_key_paths(v: &Value, prefix: &str, depth: usize, out: &mut Vec<String
 /// 网络失败/解析失败返回 None——仅用于签到获得积分差值兜底，不阻塞签到。
 fn fetch_balance(agent: &ureq::Agent, headers: &[(String, String)], base: &str) -> Option<f64> {
     let path = "/billing/meter/get-user-resource-summary";
-    let (mut status, mut body) = wb_common::post_json(agent, &format!("{base}{path}"), headers, &json!({}));
+    let (mut status, mut body) =
+        wb_common::post_json(agent, &format!("{base}{path}"), headers, &json!({}));
     if status == 0 {
         let alt = if base == wb_common::BILLING_BASE_CN {
             wb_common::BILLING_BASE_GLOBAL
@@ -632,7 +725,8 @@ fn try_backfill_pending(
     let mut results: Value =
         crate::store::docs::wb_checkin_results_load(&crate::store::db(&state.data_dir));
     let diff = backfill_pending_reward(state, aid, agent, headers, base, &mut results)?;
-    let _ = crate::store::docs::wb_checkin_results_save(&crate::store::db(&state.data_dir), &results);
+    let _ =
+        crate::store::docs::wb_checkin_results_save(&crate::store::db(&state.data_dir), &results);
     Some(diff)
 }
 
@@ -653,8 +747,7 @@ fn backfill_pending_reward(
     let idx = recs.iter().rposition(|r| {
         r.get("reward_pending").and_then(Value::as_bool) == Some(true)
             && r.get("user_id").and_then(Value::as_str) == Some(aid)
-            && r
-                .get("date")
+            && r.get("date")
                 .and_then(Value::as_str)
                 .is_some_and(|d| d < today.as_str())
     })?;
@@ -675,10 +768,17 @@ fn backfill_pending_reward(
 // ── 签到主流程 ─────────────────────────────────────────────────────────────
 
 /// 处理单账号签到（含 401 刷新一次重试）。返回 account 事件（不含 index）
-fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &CheckinOpts) -> Value {
+fn process_account(
+    state: &AppState,
+    agent: &ureq::Agent,
+    acct: &Value,
+    opts: &CheckinOpts,
+) -> Value {
     let aid = s_of(acct.get("id"));
     let name = first_str(&[
-        acct.get("nickname").and_then(Value::as_str).map(str::to_string),
+        acct.get("nickname")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         Some(s_of(acct.get("uid")).chars().take(8).collect()),
         Some(aid.clone()),
     ]);
@@ -725,7 +825,8 @@ fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &C
     if kind == "auth" {
         // 401：刷新一次仅重试失败分支（禁止二次刷新，F-09）。
         // H-1：加锁刷新 + 二次检查（他人已刷新落库直接复用）+ 内部落库
-        let (new, fail_reason, fail_detail) = wb_common::refresh_token_once_locked(state, agent, &aid, &creds);
+        let (new, fail_reason, fail_detail) =
+            wb_common::refresh_token_once_locked(state, agent, &aid, &creds);
         match new {
             Some(new) => {
                 sync_pool_expiry(state, &aid, &new);
@@ -755,13 +856,17 @@ fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &C
                 // 健康账号一次网络抖动即当日停摆
                 let auth_dead = matches!(
                     fail_reason,
-                    Some(wb_common::RefreshFail::Auth) | Some(wb_common::RefreshFail::NoRefreshToken)
+                    Some(wb_common::RefreshFail::Auth)
+                        | Some(wb_common::RefreshFail::NoRefreshToken)
                 );
                 if auth_dead {
                     // issue #118：透传上游 error/error_description，便于区分会话失效与账号封禁
                     let mut reason = format!("签到 refresh 失败: {message}");
                     if let Some(d) = fail_detail.as_deref() {
-                        reason.push_str(&format!("；上游: {d}（{}）", wb_common::refresh_fail_hint(d)));
+                        reason.push_str(&format!(
+                            "；上游: {d}（{}）",
+                            wb_common::refresh_fail_hint(d)
+                        ));
                     }
                     wb_common::mark_needs_relogin(state, &aid, &reason);
                 }
@@ -793,8 +898,8 @@ fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &C
     // 仅差值>0 才采信（防并发扣减/查询时点差造成负值误报）。
     // 两级数据源都尝试：①billing meter（通用积分）②WB credits（WorkBuddy 积分）
     let mut balance_shrunk = false; // 差值兜底期间检测到余额下降（并发扣减），用于诊断区分「无奖励」与「未能核实」
-    // delayed（credit_delayed 次日到账）时跳过当场差值兜底：余额未变差值恒 0，
-    // 白打两次余额查询（issue #180）
+                                    // delayed（credit_delayed 次日到账）时跳过当场差值兜底：余额未变差值恒 0，
+                                    // 白打两次余额查询（issue #180）
     if kind == "success" && reward.is_none() && !delayed {
         if let Some(pre) = pre_balance {
             if let Some(post) = fetch_balance(agent, &headers, base) {
@@ -827,7 +932,8 @@ fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &C
     //（审查 P1-3：结果表为纯 append，同日同账号可能多条——取当日 success 记录中的
     // 最大 reward，防早前无奖励记录遮蔽后来的有效记录）
     if status_txt == "already" && reward.is_none() {
-        let results: Value = crate::store::docs::wb_checkin_results_load(&crate::store::db(&state.data_dir));
+        let results: Value =
+            crate::store::docs::wb_checkin_results_load(&crate::store::db(&state.data_dir));
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         reward = results
             .get("results")
@@ -840,10 +946,12 @@ fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &C
                             && r.get("status").and_then(Value::as_str) == Some("success")
                     })
                     .filter_map(|r| r.get("reward").and_then(Value::as_f64))
-                    .fold(None::<f64>, |acc, v| Some(match acc {
-                        Some(a) if a >= v => a,
-                        _ => v,
-                    }))
+                    .fold(None::<f64>, |acc, v| {
+                        Some(match acc {
+                            Some(a) if a >= v => a,
+                            _ => v,
+                        })
+                    })
             });
     }
     // T+1 待入账回填（issue #180）：此前 credit_delayed 的记录积分次日才到账，
@@ -895,17 +1003,28 @@ fn process_account(state: &AppState, agent: &ureq::Agent, acct: &Value, opts: &C
         }
     }
     if kind == "success" && note == "refreshed" {
-        ev["message"] = json!(format!("{}（凭证已续期）", ev["message"].as_str().unwrap_or("")));
+        ev["message"] = json!(format!(
+            "{}（凭证已续期）",
+            ev["message"].as_str().unwrap_or("")
+        ));
     }
     if !backfilled_msg.is_empty() {
-        ev["message"] = json!(format!("{}{}", ev["message"].as_str().unwrap_or(""), backfilled_msg));
+        ev["message"] = json!(format!(
+            "{}{}",
+            ev["message"].as_str().unwrap_or(""),
+            backfilled_msg
+        ));
     }
     ev
 }
 
 /// 签到整轮：逐账号串行处理，事件经 emit 回调逐条输出（NDJSON 管线复用）。
 /// 返回 done 事件（ok/already/failed 计数），供启动补签/托盘静默路径直接消费。
-pub fn run_checkin_round(state: &AppState, opts: &CheckinOpts, emit: &mut dyn FnMut(&Value)) -> Value {
+pub fn run_checkin_round(
+    state: &AppState,
+    opts: &CheckinOpts,
+    emit: &mut dyn FnMut(&Value),
+) -> Value {
     let agent = http_agent(30);
     let pool: Value = crate::store::docs::wb_pool_load(&crate::store::db(&state.data_dir));
     let mut accounts: Vec<Value> = pool
@@ -927,7 +1046,11 @@ pub fn run_checkin_round(state: &AppState, opts: &CheckinOpts, emit: &mut dyn Fn
             std::thread::sleep(std::time::Duration::from_secs(jittered_gap_secs(gap_secs)));
         }
         // P4 防风控：账号配置了独立代理则单独构建 agent（出口隔离），否则共用直连 agent
-        let proxy_url = acct.get("proxy_url").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let proxy_url = acct
+            .get("proxy_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let acct_agent = proxy_url.map(|p| http_agent_with_proxy(30, Some(p)));
         let agent = acct_agent.as_ref().unwrap_or(&agent);
         // 单账号失败不中断整轮（python try/except 语义；Rust 直调无异常路径）
@@ -950,7 +1073,13 @@ pub fn run_checkin_round(state: &AppState, opts: &CheckinOpts, emit: &mut dyn Fn
 
 /// 401 刷新一次重试封装（对齐 python with_retry）：f 以 headers 为参，
 /// 返回 (kind, msg)；kind=auth 时刷新凭证后重试一次。
-fn with_retry<F>(state: &AppState, agent: &ureq::Agent, acct_id: &str, creds: &Creds, f: F) -> (String, String)
+fn with_retry<F>(
+    state: &AppState,
+    agent: &ureq::Agent,
+    acct_id: &str,
+    creds: &Creds,
+    f: F,
+) -> (String, String)
 where
     F: Fn(&[(String, String)]) -> (String, String),
 {
@@ -958,7 +1087,8 @@ where
     let (kind, msg) = f(&headers);
     if kind == "auth" {
         // H-1：加锁刷新 + 二次检查 + 内部落库（原 refresh_token_once_ex + 手工 save）
-        let (new, fail_reason, fail_detail) = wb_common::refresh_token_once_locked(state, agent, acct_id, creds);
+        let (new, fail_reason, fail_detail) =
+            wb_common::refresh_token_once_locked(state, agent, acct_id, creds);
         if let Some(new) = new {
             sync_pool_expiry(state, acct_id, &new);
             let h2 = wb_common::build_auth_headers(&new, false);
@@ -986,7 +1116,10 @@ where
             // issue #118：透传上游错误细节，便于区分会话失效与账号封禁
             let mut reason = format!("refresh 失败: {msg}");
             if let Some(d) = fail_detail.as_deref() {
-                reason.push_str(&format!("；上游: {d}（{}）", wb_common::refresh_fail_hint(d)));
+                reason.push_str(&format!(
+                    "；上游: {d}（{}）",
+                    wb_common::refresh_fail_hint(d)
+                ));
             }
             wb_common::mark_needs_relogin(state, acct_id, &reason);
             let msg_fail = match fail_detail.as_deref() {
@@ -1094,7 +1227,11 @@ fn classify_travel(b: &Value, data_state: &str) -> TravelState {
         _ => {}
     }
     // ② 上游兜底推断（state 缺失或值不在白名单内）
-    if py_truthy(deep_travel_dig(b, &["arrived", "is_arrived", "has_arrived"], 0)) {
+    if py_truthy(deep_travel_dig(
+        b,
+        &["arrived", "is_arrived", "has_arrived"],
+        0,
+    )) {
         return TravelState::Arrived;
     }
     // 行程标识须为「有值」：null 字段（空闲常见形状 {"record_id":null}）不算
@@ -1157,7 +1294,9 @@ fn buddy_missing(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls)
     match buddy {
         None => true,
         Some(Value::Null) => true,
-        Some(Value::Object(m)) => m.is_empty() || (!m.contains_key("id") && !m.contains_key("buddy_id")),
+        Some(Value::Object(m)) => {
+            m.is_empty() || (!m.contains_key("id") && !m.contains_key("buddy_id"))
+        }
         Some(Value::String(s)) => s.trim().is_empty() || s.trim() == "null",
         _ => false,
     }
@@ -1174,9 +1313,10 @@ fn travel_location_id(agent: &ureq::Agent, headers: &[(String, String)], urls: &
         .map(|a| a.as_slice())
         .unwrap_or(&[]);
     for item in candidates {
-        if let Some(id) = fs_utils::dig(item, &["id", "location_id"])
-            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse::<u64>().ok()))
-        {
+        if let Some(id) = fs_utils::dig(item, &["id", "location_id"]).and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str()?.trim().parse::<u64>().ok())
+        }) {
             if (1..=4).contains(&id) {
                 return id as u32;
             }
@@ -1234,7 +1374,11 @@ fn growth_travel(
             .as_ref()
             .map(|v| format!("记录 {}", value_display(v)))
             .unwrap_or_default();
-        let extra = if rid.is_empty() { dest } else { format!("{dest}，{rid}") };
+        let extra = if rid.is_empty() {
+            dest
+        } else {
+            format!("{dest}，{rid}")
+        };
         return ("skip".into(), format!("旅行在途{extra}，等待到站"));
     }
 
@@ -1246,7 +1390,8 @@ fn growth_travel(
             Some(rid) => json!({ "record_id": rid }),
             None => json!({}),
         };
-        let (st, b1, r1) = wb_common::post_json_raw(agent, &urls.travel_claim, headers, &claim_body);
+        let (st, b1, r1) =
+            wb_common::post_json_raw(agent, &urls.travel_claim, headers, &claim_body);
         if st == 401 {
             return ("auth".into(), "登录态失效（401，旅行领奖）".into());
         }
@@ -1271,13 +1416,21 @@ fn growth_travel(
 
     // 无猫先领养：同意协议 → first（门槛未完成时当日静默跳过）
     if buddy_missing(agent, headers, urls) {
-        let _ = wb_common::post_json_raw(agent, &urls.buddy_agreement, headers, &json!({"agree": true}));
+        let _ = wb_common::post_json_raw(
+            agent,
+            &urls.buddy_agreement,
+            headers,
+            &json!({"agree": true}),
+        );
         let (st, _b, r) = wb_common::post_json_raw(agent, &urls.buddy_first, headers, &json!({}));
         if st == 401 {
             return ("auth".into(), "登录态失效（401，领养 Buddy）".into());
         }
         if st == 400 && r.contains("first_buddy task not completed yet") {
-            return ("skip".into(), "领养门槛未达标（first_buddy 任务未完成），今日不重试".to_string());
+            return (
+                "skip".into(),
+                "领养门槛未达标（first_buddy 任务未完成），今日不重试".to_string(),
+            );
         }
         if (200..=201).contains(&st) {
             did_something = true;
@@ -1317,8 +1470,12 @@ fn growth_travel(
             notes.push("今日已派出，等待次日 00:00 重置".into());
         } else {
             let loc = travel_location_id(agent, headers, urls);
-            let (st, _b, _r) =
-                wb_common::post_json_raw(agent, &urls.travel_depart, headers, &json!({"location_id": loc}));
+            let (st, _b, _r) = wb_common::post_json_raw(
+                agent,
+                &urls.travel_depart,
+                headers,
+                &json!({"location_id": loc}),
+            );
             if st == 401 {
                 return ("auth".into(), "登录态失效（401，派出旅行）".into());
             }
@@ -1367,7 +1524,11 @@ fn lottery_client_token(seq: usize) -> String {
 /// 盲盒：lottery/summary(chances) → draw 循环（上限 20）。
 /// 实测端点是活动域 `/activity/growth/lottery/{summary,draw}`（无 /v2），
 /// draw 必须带 `client_token` 幂等令牌，空 body 会被上游静默拒绝。
-fn growth_lottery(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) -> (String, String) {
+fn growth_lottery(
+    agent: &ureq::Agent,
+    headers: &[(String, String)],
+    urls: &Urls,
+) -> (String, String) {
     let (status, body, raw) = wb_common::get_json(agent, &urls.lottery_summary, headers);
     if status == 401 {
         return ("auth".into(), "登录态失效（401）".into());
@@ -1388,11 +1549,12 @@ fn growth_lottery(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls
     {
         return ("skip".into(), "抽奖模块未开启".into());
     }
-    let balance = fs_utils::dig(b, &["chances", "balance", "count", "remain"]).and_then(|v| match v {
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
-        Value::String(s) => s.trim().parse::<i64>().ok(),
-        _ => None,
-    });
+    let balance =
+        fs_utils::dig(b, &["chances", "balance", "count", "remain"]).and_then(|v| match v {
+            Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
+            Value::String(s) => s.trim().parse::<i64>().ok(),
+            _ => None,
+        });
     let Some(balance) = balance.filter(|n| *n > 0) else {
         return ("skip".into(), "无可用次数".into());
     };
@@ -1420,7 +1582,10 @@ fn growth_lottery(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls
         let prize = b
             .as_ref()
             .and_then(|bb| fs_utils::dig(bb, &["prize", "reward", "name"]))
-            .or_else(|| b.as_ref().and_then(|bb| fs_utils::dig(bb, &["credit", "credits", "points", "amount"])));
+            .or_else(|| {
+                b.as_ref()
+                    .and_then(|bb| fs_utils::dig(bb, &["credit", "credits", "points", "amount"]))
+            });
         if let Some(rw) = prize.filter(|v| !v.is_null()) {
             rewards.push(value_display(rw));
         }
@@ -1450,13 +1615,29 @@ fn task_code_of(t: &Value) -> Option<String> {
 /// 报名状态归一：大小写 / 连字符 / 下划线抹平（上游实测为 not_accepted → accepted → complete 字符串枚举）。
 fn task_status_norm(t: &Value) -> String {
     fs_utils::dig(t, &["accept_status", "acceptStatus", "status"])
-        .map(|v| s_of(Some(v)).trim().to_ascii_lowercase().replace('-', "").replace('_', ""))
+        .map(|v| {
+            s_of(Some(v))
+                .trim()
+                .to_ascii_lowercase()
+                .replace('-', "")
+                .replace('_', "")
+        })
         .unwrap_or_default()
 }
 
 fn task_needs_accept(t: &Value) -> bool {
     let s = task_status_norm(t);
-    s.is_empty() || ["notaccepted", "unaccepted", "pending", "noaccept", "0", "false", "未报名"].contains(&s.as_str())
+    s.is_empty()
+        || [
+            "notaccepted",
+            "unaccepted",
+            "pending",
+            "noaccept",
+            "0",
+            "false",
+            "未报名",
+        ]
+        .contains(&s.as_str())
 }
 
 fn task_claimed(t: &Value) -> bool {
@@ -1478,16 +1659,30 @@ fn task_completed(t: &Value) -> bool {
     let current = progress
         .and_then(|p| fs_utils::dig(p, &["current", "value", "count", "num"]))
         .and_then(|v| num_or_none(Some(v)))
-        .or_else(|| fs_utils::dig(t, &["current", "progress_current"]).and_then(|v| num_or_none(Some(v))));
+        .or_else(|| {
+            fs_utils::dig(t, &["current", "progress_current"]).and_then(|v| num_or_none(Some(v)))
+        });
     let target = progress
         .and_then(|p| fs_utils::dig(p, &["target", "total", "goal", "need"]))
         .and_then(|v| num_or_none(Some(v)))
-        .or_else(|| fs_utils::dig(t, &["target", "progress_target"]).and_then(|v| num_or_none(Some(v))));
+        .or_else(|| {
+            fs_utils::dig(t, &["target", "progress_target"]).and_then(|v| num_or_none(Some(v)))
+        });
     if let (Some(c), Some(tg)) = (current, target) {
         return tg > 0.0 && c >= tg;
     }
     let s = task_status_norm(t);
-    ["complete", "completed", "finished", "claimable", "rewardavailable", "已完成", "已达标", "可领取"].contains(&s.as_str())
+    [
+        "complete",
+        "completed",
+        "finished",
+        "claimable",
+        "rewardavailable",
+        "已完成",
+        "已达标",
+        "可领取",
+    ]
+    .contains(&s.as_str())
 }
 
 fn task_claimable(t: &Value) -> bool {
@@ -1513,19 +1708,31 @@ fn task_business_error(body: &Option<Value>) -> Option<String> {
     let code = fs_utils::dig(b, &["code", "errcode"])?;
     let ok = match code {
         Value::Number(n) => n.as_i64() == Some(0) || n.as_f64() == Some(0.0),
-        Value::String(s) => s == "0" || s.eq_ignore_ascii_case("success") || s.eq_ignore_ascii_case("ok"),
+        Value::String(s) => {
+            s == "0" || s.eq_ignore_ascii_case("success") || s.eq_ignore_ascii_case("ok")
+        }
         _ => true,
     };
     if ok {
         return None;
     }
-    let msg = fs_utils::dig(b, &["msg", "message"]).map(value_display).unwrap_or_default();
-    Some(if msg.is_empty() { format!("code {}", value_display(code)) } else { msg })
+    let msg = fs_utils::dig(b, &["msg", "message"])
+        .map(value_display)
+        .unwrap_or_default();
+    Some(if msg.is_empty() {
+        format!("code {}", value_display(code))
+    } else {
+        msg
+    })
 }
 
 /// 成长任务：GET 列表 → 批量报名 `task_codes` → 已完成任务逐个 `reward/claim` 领奖。
 /// 不伪造行为事件：未完成任务只报名，等用户真实使用后再领奖。
-fn growth_tasks(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) -> (String, String) {
+fn growth_tasks(
+    agent: &ureq::Agent,
+    headers: &[(String, String)],
+    urls: &Urls,
+) -> (String, String) {
     let mut status = 0u16;
     let mut body: Option<Value> = None;
     let mut raw = String::new();
@@ -1567,7 +1774,9 @@ fn growth_tasks(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) 
     let mut accept_codes: Vec<String> = Vec::new();
     let mut claim_codes: Vec<String> = Vec::new();
     for t in &tasks {
-        let Some(code) = task_code_of(t) else { continue };
+        let Some(code) = task_code_of(t) else {
+            continue;
+        };
         if task_needs_accept(t) && !accept_codes.contains(&code) {
             accept_codes.push(code.clone());
         }
@@ -1601,10 +1810,17 @@ fn growth_tasks(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) 
     for code in &claim_codes {
         // 实测领奖为路径参数式：`{web}/activity/growth/tasks/{task_code}/claim`，POST 无 body。
         // 旧 `POST /v2/.../tasks/reward/claim {"task_code":...}` 是误用路径，恒 400。
-        let claim_url = format!("{}/{}/claim", used.tasks_claim_base.trim_end_matches('/'), code);
+        let claim_url = format!(
+            "{}/{}/claim",
+            used.tasks_claim_base.trim_end_matches('/'),
+            code
+        );
         let (st, b, r) = wb_common::post_json_raw(agent, &claim_url, headers, &json!({}));
         if st == 401 {
-            return ("auth".into(), format!("登录态失效（401，领奖阶段，已领 {claimed} 项）"));
+            return (
+                "auth".into(),
+                format!("登录态失效（401，领奖阶段，已领 {claimed} 项）"),
+            );
         }
         let biz = task_business_error(&b);
         let already_flag = b
@@ -1613,7 +1829,9 @@ fn growth_tasks(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) 
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let already = already_flag
-            || biz.as_deref().is_some_and(|m| m.contains("已领") || m.to_ascii_lowercase().contains("already"));
+            || biz
+                .as_deref()
+                .is_some_and(|m| m.contains("已领") || m.to_ascii_lowercase().contains("already"));
         if ((200..=201).contains(&st) && biz.is_none()) || already {
             claimed += 1;
         } else {
@@ -1625,7 +1843,10 @@ fn growth_tasks(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) 
         }
     }
 
-    let pending = tasks.iter().filter(|t| !task_claimable(t) && !task_claimed(t)).count();
+    let pending = tasks
+        .iter()
+        .filter(|t| !task_claimable(t) && !task_claimed(t))
+        .count();
     let mut parts = vec![format!("报名 {accepted} 项"), format!("领取 {claimed} 项")];
     if pending > 0 {
         parts.push(format!("{pending} 项待完成"));
@@ -1646,7 +1867,11 @@ fn growth_tasks(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) 
 /// issue #180：growth/streak 的 streak 是「活跃连签」（使用事件驱动，成长任务
 /// 做完常为 0），另取 checkin-activity-status 的 streak_days 作为「签到连签」
 /// 分开展示（该接口为 POST，与签到预检同端点）
-fn growth_info(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) -> Vec<(&'static str, f64)> {
+fn growth_info(
+    agent: &ureq::Agent,
+    headers: &[(String, String)],
+    urls: &Urls,
+) -> Vec<(&'static str, f64)> {
     let mut info = vec![];
     let (st, b, _r) = wb_common::get_json(agent, &urls.energy, headers);
     if st == 200 {
@@ -1662,7 +1887,9 @@ fn growth_info(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) -
     if st == 200 {
         if let Some(v) = b
             .filter(|bb| bb.is_object())
-            .and_then(|bb| fs_utils::dig(&bb, &["streak", "days", "continuous_days", "count"]).cloned())
+            .and_then(|bb| {
+                fs_utils::dig(&bb, &["streak", "days", "continuous_days", "count"]).cloned()
+            })
             .and_then(|v| scalar_of(&v))
         {
             info.push(("streak", v));
@@ -1670,7 +1897,10 @@ fn growth_info(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) -
     }
     let (st, b) = wb_common::post_json(agent, &urls.checkin_status, headers, &json!({}));
     if st == 200 {
-        if let Some(v) = b.filter(|bb| bb.is_object()).and_then(|bb| streak_days_from(&bb)) {
+        if let Some(v) = b
+            .filter(|bb| bb.is_object())
+            .and_then(|bb| streak_days_from(&bb))
+        {
             info.push(("checkin_streak", v));
         }
     }
@@ -1678,10 +1908,17 @@ fn growth_info(agent: &ureq::Agent, headers: &[(String, String)], urls: &Urls) -
 }
 
 /// 单账号成长中心链式执行（旅行→盲盒→任务，各步独立容错；401 刷新一次重试）
-fn process_account_growth(state: &AppState, agent: &ureq::Agent, acct: &Value, flags: &GrowthOpts) -> Value {
+fn process_account_growth(
+    state: &AppState,
+    agent: &ureq::Agent,
+    acct: &Value,
+    flags: &GrowthOpts,
+) -> Value {
     let aid = s_of(acct.get("id"));
     let name = first_str(&[
-        acct.get("nickname").and_then(Value::as_str).map(str::to_string),
+        acct.get("nickname")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         Some(s_of(acct.get("uid")).chars().take(8).collect()),
         Some(aid.clone()),
     ]);
@@ -1702,32 +1939,47 @@ fn process_account_growth(state: &AppState, agent: &ureq::Agent, acct: &Value, f
     // 审查修复（第三轮 High 回归）：记录最后一步失败文案，供事件补 message 字段
     let mut last_fail_msg = String::new();
     if flags.travel {
-        let (kind, msg) = with_retry(state, agent, &aid, &creds, |h| growth_travel(state, agent, h, &urls));
+        let (kind, msg) = with_retry(state, agent, &aid, &creds, |h| {
+            growth_travel(state, agent, h, &urls)
+        });
         if kind == "fail" {
             last_fail_msg = msg.clone();
         }
-        result.insert("travel".into(), json!(if kind == "fail" { "fail" } else { msg.as_str() }));
+        result.insert(
+            "travel".into(),
+            json!(if kind == "fail" { "fail" } else { msg.as_str() }),
+        );
         if kind == "fail" {
             step_fails += 1;
         }
     }
     if flags.lottery {
-        let (kind, msg) = with_retry(state, agent, &aid, &creds, |h| growth_lottery(agent, h, &urls));
+        let (kind, msg) = with_retry(state, agent, &aid, &creds, |h| {
+            growth_lottery(agent, h, &urls)
+        });
         if kind == "fail" {
             last_fail_msg = msg.clone();
         }
-        result.insert("lottery".into(), json!(if kind == "fail" { "fail" } else { msg.as_str() }));
+        result.insert(
+            "lottery".into(),
+            json!(if kind == "fail" { "fail" } else { msg.as_str() }),
+        );
         if kind == "fail" {
             step_fails += 1;
         }
     }
     if flags.tasks {
-        let (kind, msg) = with_retry(state, agent, &aid, &creds, |h| growth_tasks(agent, h, &urls));
+        let (kind, msg) = with_retry(state, agent, &aid, &creds, |h| {
+            growth_tasks(agent, h, &urls)
+        });
         if kind == "fail" {
             last_fail_msg = msg.clone();
             step_fails += 1;
             let short: String = aid.chars().take(8).collect();
-            fs_utils::app_log(&state.data_dir, &format!("[wb-growth] {short} tasks: {msg}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("[wb-growth] {short} tasks: {msg}"),
+            );
         }
         // 报名/领奖失败时保留详细原因（含 HTTP 状态码）供 UI 排查，不折叠为裸 "fail"
         result.insert("tasks".into(), json!(msg));
@@ -1742,8 +1994,13 @@ fn process_account_growth(state: &AppState, agent: &ureq::Agent, acct: &Value, f
         .iter()
         .filter(|k| result.contains_key(**k))
         .count();
-    let status = if step_fails > 0 && step_fails == enabled { "fail" } else { "ok" };
-    let mut ev = json!({ "type": "growth", "user_id": aid, "name": base_ev["name"], "status": status });
+    let status = if step_fails > 0 && step_fails == enabled {
+        "fail"
+    } else {
+        "ok"
+    };
+    let mut ev =
+        json!({ "type": "growth", "user_id": aid, "name": base_ev["name"], "status": status });
     for (k, v) in result {
         ev[k.as_str()] = v;
     }
@@ -1758,7 +2015,12 @@ fn process_account_growth(state: &AppState, agent: &ureq::Agent, acct: &Value, f
 }
 
 /// 成长中心整轮：NDJSON 输出（wb-checkin-progress 管线复用）
-pub fn run_growth_round(state: &AppState, flags: &GrowthOpts, uids: &[String], emit: &mut dyn FnMut(&Value)) {
+pub fn run_growth_round(
+    state: &AppState,
+    flags: &GrowthOpts,
+    uids: &[String],
+    emit: &mut dyn FnMut(&Value),
+) {
     let agent = http_agent(30);
     let pool: Value = crate::store::docs::wb_pool_load(&crate::store::db(&state.data_dir));
     let mut accounts: Vec<Value> = pool
@@ -1778,7 +2040,11 @@ pub fn run_growth_round(state: &AppState, flags: &GrowthOpts, uids: &[String], e
             std::thread::sleep(std::time::Duration::from_secs(jittered_gap_secs(gap_secs)));
         }
         // P4：独立代理账号单独构建 agent（与签到轮一致）
-        let proxy_url = acct.get("proxy_url").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let proxy_url = acct
+            .get("proxy_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let acct_agent = proxy_url.map(|p| http_agent_with_proxy(30, Some(p)));
         let agent = acct_agent.as_ref().unwrap_or(&agent);
         // 交叉审查修复（No.5）：跳过已标死号（needs_relogin）——对齐签到轮
@@ -1787,7 +2053,9 @@ pub fn run_growth_round(state: &AppState, flags: &GrowthOpts, uids: &[String], e
         if py_truthy(acct.get("needs_relogin")) {
             let aid = s_of(acct.get("id"));
             let name = first_str(&[
-                acct.get("nickname").and_then(Value::as_str).map(str::to_string),
+                acct.get("nickname")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 Some(s_of(acct.get("uid")).chars().take(8).collect()),
                 Some(aid.clone()),
             ]);
@@ -1849,7 +2117,11 @@ mod wb_checkin_tests {
         // 旧行为据此误判「旅行在途」致喵喵永不出发；深挖按精确键名命中
         let b = json!({"code": 0, "data": {"record": {"record_id": "r1", "arrived": true}}});
         assert_eq!(fs_utils::dig(&b, &["arrived"]), None);
-        assert!(py_truthy(deep_travel_dig(&b, &["arrived", "is_arrived"], 0)));
+        assert!(py_truthy(deep_travel_dig(
+            &b,
+            &["arrived", "is_arrived"],
+            0
+        )));
         assert_eq!(
             deep_travel_dig(&b, &["record_id", "recordId"], 0).and_then(Value::as_str),
             Some("r1")
@@ -1878,9 +2150,15 @@ mod wb_checkin_tests {
             TravelState::InTransit
         );
         // 空闲：无任何行程字段（旧行为误判「旅行在途」永不出发，issue #210）
-        assert_eq!(classify(&json!({"code": 0, "data": null})), TravelState::Idle);
+        assert_eq!(
+            classify(&json!({"code": 0, "data": null})),
+            TravelState::Idle
+        );
         assert_eq!(classify(&json!({"code": 0, "data": {}})), TravelState::Idle);
-        assert_eq!(classify(&json!({"data": {"status": "idle"}})), TravelState::Idle);
+        assert_eq!(
+            classify(&json!({"data": {"status": "idle"}})),
+            TravelState::Idle
+        );
         // null 字段不算行程证据（空闲常见形状，审查 issue #1）
         assert_eq!(
             classify(&json!({"data": {"record_id": null, "destination": null}})),
@@ -1914,7 +2192,10 @@ mod wb_checkin_tests {
         // 本地权威口径：`data.state` 明确给出时优先于一切推断
         // （即使在途残留 record_id，state=idle 也应按空闲派出，不被残留钉死）
         assert_eq!(
-            classify_travel(&json!({"data": {"state": "idle", "record_id": "r"}}), "idle"),
+            classify_travel(
+                &json!({"data": {"state": "idle", "record_id": "r"}}),
+                "idle"
+            ),
             TravelState::Idle
         );
         assert_eq!(
@@ -1927,7 +2208,10 @@ mod wb_checkin_tests {
         );
         // state 值不在白名单（未知形态）→ 回落到上游推断，不因未知值直接判空闲/在途
         assert_eq!(
-            classify_travel(&json!({"data": {"state": "something_new", "record_id": "r"}}), "something_new"),
+            classify_travel(
+                &json!({"data": {"state": "something_new", "record_id": "r"}}),
+                "something_new"
+            ),
             TravelState::InTransit
         );
         // state 缺失（空串）走推断：无任何行程字段 → 宁可出发
@@ -2026,9 +2310,13 @@ mod wb_checkin_tests {
         assert!(u.checkin_do.starts_with(wb_common::BILLING_BASE_CN));
         // 成长中心走活动域且不带 /v2（签到仍在 billing 域带 /v2）
         assert!(u.travel_status.starts_with(wb_common::ACTIVITY_BASE_CN));
-        assert!(u.travel_status.ends_with("/activity/growth/buddy/travel/status"));
+        assert!(u
+            .travel_status
+            .ends_with("/activity/growth/buddy/travel/status"));
         assert!(!u.travel_status.contains("/v2/"));
-        assert!(u.lottery_summary.ends_with("/activity/growth/lottery/summary"));
+        assert!(u
+            .lottery_summary
+            .ends_with("/activity/growth/lottery/summary"));
         assert!(u.lottery_draw.ends_with("/activity/growth/lottery/draw"));
         assert!(u.streak.ends_with("/activity/growth/streak"));
         assert!(u.buddy_first.ends_with("/activity/growth/buddy/first"));
@@ -2047,17 +2335,27 @@ mod wb_checkin_tests {
         let claim = format!("{}/{}/claim", u.tasks_claim_base, "daily_chat");
         assert!(claim.ends_with("/activity/growth/tasks/daily_chat/claim"));
         assert!(!claim.contains("/reward/claim"));
-        assert!(u.alt().tasks_claim_base.contains(wb_common::BILLING_BASE_GLOBAL));
+        assert!(u
+            .alt()
+            .tasks_claim_base
+            .contains(wb_common::BILLING_BASE_GLOBAL));
         // CN 区任务链可探测 billing → activity → chat；Global 区只走自身域名
         assert_eq!(task_list_candidates(wb_common::BILLING_BASE_CN).len(), 3);
-        assert_eq!(task_list_candidates(wb_common::BILLING_BASE_GLOBAL).len(), 1);
+        assert_eq!(
+            task_list_candidates(wb_common::BILLING_BASE_GLOBAL).len(),
+            1
+        );
     }
 
     #[test]
     fn growth_travel_state_uses_data_state_not_arrived_bool() {
-        let body = json!({"data": {"state": "arrived", "record_id": 42, "daily_limit_reached": false}});
+        let body =
+            json!({"data": {"state": "arrived", "record_id": 42, "daily_limit_reached": false}});
         assert_eq!(travel_state_of(&Some(body)), "arrived");
-        assert_eq!(travel_state_of(&Some(json!({"data": {"state": "traveling"}}))), "traveling");
+        assert_eq!(
+            travel_state_of(&Some(json!({"data": {"state": "traveling"}}))),
+            "traveling"
+        );
         // 旧字段 arrived=true 但无 state 时不误判为已到站
         assert_eq!(travel_state_of(&Some(json!({"arrived": true}))), "");
         let token = lottery_client_token(3);
@@ -2075,19 +2373,27 @@ mod wb_checkin_tests {
             {"task_code": "d", "accept_status": "complete", "claimed": true},
             {"taskCode": "e", "status": "已完成"}
         ]}});
-        let tasks = fs_utils::dig(&body, &["tasks"]).and_then(Value::as_array).unwrap();
+        let tasks = fs_utils::dig(&body, &["tasks"])
+            .and_then(Value::as_array)
+            .unwrap();
         let accept: Vec<String> = tasks
             .iter()
             .filter(|t| task_needs_accept(t))
             .filter_map(task_code_of)
             .collect();
         assert_eq!(accept, vec!["a"]);
-        let claimable: Vec<String> = tasks.iter().filter(|t| task_claimable(t)).filter_map(task_code_of).collect();
+        let claimable: Vec<String> = tasks
+            .iter()
+            .filter(|t| task_claimable(t))
+            .filter_map(task_code_of)
+            .collect();
         assert_eq!(claimable, vec!["b", "c", "e"]);
         assert!(task_claimed(&tasks[3]));
         assert!(!task_claimable(&tasks[3]));
         // has_reward=false 的未报名任务依然需要报名，不再被当作过滤门槛
-        assert!(task_needs_accept(&json!({"task_code": "f", "has_reward": false})));
+        assert!(task_needs_accept(
+            &json!({"task_code": "f", "has_reward": false})
+        ));
     }
 
     #[test]
@@ -2118,12 +2424,18 @@ mod wb_checkin_tests {
         // 精确键表补单数 credit（issue #180 服务端真实奖励键）
         let b = json!({"code": 0, "data": {"credit": 5, "is_streak_day": true}});
         assert_eq!(
-            num_or_none(fs_utils::dig(&b, &["reward", "credits", "credit", "points"])),
+            num_or_none(fs_utils::dig(
+                &b,
+                &["reward", "credits", "credit", "points"]
+            )),
             Some(5.0)
         );
         // dig 精确等值匹配：单数 credit 不误命中复数/组合余额键
         let b2 = json!({"data": {"credit": null, "credits_packages": [{"balance": 100}]}});
-        assert_eq!(num_or_none(fs_utils::dig(&b2, &["reward", "credits", "credit"])), None);
+        assert_eq!(
+            num_or_none(fs_utils::dig(&b2, &["reward", "credits", "credit"])),
+            None
+        );
         // deep_reward_dig contains 表刻意不含裸 credit：credits_packages 不误判为奖励
         assert_eq!(deep_reward_dig(&b2, 0), None);
     }
@@ -2133,7 +2445,9 @@ mod wb_checkin_tests {
         assert!(delayed_credit_pending(&json!(
             {"code": 0, "data": {"credit": null, "credit_delayed": true, "is_streak_day": true}}
         )));
-        assert!(!delayed_credit_pending(&json!({"code": 0, "data": {"credit": 5}})));
+        assert!(!delayed_credit_pending(
+            &json!({"code": 0, "data": {"credit": 5}})
+        ));
         assert!(!delayed_credit_pending(&json!({"code": 0, "data": {}})));
     }
 
@@ -2144,17 +2458,29 @@ mod wb_checkin_tests {
         let b2 = json!({"data": {"streakDays": "3"}});
         assert_eq!(streak_days_from(&b2), Some(3.0));
         assert_eq!(streak_days_from(&json!({"data": {}})), None);
-        assert_eq!(streak_days_from(&json!({"data": {"streak_days": null}})), None);
+        assert_eq!(
+            streak_days_from(&json!({"data": {"streak_days": null}})),
+            None
+        );
     }
 
     #[test]
     fn backfill_diff_prefers_billing_then_wb_positive_only() {
         // billing 命中优先
-        assert_eq!(backfill_diff(Some(10.0), Some(15.0), Some(100.0), Some(103.0)), Some(5.0));
+        assert_eq!(
+            backfill_diff(Some(10.0), Some(15.0), Some(100.0), Some(103.0)),
+            Some(5.0)
+        );
         // billing 恒 0 → WB credits 兜底
-        assert_eq!(backfill_diff(Some(10.0), Some(10.0), Some(100.0), Some(103.0)), Some(3.0));
+        assert_eq!(
+            backfill_diff(Some(10.0), Some(10.0), Some(100.0), Some(103.0)),
+            Some(3.0)
+        );
         // 双双无变化/下降：不采信
-        assert_eq!(backfill_diff(Some(10.0), Some(10.0), Some(100.0), Some(100.0)), None);
+        assert_eq!(
+            backfill_diff(Some(10.0), Some(10.0), Some(100.0), Some(100.0)),
+            None
+        );
         assert_eq!(backfill_diff(Some(10.0), Some(8.0), None, None), None);
         // 缺前值基准：不回填
         assert_eq!(backfill_diff(None, Some(15.0), None, Some(103.0)), None);

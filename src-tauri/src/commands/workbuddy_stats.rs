@@ -49,8 +49,8 @@ impl Totals {
 
     /// input 已含缓存读取（供应商语义），total 不重复计 read。
     fn to_value(&self) -> Value {
-        let cache_hit_rate = (self.usage.input > 0)
-            .then(|| self.usage.read as f64 / self.usage.input as f64);
+        let cache_hit_rate =
+            (self.usage.input > 0).then(|| self.usage.read as f64 / self.usage.input as f64);
         let total = self
             .usage
             .input
@@ -74,22 +74,24 @@ fn number(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_i64().and_then(|n| u64::try_from(n).ok()))
-        .or_else(|| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u64))
+        .or_else(|| {
+            value
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .map(|n| n as u64)
+        })
         .or_else(|| value.as_str()?.trim().parse::<u64>().ok())
 }
 
 fn field(object: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
-    keys.iter().find_map(|key| object.get(*key).and_then(number))
+    keys.iter()
+        .find_map(|key| object.get(*key).and_then(number))
 }
 
 /// 仅认正值：防止陈旧的 0 值别名掩盖有效的另一别名（如 prompt_cache_hit_tokens）
 fn positive_field(object: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
-    keys.iter().find_map(|key| {
-        object
-            .get(*key)
-            .and_then(number)
-            .filter(|value| *value > 0)
-    })
+    keys.iter()
+        .find_map(|key| object.get(*key).and_then(number).filter(|value| *value > 0))
 }
 
 const CACHE_READ_KEYS: &[&str] = &[
@@ -132,7 +134,11 @@ fn cached_input_field(object: &Map<String, Value>) -> u64 {
 fn usage_fields(object: &Map<String, Value>) -> Usage {
     Usage {
         input: field(object, &["input_tokens", "inputTokens", "prompt_tokens"]).unwrap_or(0),
-        output: field(object, &["output_tokens", "outputTokens", "completion_tokens"]).unwrap_or(0),
+        output: field(
+            object,
+            &["output_tokens", "outputTokens", "completion_tokens"],
+        )
+        .unwrap_or(0),
         read: cached_input_field(object),
         write: positive_field(object, CACHE_WRITE_KEYS).unwrap_or(0),
     }
@@ -140,16 +146,18 @@ fn usage_fields(object: &Map<String, Value>) -> Usage {
 
 /// usage 对象有效性锚点：必须存在 input 字段（可为 0，如 output-only 重试）
 fn usage_object(value: Option<&Value>) -> Option<&Map<String, Value>> {
-    value?.as_object().filter(|object| {
-        field(object, &["input_tokens", "inputTokens", "prompt_tokens"]).is_some()
-    })
+    value?
+        .as_object()
+        .filter(|object| field(object, &["input_tokens", "inputTokens", "prompt_tokens"]).is_some())
 }
 
 /// 解析单条记录的 usage；cache-write 元数据可能只存在于未选中对象或 rawUsage
 fn usage(value: &Value) -> Option<Usage> {
     let provider = value.get("providerData");
     let candidates = [
-        value.get("message").and_then(|message| message.get("usage")),
+        value
+            .get("message")
+            .and_then(|message| message.get("usage")),
         provider.and_then(|data| data.get("usage")),
         value.get("usage"),
     ];
@@ -188,8 +196,11 @@ fn record_ts(value: &Value) -> Option<i64> {
 
 fn record_date(value: &Value) -> Option<String> {
     let ts = record_ts(value)?;
-    chrono::DateTime::from_timestamp_millis(ts)
-        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+    chrono::DateTime::from_timestamp_millis(ts).map(|d| {
+        d.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string()
+    })
 }
 
 fn record_model(value: &Value) -> String {
@@ -259,9 +270,7 @@ fn dir_project_name(root: &Path, file: &Path) -> String {
         .and_then(|component| component.as_os_str().to_str())
         .filter(|name| !name.is_empty() && !name.ends_with(".jsonl"));
     match name {
-        Some(name) if !name.starts_with("Users-") && !name.starts_with("home-") => {
-            name.to_string()
-        }
+        Some(name) if !name.starts_with("Users-") && !name.starts_with("home-") => name.to_string(),
         _ => "未知项目".to_string(),
     }
 }
@@ -484,8 +493,16 @@ const CODEBUDDY_IDE_PROJECT: &str = "CodeBuddy IDE";
 fn codebuddy_usage(usage: &Map<String, Value>) -> Usage {
     Usage {
         input: field(usage, &["inputTokens", "input_tokens", "promptTokens"]).unwrap_or(0),
-        output: field(usage, &["outputTokens", "output_tokens", "completionTokens"]).unwrap_or(0),
-        read: field(usage, &["cacheTokens", "cache_read_input_tokens", "cached_tokens"]).unwrap_or(0),
+        output: field(
+            usage,
+            &["outputTokens", "output_tokens", "completionTokens"],
+        )
+        .unwrap_or(0),
+        read: field(
+            usage,
+            &["cacheTokens", "cache_read_input_tokens", "cached_tokens"],
+        )
+        .unwrap_or(0),
         write: field(usage, &["cachedWriteTokens", "cache_write_input_tokens"]).unwrap_or(0),
     }
 }
@@ -493,9 +510,16 @@ fn codebuddy_usage(usage: &Map<String, Value>) -> Usage {
 /// 毫秒时间戳（<1e12 视为秒，×1000）→ 本地日期
 fn ms_date(value: &Value) -> Option<String> {
     let ts = number(value)? as i64;
-    let ms = if ts < 10_000_000_000 { ts.saturating_mul(1000) } else { ts };
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+    let ms = if ts < 10_000_000_000 {
+        ts.saturating_mul(1000)
+    } else {
+        ts
+    };
+    chrono::DateTime::from_timestamp_millis(ms).map(|d| {
+        d.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string()
+    })
 }
 
 /// 模型名归一：`custom-local:<模型 id>` 是本地自定义路由前缀，底层就是同一个模型，
@@ -560,15 +584,17 @@ fn request_model(session_dir: &Path, request: &Map<String, Value>) -> Option<Str
     }
     for id in candidates.into_iter().take(MAX_TRIES) {
         // id 直接拼文件名：白名单防 `..`/分隔符构造越界路径
-        if id.is_empty()
-            || id.len() > 64
-            || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
         {
             continue;
         }
         let path = session_dir.join("messages").join(format!("{id}.json"));
-        let Ok(raw) = std::fs::read(&path) else { continue };
-        let Ok(value) = serde_json::from_slice::<Value>(&raw) else { continue };
+        let Ok(raw) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
         if let Some(model) = message_model(&value) {
             return Some(model);
         }
@@ -604,7 +630,11 @@ fn conversation_model(
             model_map
                 .and_then(|m| m.get(req_type))
                 .and_then(Value::as_str)
-                .or_else(|| model_map.and_then(|m| m.get("craft")).and_then(Value::as_str))
+                .or_else(|| {
+                    model_map
+                        .and_then(|m| m.get("craft"))
+                        .and_then(Value::as_str)
+                })
                 .or_else(|| c.get("selectedModelId").and_then(Value::as_str))
                 .map(normalize_model_name)
                 .filter(|s| !s.is_empty())
@@ -675,7 +705,9 @@ fn collect_codebuddy_indexes_deep(dir: &Path, depth: usize, output: &mut Vec<Pat
     if depth > 8 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
@@ -708,7 +740,10 @@ fn parse_codebuddy_index(
     memo: &mut HashMap<String, Value>,
     skip: Option<&HashSet<String>>,
 ) -> FileCacheEntry {
-    let mut entry = FileCacheEntry { rev: PARSE_REV, ..Default::default() };
+    let mut entry = FileCacheEntry {
+        rev: PARSE_REV,
+        ..Default::default()
+    };
     let Ok(raw) = std::fs::read(path) else {
         entry.parse_errors = 1;
         return entry;
@@ -729,34 +764,43 @@ fn parse_codebuddy_index(
     // 同会话内按 request id 去重（跨文件/跨 uid 副本由聚合层判重，见函数注释）
     let mut seen_ids: HashSet<&str> = HashSet::new();
     for request in requests {
-        let Some(object) = request.as_object() else { continue };
-        let Some(id) = object.get("id").and_then(Value::as_str) else { continue };
+        let Some(object) = request.as_object() else {
+            continue;
+        };
+        let Some(id) = object.get("id").and_then(Value::as_str) else {
+            continue;
+        };
         if !seen_ids.insert(id) {
             continue;
         }
         if object.get("state").and_then(Value::as_str) == Some("running") {
             continue;
         }
-        let Some(usage_object) = object.get("usage").and_then(Value::as_object) else { continue };
+        let Some(usage_object) = object.get("usage").and_then(Value::as_object) else {
+            continue;
+        };
         let u = codebuddy_usage(usage_object);
         if u == Usage::default() {
             continue;
         }
-        let Some(day) = object.get("startedAt").and_then(ms_date) else { continue };
+        let Some(day) = object.get("startedAt").and_then(ms_date) else {
+            continue;
+        };
         // 实际计入的 id（供聚合层跨文件判重）；skip 命中表示该 id 已在别的文件计过，
         // 只登记不聚合。聚合结果是文件的纯函数（与 skip 无关时），故仍可进增量缓存
         entry.ids.push(id.to_string());
         if skip.is_some_and(|counted| counted.contains(id)) {
             continue;
         }
-        let req_type = object.get("type").and_then(Value::as_str).unwrap_or("craft");
+        let req_type = object
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("craft");
         // 模型优先逐请求（message 的 extra.modelId）；读不到才回退会话级——
         // 会话级取的是「当前选中模型」，会话内切换后整段历史都会被改写（2026-11-01 修复）
         let model = session_dir
             .and_then(|dir| request_model(dir, object))
-            .or_else(|| {
-                workspace_dir.map(|ws| conversation_model(memo, ws, conv_id, req_type))
-            })
+            .or_else(|| workspace_dir.map(|ws| conversation_model(memo, ws, conv_id, req_type)))
             .unwrap_or_else(|| "未知模型".to_string());
         let d = DayTotals {
             input: u.input,
@@ -833,7 +877,15 @@ fn scan_root(
     let mut paths = Vec::new();
     collect_jsonl(root, &mut paths);
     let walk_ms = t_walk.elapsed().as_millis() as u64;
-    let mut view = aggregate_files(ScanKind::SessionJsonl, root, name, paths, cutoff, cache, seen);
+    let mut view = aggregate_files(
+        ScanKind::SessionJsonl,
+        root,
+        name,
+        paths,
+        cutoff,
+        cache,
+        seen,
+    );
     view["walk_ms"] = json!(walk_ms);
     view
 }
@@ -956,7 +1008,10 @@ fn aggregate_files(
                 // index.json 整文件重解析（增量缓存之上的 CPU 放大器）；明细缺失时
                 // （异常条目兜底）仍走原重解析路径。
                 let rebuild = || -> Option<FileCacheEntry> {
-                    let mut f = FileCacheEntry { rev: PARSE_REV, ..Default::default() };
+                    let mut f = FileCacheEntry {
+                        rev: PARSE_REV,
+                        ..Default::default()
+                    };
                     for id in &entry.ids {
                         if counted_ids.contains(id.as_str()) {
                             continue;
@@ -1044,7 +1099,10 @@ fn aggregate_files(
             })
             .collect();
         arr.sort_by(|a, b| a.0.cmp(&b.0));
-        daily_by_model_out.insert(model, Value::Array(arr.into_iter().map(|(_, v)| v).collect()));
+        daily_by_model_out.insert(
+            model,
+            Value::Array(arr.into_iter().map(|(_, v)| v).collect()),
+        );
     }
 
     let mut daily_arr: Vec<(String, Value)> = daily
@@ -1126,7 +1184,9 @@ pub(crate) fn buddy_ai_token_stats_impl(state: &AppState, fresh: bool) -> Value 
     let cutoff = cutoff_date_str();
     // 重扫体持表级互斥（对齐国内 workbuddy_token_stats_impl）：async 命令并发
     // （Tab 打开 + 手动重扫）load→scan→save 无锁会互相覆盖丢增量文件条目
-    let _guard = TOKEN_STATS_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = TOKEN_STATS_FILES_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut cache: HashMap<String, FileCacheEntry> =
         crate::store::db(&state.data_dir).kv_get("buddy_ai_token_stats_files");
     let mut seen: HashSet<String> = HashSet::new();
@@ -1153,7 +1213,9 @@ pub(crate) fn buddy_ai_token_stats_impl(state: &AppState, fresh: bool) -> Value 
             "[buddy-ai-token] 扫描 {:.2}s：文件 {}（命中 {} / 解析 {}），缓存条目 {}，解析错误 {}",
             t.elapsed().as_millis() as f64 / 1000.0,
             v.get("files_scanned").and_then(Value::as_u64).unwrap_or(0),
-            v.get("cache_hit_files").and_then(Value::as_u64).unwrap_or(0),
+            v.get("cache_hit_files")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
             v.get("files_parsed").and_then(Value::as_u64).unwrap_or(0),
             cache.len(),
             v.get("parse_errors").and_then(Value::as_u64).unwrap_or(0),
@@ -1231,7 +1293,9 @@ pub(crate) fn workbuddy_token_stats_impl(state: &AppState, fresh: bool) -> Value
 
     // 全量重扫体持表级互斥（审查 P3-8）：load→scan→save 全程串行化，防三路并发
     // 互相覆盖 kv 条目；fresh=false 只读路径（上方缓存命中分支）不进锁，不被阻塞。
-    let _guard = TOKEN_STATS_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = TOKEN_STATS_FILES_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
 
     let home = std::env::var("USERPROFILE").unwrap_or_default();
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -1260,8 +1324,8 @@ pub(crate) fn workbuddy_token_stats_impl(state: &AppState, fresh: bool) -> Value
         &mut seen,
     );
     // 第三路：CodeBuddy IDE 会话索引 requests[]（%LOCALAPPDATA%\CodeBuddyExtension\Data）
-    let third = codebuddy_ide_root()
-        .map(|root| scan_codebuddy_ide(&root, &cutoff, &mut cache, &mut seen));
+    let third =
+        codebuddy_ide_root().map(|root| scan_codebuddy_ide(&root, &cutoff, &mut cache, &mut seen));
 
     // 已删除文件的缓存条目清理（须在三路扫描都完成后执行）
     cache.retain(|k, _| seen.contains(k));
@@ -1279,7 +1343,10 @@ pub(crate) fn workbuddy_token_stats_impl(state: &AppState, fresh: bool) -> Value
         merged.get_mut("daily_by_model"),
         second.get("daily_by_model"),
     );
-    merge_totals(merged.get_mut("summary"), ide.and_then(|v| v.get("summary")));
+    merge_totals(
+        merged.get_mut("summary"),
+        ide.and_then(|v| v.get("summary")),
+    );
     merge_group_arrays(
         merged.get_mut("daily"),
         ide.and_then(|v| v.get("daily")),
@@ -1301,14 +1368,20 @@ pub(crate) fn workbuddy_token_stats_impl(state: &AppState, fresh: bool) -> Value
     );
     // 三路指标汇总（含 2026-10-07 新增的命中/解析分离计数与分段耗时）
     let pick = |v: Option<&Value>, key: &str| -> u64 {
-        v.and_then(|x| x.get(key)).and_then(Value::as_u64).unwrap_or(0)
+        v.and_then(|x| x.get(key))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
     };
     let first = Some(&merged);
     let sec = Some(&second);
-    let files = pick(first, "files_scanned") + pick(sec, "files_scanned") + pick(ide, "files_scanned");
+    let files =
+        pick(first, "files_scanned") + pick(sec, "files_scanned") + pick(ide, "files_scanned");
     let errs = pick(first, "parse_errors") + pick(sec, "parse_errors") + pick(ide, "parse_errors");
-    let hits = pick(first, "cache_hit_files") + pick(sec, "cache_hit_files") + pick(ide, "cache_hit_files");
-    let parsed = pick(first, "files_parsed") + pick(sec, "files_parsed") + pick(ide, "files_parsed");
+    let hits = pick(first, "cache_hit_files")
+        + pick(sec, "cache_hit_files")
+        + pick(ide, "cache_hit_files");
+    let parsed =
+        pick(first, "files_parsed") + pick(sec, "files_parsed") + pick(ide, "files_parsed");
     let parse_ms = pick(first, "parse_ms") + pick(sec, "parse_ms") + pick(ide, "parse_ms");
     let walk_ms = pick(first, "walk_ms") + pick(sec, "walk_ms") + pick(ide, "walk_ms");
     merged["files_scanned"] = json!(files);
@@ -1411,7 +1484,15 @@ fn spawn_token_stats_refresh(state: &AppState) {
 }
 
 fn add_summary(dst: &mut Value, src: &Value) {
-    for k in ["total", "input", "output", "cache_read", "cache_write", "uncached_input", "calls"] {
+    for k in [
+        "total",
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "uncached_input",
+        "calls",
+    ] {
         let s = src.get(k).and_then(Value::as_u64).unwrap_or(0);
         let d = dst.get(k).and_then(Value::as_u64).unwrap_or(0);
         dst[k] = json!(d + s);
@@ -1419,7 +1500,11 @@ fn add_summary(dst: &mut Value, src: &Value) {
     // 命中率重算
     let read = dst.get("cache_read").and_then(Value::as_u64).unwrap_or(0);
     let input = dst.get("input").and_then(Value::as_u64).unwrap_or(0);
-    dst["cache_hit_rate"] = if input > 0 { json!(read as f64 / input as f64) } else { Value::Null };
+    dst["cache_hit_rate"] = if input > 0 {
+        json!(read as f64 / input as f64)
+    } else {
+        Value::Null
+    };
 }
 
 fn merge_totals(dst: Option<&mut Value>, src: Option<&Value>) {
@@ -1431,15 +1516,24 @@ fn merge_totals(dst: Option<&mut Value>, src: Option<&Value>) {
 
 /// 按 key 分组的聚合数组（date/key 字段对齐累加，重排序）
 fn merge_group_arrays(dst: Option<&mut Value>, src: Option<&Value>, key_field: &str) {
-    let (Some(d), Some(s)) = (dst, src) else { return };
+    let (Some(d), Some(s)) = (dst, src) else {
+        return;
+    };
     let Some(items) = s.as_array() else { return };
     if !d.is_array() {
         *d = Value::Array(vec![]);
     }
     let arr = d.as_array_mut().unwrap();
     for item in items {
-        let key = item.get(key_field).and_then(Value::as_str).unwrap_or_default().to_string();
-        if let Some(existing) = arr.iter_mut().find(|e| e.get(key_field).and_then(Value::as_str) == Some(key.as_str())) {
+        let key = item
+            .get(key_field)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if let Some(existing) = arr
+            .iter_mut()
+            .find(|e| e.get(key_field).and_then(Value::as_str) == Some(key.as_str()))
+        {
             add_summary(existing, item);
         } else {
             arr.push(item.clone());
@@ -1454,7 +1548,9 @@ fn merge_group_arrays(dst: Option<&mut Value>, src: Option<&Value>, key_field: &
 
 /// daily_by_model：model → [{date,...}] 的双层合并
 fn merge_daily_by_model(dst: Option<&mut Value>, src: Option<&Value>) {
-    let (Some(d), Some(s)) = (dst, src) else { return };
+    let (Some(d), Some(s)) = (dst, src) else {
+        return;
+    };
     let Some(map) = s.as_object() else { return };
     if !d.is_object() {
         *d = Value::Object(Map::new());
@@ -1487,7 +1583,15 @@ mod tests {
                 "cache_read_input_tokens": 4
             }}
         });
-        assert_eq!(usage(&value), Some(Usage { input: 10, output: 3, read: 4, write: 2 }));
+        assert_eq!(
+            usage(&value),
+            Some(Usage {
+                input: 10,
+                output: 3,
+                read: 4,
+                write: 2
+            })
+        );
     }
 
     #[test]
@@ -1500,7 +1604,15 @@ mod tests {
                 "prompt_cache_hit_tokens": 12
             }
         });
-        assert_eq!(usage(&value), Some(Usage { input: 20, output: 2, read: 12, write: 0 }));
+        assert_eq!(
+            usage(&value),
+            Some(Usage {
+                input: 20,
+                output: 2,
+                read: 12,
+                write: 0
+            })
+        );
     }
 
     #[test]
@@ -1508,7 +1620,15 @@ mod tests {
         let value = json!({
             "usage": { "input_tokens": 10, "output_tokens": 3, "prompt_cache_miss_tokens": 91 }
         });
-        assert_eq!(usage(&value), Some(Usage { input: 10, output: 3, read: 0, write: 0 }));
+        assert_eq!(
+            usage(&value),
+            Some(Usage {
+                input: 10,
+                output: 3,
+                read: 0,
+                write: 0
+            })
+        );
     }
 
     #[test]
@@ -1522,7 +1642,15 @@ mod tests {
                 }
             }
         });
-        assert_eq!(usage(&value), Some(Usage { input: 99, output: 3, read: 7, write: 0 }));
+        assert_eq!(
+            usage(&value),
+            Some(Usage {
+                input: 99,
+                output: 3,
+                read: 7,
+                write: 0
+            })
+        );
     }
 
     #[test]
@@ -1566,7 +1694,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
         // 中间坏行（含 usage 锚点，换行结尾）→ 计数；末行半截 JSON（无换行）→ 视为写入中，忽略
-        std::fs::write(&path, "{\"usage\":{broken}\n{\"timestamp\":1,\"usage\":{\"in").unwrap();
+        std::fs::write(
+            &path,
+            "{\"usage\":{broken}\n{\"timestamp\":1,\"usage\":{\"in",
+        )
+        .unwrap();
         let e = parse_file(&path, "p");
         assert_eq!(e.parse_errors, 1);
         let _ = std::fs::remove_file(&path);
@@ -1603,7 +1735,15 @@ mod tests {
             "credit": 1.67
         });
         let u = codebuddy_usage(usage_object.as_object().unwrap());
-        assert_eq!(u, Usage { input: 1000, output: 50, read: 800, write: 12 });
+        assert_eq!(
+            u,
+            Usage {
+                input: 1000,
+                output: 50,
+                read: 800,
+                write: 12
+            }
+        );
         // 别名回退（cache_write 只认显式别名；cachedMissTokens 是新增输入，不是写入）
         let aliased = json!({
             "input_tokens": 5,
@@ -1612,7 +1752,12 @@ mod tests {
         });
         assert_eq!(
             codebuddy_usage(aliased.as_object().unwrap()),
-            Usage { input: 5, output: 2, read: 3, write: 0 }
+            Usage {
+                input: 5,
+                output: 2,
+                read: 3,
+                write: 0
+            }
         );
     }
 
@@ -1698,9 +1843,18 @@ mod tests {
                 .map(|days| days.values().map(|d| d.input).sum())
                 .unwrap_or(0)
         };
-        assert_eq!(sum("deepseek-v4.1-flash"), 100, "切换前的请求必须留在 deepseek");
+        assert_eq!(
+            sum("deepseek-v4.1-flash"),
+            100,
+            "切换前的请求必须留在 deepseek"
+        );
         assert_eq!(sum("glm-5.3-flash"), 100, "切换后的请求归 glm");
-        assert_eq!(e.by_model.len(), 2, "不得整段并入选中模型: {:?}", e.by_model.keys());
+        assert_eq!(
+            e.by_model.len(),
+            2,
+            "不得整段并入选中模型: {:?}",
+            e.by_model.keys()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1747,7 +1901,11 @@ mod tests {
         let e = parse_codebuddy_index(&conv_dir.join("index.json"), &mut memo, None);
         assert_eq!(e.by_model.len(), 1);
         // 回退值同样走归一：`custom-local:` 前缀不应让同一模型裂成两条线
-        assert!(e.by_model.contains_key("deepseek-v4.1-flash"), "{:?}", e.by_model.keys());
+        assert!(
+            e.by_model.contains_key("deepseek-v4.1-flash"),
+            "{:?}",
+            e.by_model.keys()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1755,7 +1913,8 @@ mod tests {
     #[test]
     fn message_model_accepts_object_extra() {
         assert_eq!(
-            message_model(&json!({ "extra": { "modelId": "custom-local:glm-5.3-flash" } })).as_deref(),
+            message_model(&json!({ "extra": { "modelId": "custom-local:glm-5.3-flash" } }))
+                .as_deref(),
             Some("glm-5.3-flash")
         );
         // 字符串形态（IDE 实际落盘形态）与无 extra 的 user 消息
@@ -2011,13 +2170,19 @@ mod tests {
         };
         let mut paths = Vec::new();
         collect_codebuddy_indexes(&root, &mut paths);
-        assert_eq!(paths.len(), 2, "两套产品布局的会话级索引都应收集：{paths:?}");
+        assert_eq!(
+            paths.len(),
+            2,
+            "两套产品布局的会话级索引都应收集：{paths:?}"
+        );
         assert!(
             paths.iter().any(|p| dir_name(p).as_deref() == Some(conv)),
             "CodeBuddyIDE 会话索引应命中：{paths:?}"
         );
         assert!(
-            paths.iter().any(|p| dir_name(p).as_deref() == Some("vscode-conv")),
+            paths
+                .iter()
+                .any(|p| dir_name(p).as_deref() == Some("vscode-conv")),
             "VSCode 布局的会话索引也应命中：{paths:?}"
         );
         // 同结构下再次调用应稳定（stale 自愈路径不触发）

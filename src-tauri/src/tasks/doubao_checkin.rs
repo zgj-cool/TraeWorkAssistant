@@ -126,7 +126,10 @@ pub(crate) fn probe_own_fresh(data_dir: &std::path::Path, sid: &str) -> bool {
 }
 
 /// 按优先级加载 probe：本账号 sessionid 维度 → 全局兜底；解析失败/过期视为未命中继续尝试
-pub(crate) fn load_campaign_probe(data_dir: &std::path::Path, sid: Option<&str>) -> Option<CampaignProbe> {
+pub(crate) fn load_campaign_probe(
+    data_dir: &std::path::Path,
+    sid: Option<&str>,
+) -> Option<CampaignProbe> {
     let mut keys: Vec<String> = Vec::new();
     if let Some(s) = sid.map(str::trim).filter(|s| !s.is_empty()) {
         keys.push(probe_key_for_sid(s));
@@ -364,7 +367,16 @@ fn campaign_group_from_launch(
     ua: &str,
     device_cookies: &[(String, String)],
 ) -> Result<Option<String>, String> {
-    let body = post_json(agent, LAUNCH_URL, sid, sg, ms, &json!({}), ua, device_cookies)?;
+    let body = post_json(
+        agent,
+        LAUNCH_URL,
+        sid,
+        sg,
+        ms,
+        &json!({}),
+        ua,
+        device_cookies,
+    )?;
     let Some(info) = body
         .get("data")
         .and_then(|d| d.get("ug_campaign_info"))
@@ -432,12 +444,31 @@ fn parse_claim_outcome(body: &Value) -> (bool, bool, bool, String) {
             .unwrap_or("")
             .to_string();
         if bcode == 3 {
-            return (false, false, true, if bmsg.is_empty() { "领取结果确认中，请稍后复查".into() } else { bmsg });
+            return (
+                false,
+                false,
+                true,
+                if bmsg.is_empty() {
+                    "领取结果确认中，请稍后复查".into()
+                } else {
+                    bmsg
+                },
+            );
         }
-        return (false, false, false, format!("biz_error code={bcode}：{bmsg}"));
+        return (
+            false,
+            false,
+            false,
+            format!("biz_error code={bcode}：{bmsg}"),
+        );
     }
     // 无 checked_in 也无 biz_error → 未知形态，按失败处理
-    (false, false, false, "签到未生效（checked_in=false 且无 biz_error）".into())
+    (
+        false,
+        false,
+        false,
+        "签到未生效（checked_in=false 且无 biz_error）".into(),
+    )
 }
 
 /// 2026-11-21 活动改版：task_status → 提交端点分派。
@@ -508,17 +539,16 @@ pub fn run_one(
     let day = crate::doubao_checkin_results::today_key();
     // 修复④：当日「提交类确定性拒绝」标记（claim 被拒/确认中落库时写入）→ 本次不发
     // claim 写请求（launch/detail 只读不受影响），提交前据此短路落只读文案
-    let claim_rejected_today = crate::store::db(data_dir)
-        .kv_get::<bool>(&claim_rejected_key(uid, &day));
+    let claim_rejected_today =
+        crate::store::db(data_dir).kv_get::<bool>(&claim_rejected_key(uid, &day));
     let ms = probe.and_then(|p| p.ms_token.as_deref());
     // 抓包对齐（2026-11-06）：UA/设备 Cookie 取本账号 probe，缺失回退内置常量
     let ua_s = probe
         .and_then(|p| p.ua.as_deref())
         .filter(|s| !s.is_empty())
         .unwrap_or(UA);
-    let device_cookies: &[(String, String)] = probe
-        .map(|p| p.device_cookies.as_slice())
-        .unwrap_or(&[]);
+    let device_cookies: &[(String, String)] =
+        probe.map(|p| p.device_cookies.as_slice()).unwrap_or(&[]);
     let fail = |message: String, detail: Option<&Value>| {
         json!({
             "uid": uid, "name": name, "status": "fail", "reward": Value::Null,
@@ -661,11 +691,20 @@ pub fn run_one(
             }),
         )
     };
-    let claim_res = post_json(agent, &submit_url, sid, sg, ms, &submit_body, ua_s, device_cookies);
+    let claim_res = post_json(
+        agent,
+        &submit_url,
+        sid,
+        sg,
+        ms,
+        &submit_body,
+        ua_s,
+        device_cookies,
+    );
     // 修复④：提交类请求无论成败（含 pending/业务码/网络层失败）完成后计数 +1——
     // 上限口径是「已发出的提交尝试」；写失败落日志（计数丢失会让超限防线失效）
-    if let Err(e) = crate::store::db(data_dir)
-        .kv_set(&claim_submit_count_key(uid, &day), &(submit_count + 1))
+    if let Err(e) =
+        crate::store::db(data_dir).kv_set(&claim_submit_count_key(uid, &day), &(submit_count + 1))
     {
         crate::fs_utils::app_log(
             data_dir,
@@ -764,7 +803,11 @@ pub fn run_one(
                     device_cookies,
                 ) {
                     let re = parse_detail(&re_body);
-                    if re.get("checked_in_today").and_then(Value::as_bool).unwrap_or(false) {
+                    if re
+                        .get("checked_in_today")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
                         return json!({
                             "uid": uid, "name": name, "status": "already", "reward": Value::Null,
                             "continuous_days": re.get("continuous_days").cloned().unwrap_or(Value::Null),
@@ -774,7 +817,10 @@ pub fn run_one(
                             "day": day,
                         });
                     }
-                    let has_task = re.get("has_signin_task").and_then(Value::as_bool).unwrap_or(false);
+                    let has_task = re
+                        .get("has_signin_task")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     // 2026-11-21 排障：发奖端点 710010702 两层嫌疑——①抓包参数缺失/过期
                     // （回退内置参数的形态已知被拒）；②账号级风控（客户端手动签到同报
                     // 「签到失败」即为②，伪装 system error，通常 24h 内过期）。文案分层明示
@@ -830,7 +876,14 @@ fn append_history(data_dir: &std::path::Path, event: Value) {
 /// 其他字段不覆盖。
 fn merge_checkin_updates_into_pool(
     latest: &mut Value,
-    updates: &[(String, String, Option<i64>, Option<i64>, Option<String>, String)],
+    updates: &[(
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        String,
+    )],
 ) -> usize {
     // (uid, status, quota_total, continuous_days, last_date, run_at)
     let mut merged = 0usize;
@@ -842,7 +895,9 @@ fn merge_checkin_updates_into_pool(
             else {
                 continue; // 签到期间被删除的账号不复活
             };
-            let Some(obj) = acc.as_object_mut() else { continue };
+            let Some(obj) = acc.as_object_mut() else {
+                continue;
+            };
             obj.insert("checkin_last_run_at".into(), Value::String(run_at.clone()));
             if let Some(t) = quota_total {
                 obj.insert("quota_total".into(), Value::Number((*t).into()));
@@ -895,9 +950,8 @@ pub fn probe_detail(
         .and_then(|p| p.ua.as_deref())
         .filter(|s| !s.is_empty())
         .unwrap_or(UA);
-    let device_cookies: &[(String, String)] = probe
-        .map(|p| p.device_cookies.as_slice())
-        .unwrap_or(&[]);
+    let device_cookies: &[(String, String)] =
+        probe.map(|p| p.device_cookies.as_slice()).unwrap_or(&[]);
     // 活动组：launch 实际投放组优先（审查修复 #2：命中缓存免重复 launch），
     // 失败/字段缺失回退 SCENE（与 run_one 同语义）
     let group = match campaign_group_cached(sid) {
@@ -927,7 +981,9 @@ pub fn probe_detail(
 }
 
 /// 收集池内可签到目标（uid + 凭证 + name），避免边遍历边写
-fn collect_targets(state: &AppState) -> Result<Vec<(String, String, Option<String>, String)>, String> {
+fn collect_targets(
+    state: &AppState,
+) -> Result<Vec<(String, String, Option<String>, String)>, String> {
     let pool: Value =
         serde_json::to_value(crate::commands::doubao::load_pool(state)).unwrap_or(json!({}));
     let accounts = pool
@@ -964,7 +1020,12 @@ fn collect_targets(state: &AppState) -> Result<Vec<(String, String, Option<Strin
 /// 返回是否实际落库（审查 M-3）：false 仅在 task 批量 skip_on_busy=true 且跨进程
 /// 落库锁 Busy 幂等跳过时出现——调用方 run_batch 据此打 skipped_busy 交调度器
 /// 不 mark_run、下一轮重跑补录（已签账号幂等归 already），防结果丢失且无法补录。
-fn persist_outcomes(state: &AppState, outcomes: &[Value], source: &str, skip_on_busy: bool) -> bool {
+fn persist_outcomes(
+    state: &AppState,
+    outcomes: &[Value],
+    source: &str,
+    skip_on_busy: bool,
+) -> bool {
     // ① 按日落库（success/already/fail/skip 全记；reward 仅 success 携带）。
     // day 取 outcome 产生时刻打点（跨零点批次各归各日）；旧 outcome 无 day 回退当日。
     // message 仅 fail/skip 携带（失败原因/确定性跳过原因落库，切页/重开后日历明细
@@ -973,8 +1034,14 @@ fn persist_outcomes(state: &AppState, outcomes: &[Value], source: &str, skip_on_
     let entries = outcomes.iter().map(|o| {
         let status = o.get("status").and_then(Value::as_str).unwrap_or("fail");
         (
-            o.get("uid").and_then(Value::as_str).unwrap_or("").to_string(),
-            o.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+            o.get("uid")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            o.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             status.to_string(),
             o.get("reward").and_then(Value::as_i64),
             (status == "fail" || status == "skip")
@@ -985,20 +1052,37 @@ fn persist_outcomes(state: &AppState, outcomes: &[Value], source: &str, skip_on_
                         .map(String::from)
                 })
                 .flatten(),
-            o.get("day").and_then(Value::as_str).unwrap_or(&today).to_string(),
+            o.get("day")
+                .and_then(Value::as_str)
+                .unwrap_or(&today)
+                .to_string(),
         )
     });
     // skip_on_busy 由调用方按来源决定（task 批量=true / manual 单账号=false，见函数注释）
-    let persisted = crate::doubao_checkin_results::record_day_at(&state.data_dir, entries, skip_on_busy);
+    let persisted =
+        crate::doubao_checkin_results::record_day_at(&state.data_dir, entries, skip_on_busy);
 
     // ② 池回写（两阶段短临界区：重读最新池按 uid 合并）
     let run_at = fs_utils::now_ts();
-    let updates: Vec<(String, String, Option<i64>, Option<i64>, Option<String>, String)> = outcomes
+    let updates: Vec<(
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        String,
+    )> = outcomes
         .iter()
         .map(|o| {
             (
-                o.get("uid").and_then(Value::as_str).unwrap_or("").to_string(),
-                o.get("status").and_then(Value::as_str).unwrap_or("fail").to_string(),
+                o.get("uid")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                o.get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("fail")
+                    .to_string(),
                 o.get("total_amount").and_then(Value::as_i64),
                 o.get("continuous_days").and_then(Value::as_i64),
                 o.get("last_checkin_date")
@@ -1009,7 +1093,10 @@ fn persist_outcomes(state: &AppState, outcomes: &[Value], source: &str, skip_on_
         })
         .collect();
     if !updates.is_empty() {
-        let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .doubao_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut latest: Value =
             serde_json::to_value(crate::commands::doubao::load_pool(state)).unwrap_or(json!({}));
         let merged = merge_checkin_updates_into_pool(&mut latest, &updates);
@@ -1058,7 +1145,9 @@ fn split_claim_rejected_fails(outcomes: &[Value]) -> (usize, usize) {
         .iter()
         .filter(|o| {
             o.get("status").and_then(Value::as_str) == Some("fail")
-                && o.get("claim_rejected").and_then(Value::as_bool).unwrap_or(false)
+                && o.get("claim_rejected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
         })
         .count();
     let failed = outcomes
@@ -1128,7 +1217,10 @@ fn spawn_pending_recheck(
                     name.clone(),
                     "skip".to_string(),
                     None,
-                    Some("领取确认中未翻转——请打开豆包客户端点击签到领取（当日不再重试提交）".to_string()),
+                    Some(
+                        "领取确认中未翻转——请打开豆包客户端点击签到领取（当日不再重试提交）"
+                            .to_string(),
+                    ),
                     day.clone(),
                 )],
                 false,
@@ -1206,7 +1298,9 @@ pub fn run_batch(state: &AppState, app: Option<&tauri::AppHandle>) -> Result<Val
                     &format!("豆包签到轮次锁获取失败：{}", fail.describe()),
                 );
             }
-            return Ok(json!({ "ok": true, "skipped": "其他进程正在执行签到，本轮跳过", "reason": fail.describe() }));
+            return Ok(
+                json!({ "ok": true, "skipped": "其他进程正在执行签到，本轮跳过", "reason": fail.describe() }),
+            );
         }
     };
     let targets = collect_targets(state)?;
@@ -1218,7 +1312,10 @@ pub fn run_batch(state: &AppState, app: Option<&tauri::AppHandle>) -> Result<Val
         match super::doubao_probe::ensure_fresh_probes(state, app, &targets) {
             Ok(()) => None,
             Err(e) => {
-                fs_utils::app_log(&state.data_dir, &format!("[probe-keepalive] 保活未完成: {e}"));
+                fs_utils::app_log(
+                    &state.data_dir,
+                    &format!("[probe-keepalive] 保活未完成: {e}"),
+                );
                 Some(e)
             }
         };
@@ -1243,7 +1340,15 @@ pub fn run_batch(state: &AppState, app: Option<&tauri::AppHandle>) -> Result<Val
         // 回退语义由 load_campaign_probe 内部保证（本账号键 → 全局键两级回退）；
         // 外层再 or_else 全局快照属死分支，且命中时取的是循环前更旧快照
         let probe = load_campaign_probe(&state.data_dir, Some(sid));
-        let outcome = run_one(&agent, &state.data_dir, uid, sid, sg.as_deref(), name, probe.as_ref());
+        let outcome = run_one(
+            &agent,
+            &state.data_dir,
+            uid,
+            sid,
+            sg.as_deref(),
+            name,
+            probe.as_ref(),
+        );
         // 修复②：确认中（pending）→ 10 分钟后 detail-only 复查（后台线程，不占调度
         // 轮；复查只读不发 claim 写请求，见 spawn_pending_recheck）
         if outcome
@@ -1374,7 +1479,11 @@ pub fn run_batch(state: &AppState, app: Option<&tauri::AppHandle>) -> Result<Val
 }
 
 /// 单账号签到（应用内手动路径）：读池凭证 → probe 保活 → run_one → 落库/回写/历史
-pub fn checkin_single(state: &AppState, app: Option<&tauri::AppHandle>, uid: &str) -> Result<Value, String> {
+pub fn checkin_single(
+    state: &AppState,
+    app: Option<&tauri::AppHandle>,
+    uid: &str,
+) -> Result<Value, String> {
     let targets = collect_targets(state)?;
     // 首查绑定目标引用复用，消除同谓词二次 find(...).unwrap()（let-else 已保证存在）
     let Some(target) = targets.iter().find(|(u, _, _, _)| u == uid) else {
@@ -1387,7 +1496,10 @@ pub fn checkin_single(state: &AppState, app: Option<&tauri::AppHandle>, uid: &st
         match super::doubao_probe::ensure_fresh_probes(state, app, std::slice::from_ref(target)) {
             Ok(()) => None,
             Err(e) => {
-                fs_utils::app_log(&state.data_dir, &format!("[probe-keepalive] 保活未完成: {e}"));
+                fs_utils::app_log(
+                    &state.data_dir,
+                    &format!("[probe-keepalive] 保活未完成: {e}"),
+                );
                 Some(e)
             }
         };
@@ -1396,7 +1508,15 @@ pub fn checkin_single(state: &AppState, app: Option<&tauri::AppHandle>, uid: &st
     // run_batch 同口径）；外层再 or_else 全局查询属死分支（内部已试过全局键）
     let probe = load_campaign_probe(&state.data_dir, Some(sid));
     // 手动触发与调度路径同受修复④约束：当日拒绝标记/每日提交上限在 run_one 内生效
-    let outcome = run_one(&agent, &state.data_dir, uid, sid, sg.as_deref(), name, probe.as_ref());
+    let outcome = run_one(
+        &agent,
+        &state.data_dir,
+        uid,
+        sid,
+        sg.as_deref(),
+        name,
+        probe.as_ref(),
+    );
     // 修复②：确认中 → 10 分钟后 detail-only 复查（与 run_batch 同款后台线程）
     if outcome
         .get("pending_recheck")
@@ -1435,7 +1555,8 @@ mod doubao_checkin_tests {
     }
 
     fn temp_probe_dir(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("aiwork_checkin_probe_{tag}_{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("aiwork_checkin_probe_{tag}_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&d);
         d
     }
@@ -1448,10 +1569,22 @@ mod doubao_checkin_tests {
         let p = load_campaign_probe(&d, Some("sid-A")).expect("应回退到全局");
         assert_eq!(p.ms_token.as_deref(), Some("global_ms"));
         // 本账号键存在且新鲜 → 优先本账号
-        crate::vault::ns_set(&d, "doubao", &probe_key_for_sid("sid-A"), &probe_json(0, "own_ms")).unwrap();
+        crate::vault::ns_set(
+            &d,
+            "doubao",
+            &probe_key_for_sid("sid-A"),
+            &probe_json(0, "own_ms"),
+        )
+        .unwrap();
         let p = load_campaign_probe(&d, Some("sid-A")).expect("应取本账号");
         assert_eq!(p.ms_token.as_deref(), Some("own_ms"));
-        assert_eq!(p.device_cookies.iter().find(|(k, _)| k == "ttwid").map(|(_, v)| v.as_str()), Some("tt1"));
+        assert_eq!(
+            p.device_cookies
+                .iter()
+                .find(|(k, _)| k == "ttwid")
+                .map(|(_, v)| v.as_str()),
+            Some("tt1")
+        );
         assert!(p.ua.as_deref().unwrap_or("").contains("2.35.4"));
         // 其他账号不受影响 → 仍回退全局
         let p = load_campaign_probe(&d, Some("sid-B")).expect("B 应回退全局");
@@ -1461,7 +1594,13 @@ mod doubao_checkin_tests {
     #[test]
     fn probe_本账号过期_全局新鲜时回退全局() {
         let d = temp_probe_dir("stale");
-        crate::vault::ns_set(&d, "doubao", &probe_key_for_sid("sid-X"), &probe_json(30, "stale_ms")).unwrap();
+        crate::vault::ns_set(
+            &d,
+            "doubao",
+            &probe_key_for_sid("sid-X"),
+            &probe_json(30, "stale_ms"),
+        )
+        .unwrap();
         crate::vault::ns_set(&d, "doubao", "campaign_probe", &probe_json(1, "fresh_ms")).unwrap();
         let p = load_campaign_probe(&d, Some("sid-X")).expect("过期键应跳过取全局");
         assert_eq!(p.ms_token.as_deref(), Some("fresh_ms"));
@@ -1472,7 +1611,13 @@ mod doubao_checkin_tests {
         let d = temp_probe_dir("none");
         assert!(load_campaign_probe(&d, Some("sid-C")).is_none());
         assert!(load_campaign_probe(&d, None).is_none());
-        crate::vault::ns_set(&d, "doubao", &probe_key_for_sid("sid-C"), &probe_json(25, "old")).unwrap();
+        crate::vault::ns_set(
+            &d,
+            "doubao",
+            &probe_key_for_sid("sid-C"),
+            &probe_json(25, "old"),
+        )
+        .unwrap();
         crate::vault::ns_set(&d, "doubao", "campaign_probe", &probe_json(25, "old")).unwrap();
         assert!(load_campaign_probe(&d, Some("sid-C")).is_none());
     }
@@ -1609,11 +1754,32 @@ mod doubao_checkin_tests {
         // 失败率——trend_from 单列 skip 计数（2026-11-20 看板：不再并入 already，
         // 前端堆叠图单独灰柱展示）
         let mut f = crate::doubao_checkin_results::ResultsFile::default();
-        f.record_day("2026-11-17", [
-            ("u1".into(), "账号1".into(), "success".into(), Some(200), None),
-            ("u2".into(), "账号2".into(), "skip".into(), None, Some("未投放".into())),
-            ("u3".into(), "账号3".into(), "fail".into(), None, Some("网络失败".into())),
-        ]);
+        f.record_day(
+            "2026-11-17",
+            [
+                (
+                    "u1".into(),
+                    "账号1".into(),
+                    "success".into(),
+                    Some(200),
+                    None,
+                ),
+                (
+                    "u2".into(),
+                    "账号2".into(),
+                    "skip".into(),
+                    None,
+                    Some("未投放".into()),
+                ),
+                (
+                    "u3".into(),
+                    "账号3".into(),
+                    "fail".into(),
+                    None,
+                    Some("网络失败".into()),
+                ),
+            ],
+        );
         let trend = crate::doubao_checkin_results::trend_from(&f, 7);
         assert_eq!(trend.len(), 1);
         assert_eq!(trend[0].ok, 1);
@@ -1627,12 +1793,26 @@ mod doubao_checkin_tests {
     #[test]
     fn record_day_fail不覆盖skip() {
         let mut f = crate::doubao_checkin_results::ResultsFile::default();
-        f.record_day("2026-11-17", [
-            ("u1".into(), "账号1".into(), "skip".into(), None, Some("未投放".into())),
-        ]);
-        f.record_day("2026-11-17", [
-            ("u1".into(), "账号1".into(), "fail".into(), None, Some("网络失败".into())),
-        ]);
+        f.record_day(
+            "2026-11-17",
+            [(
+                "u1".into(),
+                "账号1".into(),
+                "skip".into(),
+                None,
+                Some("未投放".into()),
+            )],
+        );
+        f.record_day(
+            "2026-11-17",
+            [(
+                "u1".into(),
+                "账号1".into(),
+                "fail".into(),
+                None,
+                Some("网络失败".into()),
+            )],
+        );
         let day = f.days.get("2026-11-17").unwrap();
         let st = day.accounts.get("u1").unwrap();
         assert_eq!(st.status, "skip");
@@ -1669,14 +1849,20 @@ mod doubao_checkin_tests {
         ]});
         let updates = vec![
             (
-                "u1".to_string(), "success".to_string(),
-                Some(1700), Some(6), Some("2026-10-27".to_string()),
+                "u1".to_string(),
+                "success".to_string(),
+                Some(1700),
+                Some(6),
+                Some("2026-10-27".to_string()),
                 "2026-10-27T09:15:00".to_string(),
             ),
             // u2：签到期间被删除 → 不得复活
             (
-                "u2".to_string(), "already".to_string(),
-                Some(100), Some(1), Some("2026-10-27".to_string()),
+                "u2".to_string(),
+                "already".to_string(),
+                Some(100),
+                Some(1),
+                Some("2026-10-27".to_string()),
                 "2026-10-27T09:15:00".to_string(),
             ),
         ];
@@ -1689,7 +1875,10 @@ mod doubao_checkin_tests {
         assert_eq!(a1["checkin_continuous_days"], 6);
         assert_eq!(a1["checkin_last_date"], "2026-10-27");
         assert_eq!(a1["checkin_last_run_at"], "2026-10-27T09:15:00");
-        assert_eq!(a1["quota_summary"], "旧摘要", "并发方更新的其他字段不被覆盖");
+        assert_eq!(
+            a1["quota_summary"], "旧摘要",
+            "并发方更新的其他字段不被覆盖"
+        );
     }
 
     #[test]
@@ -1723,7 +1912,10 @@ mod doubao_checkin_tests {
         )];
         let _ = merge_checkin_updates_into_pool(&mut latest2, &updates2);
         let a2 = latest2["accounts"].as_array().unwrap().first().unwrap();
-        assert_eq!(a2["quota_total"], 900, "fail 且 detail 未成功 → 保留旧总额度");
+        assert_eq!(
+            a2["quota_total"], 900,
+            "fail 且 detail 未成功 → 保留旧总额度"
+        );
     }
 
     // ── 修复④：失败分流（run_batch Err/Ok 判定口径）──
@@ -1736,7 +1928,11 @@ mod doubao_checkin_tests {
             json!({"uid": "u3", "status": "success"}),
         ];
         let (rejected, other) = split_claim_rejected_fails(&outcomes);
-        assert_eq!((rejected, other), (2, 0), "全部确定性拒绝 → 返 Ok 不进重试链");
+        assert_eq!(
+            (rejected, other),
+            (2, 0),
+            "全部确定性拒绝 → 返 Ok 不进重试链"
+        );
     }
 
     #[test]
@@ -1759,7 +1955,8 @@ mod doubao_checkin_tests {
         ];
         assert_eq!(split_claim_rejected_fails(&outcomes), (0, 0));
         // fail 但未带 claim_rejected 标记（如 detail 查询失败）→ 归其他失败
-        let outcomes2 = vec![json!({"uid": "u4", "status": "fail", "message": "detail 查询：请求失败"})];
+        let outcomes2 =
+            vec![json!({"uid": "u4", "status": "fail", "message": "detail 查询：请求失败"})];
         assert_eq!(split_claim_rejected_fails(&outcomes2), (0, 1));
     }
 
@@ -1768,9 +1965,18 @@ mod doubao_checkin_tests {
     #[test]
     fn 当日kv标记键_格式与日期内嵌() {
         let day = crate::doubao_checkin_results::today_key();
-        assert_eq!(claim_rejected_key("u1", "2026-11-20"), "doubao_claim_rejected:u1:2026-11-20");
-        assert_eq!(claim_submit_count_key("u1", &day), format!("doubao_claim_submit_count:u1:{day}"));
-        assert_eq!(claim_pending_key("u2", &day), format!("doubao_claim_pending:u2:{day}"));
+        assert_eq!(
+            claim_rejected_key("u1", "2026-11-20"),
+            "doubao_claim_rejected:u1:2026-11-20"
+        );
+        assert_eq!(
+            claim_submit_count_key("u1", &day),
+            format!("doubao_claim_submit_count:u1:{day}")
+        );
+        assert_eq!(
+            claim_pending_key("u2", &day),
+            format!("doubao_claim_pending:u2:{day}")
+        );
     }
 
     /// 当日拒绝标记 kv 往返 + 跨日自然失效（键内嵌日期，次日读取为 false）
@@ -1780,13 +1986,20 @@ mod doubao_checkin_tests {
         let _ = std::fs::create_dir_all(&d);
         let day = crate::doubao_checkin_results::today_key();
         let db = crate::store::db(&d);
-        assert!(!db.kv_get::<bool>(&claim_rejected_key("u1", &day)), "未标记默认 false");
+        assert!(
+            !db.kv_get::<bool>(&claim_rejected_key("u1", &day)),
+            "未标记默认 false"
+        );
         claim_rejected_mark(&d, "u1", &day);
-        assert!(db.kv_get::<bool>(&claim_rejected_key("u1", &day)), "标记后当日生效");
+        assert!(
+            db.kv_get::<bool>(&claim_rejected_key("u1", &day)),
+            "标记后当日生效"
+        );
         // 昨日键独立，不受今日标记影响（跨日自然失效口径）
         assert!(!db.kv_get::<bool>(&claim_rejected_key("u1", "2020-01-01")));
         // 计数键往返（i64）
-        db.kv_set(&claim_submit_count_key("u1", &day), &2i64).unwrap();
+        db.kv_set(&claim_submit_count_key("u1", &day), &2i64)
+            .unwrap();
         assert_eq!(db.kv_get::<i64>(&claim_submit_count_key("u1", &day)), 2);
         let _ = std::fs::remove_dir_all(&d);
     }

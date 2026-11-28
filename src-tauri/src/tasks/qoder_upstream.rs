@@ -126,7 +126,12 @@ fn norm_model_id(s: &str) -> String {
 /// 匹配规则：目录 id 经 [`norm_model_id`] 归一后**全等**——按全等而非前缀，
 /// 避免误伤名称漂移后的其它模型（如 `Auto Coder` 之类）。
 const REMOVED_MODEL_IDS: &[&str] = &[
-    "auto", "cantus", "efficient", "performance", "sonus", "ultimate",
+    "auto",
+    "cantus",
+    "efficient",
+    "performance",
+    "sonus",
+    "ultimate",
 ];
 
 /// 模型厂商标注（id 经 [`norm_model_id`] 归一 → 厂商；目录展示用，不参与路由）。
@@ -163,22 +168,112 @@ fn vendor_of(id: &str) -> Option<&'static str> {
 /// 倍率取**正常价**：断网/未登录才用这张表，折扣由远程刷新如实带回。
 fn fallback(region: QoderRegion) -> Vec<Value> {
     let global: &[(&str, &str, bool, bool, &[&str], bool, bool, &str)] = &[
-        ("Qwen3.8-Flash", "qfmodel", true, true, &["low", "medium", "xhigh"], true, true, "0.08"),
-        ("Qwen3.8-Max", "qmodel_38max", true, true, &["low", "medium", "xhigh"], true, true, "0.5"),
+        (
+            "Qwen3.8-Flash",
+            "qfmodel",
+            true,
+            true,
+            &["low", "medium", "xhigh"],
+            true,
+            true,
+            "0.08",
+        ),
+        (
+            "Qwen3.8-Max",
+            "qmodel_38max",
+            true,
+            true,
+            &["low", "medium", "xhigh"],
+            true,
+            true,
+            "0.5",
+        ),
         // 产品决策下线的模型（Auto/Ultimate/Performance/Efficient/Sonus/Cantus）
         // 不进兜底表——远程清单带回也会被 `REMOVED_MODEL_IDS` 过滤（parse_catalog）
-        ("Qwen3.7-Max", "qmodel_latest", true, true, &[], true, false, "0.5"),
+        (
+            "Qwen3.7-Max",
+            "qmodel_latest",
+            true,
+            true,
+            &[],
+            true,
+            false,
+            "0.5",
+        ),
         // `Qwen3.7-Plus` 带连字符：上游 display_name 就是这个形态（远程刷新走
         // display_name 去空白）；少连字符会让同一模型产出两种 id
-        ("Qwen3.7-Plus", "qmodel", false, false, &[], true, false, "0.1"),
-        ("Kimi-K3", "kmodel_latest", false, false, &[], true, false, "0.8"),
-        ("Kimi-K2.8-Preview", "kmodel", false, false, &[], true, false, "0.3"),
+        (
+            "Qwen3.7-Plus",
+            "qmodel",
+            false,
+            false,
+            &[],
+            true,
+            false,
+            "0.1",
+        ),
+        (
+            "Kimi-K3",
+            "kmodel_latest",
+            false,
+            false,
+            &[],
+            true,
+            false,
+            "0.8",
+        ),
+        (
+            "Kimi-K2.8-Preview",
+            "kmodel",
+            false,
+            false,
+            &[],
+            true,
+            false,
+            "0.3",
+        ),
         ("GLM-5.3", "gmodel", true, true, &[], true, false, "0.6"),
-        ("GLM-5.3-Flash", "gfmodel", true, true, &[], true, false, "0.1"),
-        ("DeepSeek-V4-Pro", "dmodel", true, true, &[], true, false, "0.8"),
-        ("DeepSeek-Flash", "dfmodel", true, true, &[], true, false, "0.2"),
+        (
+            "GLM-5.3-Flash",
+            "gfmodel",
+            true,
+            true,
+            &[],
+            true,
+            false,
+            "0.1",
+        ),
+        (
+            "DeepSeek-V4-Pro",
+            "dmodel",
+            true,
+            true,
+            &[],
+            true,
+            false,
+            "0.8",
+        ),
+        (
+            "DeepSeek-Flash",
+            "dfmodel",
+            true,
+            true,
+            &[],
+            true,
+            false,
+            "0.2",
+        ),
         // 名称漂移修正（2026-10-01 CN 实抓）：上游 mmodel 现为 MiniMax-M2.7
-        ("MiniMax-M2.7", "mmodel", false, false, &[], true, false, "0.2"),
+        (
+            "MiniMax-M2.7",
+            "mmodel",
+            false,
+            false,
+            &[],
+            true,
+            false,
+            "0.2",
+        ),
     ];
     // CN 表对齐 2026-10-01 model/list 全量实抓（temp/qoder_model_list_full.json，
     // 67856B 真签名直通）——倍率/名称/efforts/is_vl 全按上游实抓值：
@@ -192,35 +287,158 @@ fn fallback(region: QoderRegion) -> Vec<Value> {
     // DeepSeek 系 [high,max(,low)]、Kimi 系 [high,low,max]；Qwen3.7 系 tc 有但
     // efforts 空 = 不支持档位；MiniMax-M2.7 无 thinking_config。
     let cn: &[(&str, &str, bool, bool, &[&str], bool, bool, &str)] = &[
-        ("Qwen3.8-Max", "qmodel_38max", true, true, &["xhigh", "low", "medium"], true, false, "0.5"),
-        ("Qwen3.8-Flash", "qfmodel", true, true, &["xhigh", "low", "medium"], true, false, "0.08"),
-        ("Qwen3.7-Max", "qmodel_latest", true, false, &[], true, false, "0.5"),
-        ("Qwen3.7-Plus", "qmodel", true, false, &[], true, false, "0.1"),
-        ("Qwen3.7-Flash", "q37fmodel", true, false, &[], true, false, "0.1"),
-        ("DeepSeek-V4-Pro", "dmodel", true, true, &["high", "max"], true, false, "0.5"),
-        ("DeepSeek-Flash", "dfmodel", true, true, &["high", "max", "low"], true, false, "0.1"),
-        ("GLM-5.3", "gmodel", true, true, &["high", "low", "max"], true, false, "0.8"),
-        ("GLM-5.3-Flash", "gfmodel", true, true, &["high", "max"], true, false, "0.1"),
-        ("GLM-5.2", "gm51model", true, true, &["high", "max"], true, false, "0.6"),
-        ("Kimi-K3", "kmodel_latest", true, true, &["high", "low", "max"], true, false, "1.4"),
-        ("Kimi-K2.8-Preview", "kmodel", true, true, &["high", "low", "max"], true, false, "0.8"),
-        ("MiniMax-M2.7", "mmodel", false, false, &[], false, false, "0.2"),
+        (
+            "Qwen3.8-Max",
+            "qmodel_38max",
+            true,
+            true,
+            &["xhigh", "low", "medium"],
+            true,
+            false,
+            "0.5",
+        ),
+        (
+            "Qwen3.8-Flash",
+            "qfmodel",
+            true,
+            true,
+            &["xhigh", "low", "medium"],
+            true,
+            false,
+            "0.08",
+        ),
+        (
+            "Qwen3.7-Max",
+            "qmodel_latest",
+            true,
+            false,
+            &[],
+            true,
+            false,
+            "0.5",
+        ),
+        (
+            "Qwen3.7-Plus",
+            "qmodel",
+            true,
+            false,
+            &[],
+            true,
+            false,
+            "0.1",
+        ),
+        (
+            "Qwen3.7-Flash",
+            "q37fmodel",
+            true,
+            false,
+            &[],
+            true,
+            false,
+            "0.1",
+        ),
+        (
+            "DeepSeek-V4-Pro",
+            "dmodel",
+            true,
+            true,
+            &["high", "max"],
+            true,
+            false,
+            "0.5",
+        ),
+        (
+            "DeepSeek-Flash",
+            "dfmodel",
+            true,
+            true,
+            &["high", "max", "low"],
+            true,
+            false,
+            "0.1",
+        ),
+        (
+            "GLM-5.3",
+            "gmodel",
+            true,
+            true,
+            &["high", "low", "max"],
+            true,
+            false,
+            "0.8",
+        ),
+        (
+            "GLM-5.3-Flash",
+            "gfmodel",
+            true,
+            true,
+            &["high", "max"],
+            true,
+            false,
+            "0.1",
+        ),
+        (
+            "GLM-5.2",
+            "gm51model",
+            true,
+            true,
+            &["high", "max"],
+            true,
+            false,
+            "0.6",
+        ),
+        (
+            "Kimi-K3",
+            "kmodel_latest",
+            true,
+            true,
+            &["high", "low", "max"],
+            true,
+            false,
+            "1.4",
+        ),
+        (
+            "Kimi-K2.8-Preview",
+            "kmodel",
+            true,
+            true,
+            &["high", "low", "max"],
+            true,
+            false,
+            "0.8",
+        ),
+        (
+            "MiniMax-M2.7",
+            "mmodel",
+            false,
+            false,
+            &[],
+            false,
+            false,
+            "0.2",
+        ),
     ];
-    let rows = if region == QoderRegion::Cn { cn } else { global };
+    let rows = if region == QoderRegion::Cn {
+        cn
+    } else {
+        global
+    };
     rows.iter()
-        .map(|(id, key, reasoning, supports_effort, efforts, vision, enabled, factor)| {
-            entry(
-                id,
-                key,
-                *reasoning,
-                if *supports_effort { efforts } else { &[] },
-                *vision,
-                *enabled,
-                DEFAULT_CONTEXT_WINDOW,
-                "system",
-                &credits_of_text(factor),
-            )
-        })
+        .map(
+            |(id, key, reasoning, supports_effort, efforts, vision, enabled, factor)| {
+                entry(
+                    id,
+                    key,
+                    *reasoning,
+                    if *supports_effort { efforts } else { &[] },
+                    *vision,
+                    *enabled,
+                    DEFAULT_CONTEXT_WINDOW,
+                    "system",
+                    &credits_of_text(factor),
+                )
+            },
+        )
         .collect()
 }
 
@@ -437,9 +655,10 @@ impl Drop for CatalogTestGuard {
 
 /// 测试互斥入口：返回 (锁守卫, 复位守卫)，绑定到一个 let 即可
 #[cfg(test)]
-pub(crate) fn catalog_test_guard(
-) -> (std::sync::MutexGuard<'static, ()>, CatalogTestGuard) {
-    let lock = catalog_test_lock().lock().unwrap_or_else(|p| p.into_inner());
+pub(crate) fn catalog_test_guard() -> (std::sync::MutexGuard<'static, ()>, CatalogTestGuard) {
+    let lock = catalog_test_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     (lock, CatalogTestGuard)
 }
 
@@ -762,7 +981,10 @@ fn parse_catalog(payload: &Value) -> Vec<Value> {
             .and_then(Value::as_i64)
             .filter(|v| *v > 0)
             .unwrap_or(DEFAULT_CONTEXT_WINDOW);
-        let source = item.get("source").and_then(Value::as_str).unwrap_or("system");
+        let source = item
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("system");
         // 倍率：上游在条目顶层给 `price_factor`（0~3.2），折扣时段本身就是折后价
         let credits = credits_of(item);
 
@@ -906,7 +1128,12 @@ pub struct ClassifiedError {
 
 impl ClassifiedError {
     fn new(kind: UpstreamKind, message: impl Into<String>, pricing_url: Option<String>) -> Self {
-        Self { kind, message: message.into(), pricing_url, queue: None }
+        Self {
+            kind,
+            message: message.into(),
+            pricing_url,
+            queue: None,
+        }
     }
 }
 
@@ -938,8 +1165,9 @@ const AUTH_CODES: &[&str] = &["105"];
 /// 额度类：110 每日用量上限、112 额度耗尽、113 用量配额耗尽、114 试用额度用完、
 /// 115 免费用户配额用完、116/117/118 团队/成员/个人 Credits 用完、
 /// 119 所选模型的免费额度用完、122 计费组上限
-const QUOTA_CODES: &[&str] =
-    &["110", "112", "113", "114", "115", "116", "117", "118", "119", "122"];
+const QUOTA_CODES: &[&str] = &[
+    "110", "112", "113", "114", "115", "116", "117", "118", "119", "122",
+];
 
 /// 上下文长度参数的正文特征（小写比对；contextlength 覆盖 camelCase 字段名）
 const CONTEXT_PARAM_SIGNALS: &[&str] = &["context_length", "contextlength", "context length"];
@@ -1069,7 +1297,11 @@ fn raw_contains_numeric_code(flat: &str, needle: &str) -> bool {
     let mut from = 0usize;
     while let Some(pos) = flat[from..].find(needle) {
         let after = from + pos + needle.len();
-        if !flat[after..].chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        if !flat[after..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_digit())
+        {
             return true;
         }
         from = after;
@@ -1155,7 +1387,11 @@ pub fn classify_upstream_error(status: u16, text: &str) -> ClassifiedError {
     // 健康账号被 HardCredit 冷却到次日 04:00，且路由层「上下文被拒」终局分支
     // （仅接 Unknown）永不命中。排队/鉴权/额度业务码与 401/429 已在上方先判，
     // 不会被吞；仅限 400，403 等仍走原链
-    if status == 400 && CONTEXT_PARAM_SIGNALS.iter().any(|signal| body.contains(signal)) {
+    if status == 400
+        && CONTEXT_PARAM_SIGNALS
+            .iter()
+            .any(|signal| body.contains(signal))
+    {
         return ClassifiedError::new(
             UpstreamKind::Unknown,
             "上游拒绝了上下文长度参数（context_length）",
@@ -1271,18 +1507,16 @@ pub fn make_qoder_request(
         Err(e) => {
             // 四分型传输错误（与 make_wb_request 逐字对齐，仅 host 换成 Qoder）
             let s = format!("{}", e);
-            let detail = if s.contains("dns")
-                || s.contains("resolve")
-                || s.contains("name resolution")
-            {
-                format!("DNS解析失败（{QODER_CHAT_HOST}），请检查网络: {}", e)
-            } else if s.contains("timed out") || s.contains("timeout") {
-                format!("连接超时（{QODER_CHAT_HOST} 10秒内未响应）: {}", e)
-            } else if s.contains("tls") || s.contains("certificate") || s.contains("ssl") {
-                format!("TLS证书验证失败: {}", e)
-            } else {
-                format!("传输错误: {}", e)
-            };
+            let detail =
+                if s.contains("dns") || s.contains("resolve") || s.contains("name resolution") {
+                    format!("DNS解析失败（{QODER_CHAT_HOST}），请检查网络: {}", e)
+                } else if s.contains("timed out") || s.contains("timeout") {
+                    format!("连接超时（{QODER_CHAT_HOST} 10秒内未响应）: {}", e)
+                } else if s.contains("tls") || s.contains("certificate") || s.contains("ssl") {
+                    format!("TLS证书验证失败: {}", e)
+                } else {
+                    format!("传输错误: {}", e)
+                };
             Err((502, detail, None))
         }
     }
@@ -1330,7 +1564,11 @@ pub fn parse_sse_line(data: &str) -> SseEvent {
             };
             // 审查 P3：statusCodeValue 是 i64，`as u16` 直接截断会把越界值映射
             // 进合法状态码区间（如 65937 → 401 误入换号链）；越界一律按 502 网关错
-            let code = if (100..=599).contains(&status) { status as u16 } else { 502 };
+            let code = if (100..=599).contains(&status) {
+                status as u16
+            } else {
+                502
+            };
             let classified = classify_upstream_error(code, &raw);
             return SseEvent::Error {
                 status: code,
@@ -1712,7 +1950,14 @@ impl<L: Iterator<Item = String>> QoderTranslate<L> {
             SseEvent::Skip => {}
             SseEvent::Done => self.flush_finish(),
             SseEvent::Chunk(inner) => self.handle_chunk(inner),
-            SseEvent::Error { status, kind, raw, message, pricing_url, queue } => {
+            SseEvent::Error {
+                status,
+                kind,
+                raw,
+                message,
+                pricing_url,
+                queue,
+            } => {
                 {
                     let mut slot = self.err_slot.lock().unwrap_or_else(|e| e.into_inner());
                     *slot = Some(ErrMeta {
@@ -1864,11 +2109,7 @@ impl<L: Iterator<Item = String>> QoderTranslate<L> {
                     *slot = Some(ErrMeta {
                         kind: UpstreamKind::TransportCut,
                         status: 0,
-                        message: format!(
-                            "{} {}",
-                            crate::api_server::TRANSPORT_CUT_MSG_PREFIX,
-                            e
-                        ),
+                        message: format!("{} {}", crate::api_server::TRANSPORT_CUT_MSG_PREFIX, e),
                         raw: String::new(),
                         pricing_url: None,
                         queue: None,
@@ -2137,7 +2378,11 @@ pub fn normalize_tools(tools: Option<&Value>) -> Option<Vec<Value>> {
     }
     let mapped: Vec<Value> = items
         .iter()
-        .filter(|item| item.pointer("/function/name").and_then(Value::as_str).is_some())
+        .filter(|item| {
+            item.pointer("/function/name")
+                .and_then(Value::as_str)
+                .is_some()
+        })
         .map(|item| {
             let mut function = serde_json::Map::new();
             if let Some(name) = item.pointer("/function/name") {
@@ -2186,18 +2431,27 @@ pub fn resolve_thinking(body: &Value, model: &Value) -> ThinkingChoice {
     let reasoning = model.get("reasoning").map(truthy).unwrap_or(false);
     // 模型不支持思考：直接不指定
     if !reasoning {
-        return ThinkingChoice { enable: None, effort: None };
+        return ThinkingChoice {
+            enable: None,
+            effort: None,
+        };
     }
 
     if matches!(raw, Value::Bool(false))
         || matches!(raw.as_str(), Some("off") | Some("none") | Some("disabled"))
     {
-        return ThinkingChoice { enable: None, effort: None };
+        return ThinkingChoice {
+            enable: None,
+            effort: None,
+        };
     }
 
     // 未指定（或显式 true）：沿用上游默认档位
     if raw.is_null() || matches!(raw, Value::Bool(true)) {
-        return ThinkingChoice { enable: Some(true), effort: None };
+        return ThinkingChoice {
+            enable: Some(true),
+            effort: None,
+        };
     }
 
     let asked = match &raw {
@@ -2224,7 +2478,10 @@ pub fn resolve_thinking(body: &Value, model: &Value) -> ThinkingChoice {
     // ① 白名单原值命中直用（审查修复）：目录声明的档位（如 GLM/Kimi 系的 max）
     // 必须可显式请求——别名映射先于白名单会把合法档位改写成不存在的值再静默回退
     if pool.iter().any(|known| known == &asked) {
-        return ThinkingChoice { enable: Some(true), effort: Some(asked) };
+        return ThinkingChoice {
+            enable: Some(true),
+            effort: Some(asked),
+        };
     }
     // ② 常见别名归一：OpenAI 侧的 minimal/high 与上游档位对齐
     //（Qwen3.8 系无 high/max 档，需映射到 xhigh；GLM/Kimi 系已在 ① 直用）
@@ -2244,7 +2501,10 @@ pub fn resolve_thinking(body: &Value, model: &Value) -> ThinkingChoice {
             .cloned()
             .unwrap_or_else(|| "medium".to_string())
     };
-    ThinkingChoice { enable: Some(true), effort: Some(effort) }
+    ThinkingChoice {
+        enable: Some(true),
+        effort: Some(effort),
+    }
 }
 
 /// 组装上游请求体（源实现 buildUpstreamBody）。
@@ -2284,7 +2544,10 @@ pub fn build_upstream_body(
         Some(true) => {
             parameters.insert("enable_thinking".to_string(), Value::Bool(true));
             if let Some(effort) = &thinking.effort {
-                parameters.insert("reasoning_effort".to_string(), Value::String(effort.clone()));
+                parameters.insert(
+                    "reasoning_effort".to_string(),
+                    Value::String(effort.clone()),
+                );
             }
         }
         Some(false) => {
@@ -2311,7 +2574,9 @@ pub fn build_upstream_body(
         "agent_id": AGENT_ID,
         "task_id": "common",
         "code_language": "",
-        "chat_prompt": "",
+        // 官网会话概述（user_input_preview）的数据源：与 Trae 池同口径补上用户输入
+        //（messages 已带全量，此处仅预览量级，按字符截断防切片 panic）
+        "chat_prompt": last_user_text.chars().take(200).collect::<String>(),
         "image_urls": Value::Null,
         "aliyun_user_type": "",
         // 上游不看这个顶层字段，system 提示要放进 messages 里
@@ -2384,35 +2649,6 @@ fn session_id_for(user_id: &str, upstream_key: &str, seed: Option<&str>) -> Stri
     }
 }
 
-/// 会话种子兜底（会话聚合修复）：客户端未提供 session_id/user 字段时
-/// （OpenAI 兼容客户端常态），以**首条 user 消息**派生确定性指纹——
-/// 同一会话的 messages 为追加式（历史恒保留），首条 user 恒定 →
-/// 同会话同 seed → session_id_for 派生同一上游 session_id（官方
-/// 「同段对话复用 session」语义，兼得上游会话侧缓存复用）；跨会话不同。
-/// 修复前：seed 为 None → 每请求一次性会话（session_id 全随机），
-/// 流水表会话键失效（页面不聚合、定时合并无效的根因）。
-///
-/// 已知权衡（审查 C4）：指纹无时间/随机成分，同账号+同模型下两条不同会话
-/// 的首条 user 消息若逐字节相同（同一开场白模板）→ 派生同一上游 session_id，
-/// 语义上视作「相同开头延续同一会话」：本地流水聚合为一行，上游表现为
-/// 缓存复用而非串扰（每轮全量重发 messages）。强隔离需混入天级日期等
-/// 易变成分，但会破坏「同段对话延续/缓存复用」的核心语义，权衡后维持现状。
-fn first_user_fingerprint(messages: &[Value]) -> Option<String> {
-    let first = messages
-        .iter()
-        .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))?;
-    let text = content_to_text(first.get("content").unwrap_or(&Value::Null));
-    if text.is_empty() {
-        return None;
-    }
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(b"qoder-seed-fp");
-    hasher.update([0u8]);
-    hasher.update(text.as_bytes());
-    Some(format!("{:x}", hasher.finalize()).chars().take(32).collect())
-}
-
 /// 请求指纹（源实现 recordIdFor）：进 chat_record_id / request_set_id。
 /// 同一段消息 + 同一个模型 + 同一个输出上限 → 同一个记录 id，
 /// 上游据此识别「这是同一次对话的延续」。
@@ -2446,7 +2682,10 @@ fn record_id_for(
     }
     hasher.update([0u8]);
     hasher.update(format!("mt={max_tokens}").as_bytes());
-    format!("{:x}", hasher.finalize()).chars().take(16).collect()
+    format!("{:x}", hasher.finalize())
+        .chars()
+        .take(16)
+        .collect()
 }
 
 /// 请求体构造总入口（p3-3-wire 路由层调用）：客户端 OpenAI body + 目录条目 +
@@ -2454,11 +2693,7 @@ fn record_id_for(
 ///
 /// 会话种子取下游 body 的 session_id / user 字段（同段对话复用 session）。
 #[allow(dead_code)] // p3-3-wire（qoder_route）消费
-pub fn prepare_qoder_body(
-    peek: &Value,
-    entry: &Value,
-    user_id: &str,
-) -> Result<Vec<u8>, String> {
+pub fn prepare_qoder_body(peek: &Value, entry: &Value, user_id: &str) -> Result<Vec<u8>, String> {
     let model_key = entry
         .get("upstreamKey")
         .and_then(Value::as_str)
@@ -2482,17 +2717,17 @@ pub fn prepare_qoder_body(
         .get("max_tokens")
         .or_else(|| peek.get("max_completion_tokens"))
         .and_then(Value::as_i64);
-    // 审查 P3：session_seed 进上游请求体，超长值放大请求体积——限长 128 字符
-    //（按字符截断，防非 ASCII 字节切片 panic）。
-    // 会话聚合修复：客户端未携带 session_id/user（OpenAI 兼容客户端常态）时
-    // 兜底首条 user 消息指纹——同会话同 seed（此前每请求一次性会话，
-    // 流水 session_id 全随机导致会话明细无法聚合）
+    // 会话种子（决定上游「一条会话记录」的粒度 = **一个问题一条**，与 Trae 池同口径）。
+    // 客户端显式给了 session_id / conversation_id 时沿用（客户端自己的记录边界）；
+    // 否则取**本轮最后一条 user 消息**——新问题另起一条，同一问题的重试/续写不变。
+    // 限长 128 字符防体积放大（按字符截断，防非 ASCII 字节切片 panic）。
     let session_seed = peek
         .get("session_id")
         .and_then(Value::as_str)
+        .or_else(|| peek.get("conversation_id").and_then(Value::as_str))
         .or_else(|| peek.get("user").and_then(Value::as_str))
         .map(|s| s.chars().take(128).collect::<String>())
-        .or_else(|| first_user_fingerprint(&messages));
+        .or_else(|| super::super::api_server::payload::last_turn_seed(&peek));
     let mut body = build_upstream_body(
         model_key,
         &config,
@@ -2513,8 +2748,6 @@ pub fn prepare_qoder_body(
     serde_json::to_vec(&body).map_err(|e| format!("Qoder 请求体序列化失败: {e}"))
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2528,7 +2761,10 @@ mod tests {
     fn model_alias_normalizes_cross_pool_names() {
         // 显式别名表：Trae 命名变体
         assert_eq!(normalize_model_alias("deepseek4.1flash"), "deepseek-flash");
-        assert_eq!(normalize_model_alias("DeepSeek-4.1-Flash"), "deepseek-flash");
+        assert_eq!(
+            normalize_model_alias("DeepSeek-4.1-Flash"),
+            "deepseek-flash"
+        );
         assert_eq!(normalize_model_alias("deepseek-4.1flash"), "deepseek-flash");
         // 空格变体统一归一为连字符（workbuddy 侧 "deepseek flash"）
         assert_eq!(normalize_model_alias("deepseek flash"), "deepseek-flash");
@@ -2552,7 +2788,10 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_lowercase();
-        assert!(key.contains("dfmodel") || key == "deepseek-flash", "实际命中 {key}");
+        assert!(
+            key.contains("dfmodel") || key == "deepseek-flash",
+            "实际命中 {key}"
+        );
     }
 
     // ── issue #111：免费档判定（零积分豁免的判定依据） ──
@@ -2560,9 +2799,15 @@ mod tests {
     /// 倍率 0 是合法免费值；credits 键缺失（上游没给倍率）按非免费 fail-closed
     #[test]
     fn entry_is_free_by_zero_rate() {
-        assert!(entry_is_free(&serde_json::json!({ "credits": "x0 credits" })));
-        assert!(entry_is_free(&serde_json::json!({ "credits": "x0.0 credits" })));
-        assert!(!entry_is_free(&serde_json::json!({ "credits": "x0.1 credits" })));
+        assert!(entry_is_free(
+            &serde_json::json!({ "credits": "x0 credits" })
+        ));
+        assert!(entry_is_free(
+            &serde_json::json!({ "credits": "x0.0 credits" })
+        ));
+        assert!(!entry_is_free(
+            &serde_json::json!({ "credits": "x0.1 credits" })
+        ));
         assert!(!entry_is_free(&serde_json::json!({ "credits": "" })));
         assert!(!entry_is_free(&serde_json::json!({})));
     }
@@ -2571,7 +2816,8 @@ mod tests {
     /// 实抓对齐，10 初的活动免费 0.0 已结束）；其余模型非免费
     #[test]
     fn fallback_catalog_free_model_detection() {
-        let flash = resolve("Qwen3.8-Flash", QoderRegion::Cn).expect("Qwen3.8-Flash 应在 CN 兜底表");
+        let flash =
+            resolve("Qwen3.8-Flash", QoderRegion::Cn).expect("Qwen3.8-Flash 应在 CN 兜底表");
         assert!(
             !entry_is_free(&flash),
             "Qwen3.8-Flash 活动免费已结束（0.08）不应判免费"
@@ -2595,12 +2841,10 @@ mod tests {
             "覆盖只改倍率，不动 id/其余字段"
         );
         // 关闭：保持官方同步倍率（上游活动结束后恢复计费口径）
-        let mut flash_off = resolve("Qwen3.8-Flash", QoderRegion::Cn).expect("flash 应在 CN 兜底表");
+        let mut flash_off =
+            resolve("Qwen3.8-Flash", QoderRegion::Cn).expect("flash 应在 CN 兜底表");
         apply_flash_free_override(&mut flash_off, false);
-        assert!(
-            !entry_is_free(&flash_off),
-            "关闭时保持官方倍率不判免费"
-        );
+        assert!(!entry_is_free(&flash_off), "关闭时保持官方倍率不判免费");
         // 命名漂移（空格/大小写变体，norm_model_id 归一保留小数点）与非 flash 模型不受影响
         let mut drift = serde_json::json!({ "id": "Qwen 3.8 FLASH", "credits": "x0.1 credits" });
         apply_flash_free_override(&mut drift, true);
@@ -2634,10 +2878,7 @@ mod tests {
         // 取号豁免联动为真；关闭时保持官方倍率（CN 0.1 / Global 0.2）
         for region in [QoderRegion::Cn, QoderRegion::Global] {
             let mut df = resolve("DeepSeek-Flash", region).expect("DeepSeek-Flash 应在兜底表");
-            assert!(
-                !entry_is_free(&df),
-                "覆盖前目录价非 0，不应判免费"
-            );
+            assert!(!entry_is_free(&df), "覆盖前目录价非 0，不应判免费");
             apply_flash_free_override(&mut df, true);
             assert_eq!(
                 df["credits"], "x0.0 credits",
@@ -2767,7 +3008,10 @@ mod tests {
         assert_eq!(out.len(), 1, "错误帧后不应有 [DONE]，实际: {out:?}");
         let v = delta_of(&out[0]);
         assert_eq!(v["error"]["code"], 110);
-        assert!(v["error"]["message"].as_str().unwrap_or("").contains("额度"));
+        assert!(v["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("额度"));
         let meta = slot
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -2794,8 +3038,15 @@ mod tests {
         let t = QoderTranslate::new(lines.into_iter(), slot.clone(), "chat-1", "M");
         let ilines = InterruptibleLines::from_iterator(Box::new(t));
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
-        let (err, sent_any, _fi, _u) =
-            wb_sse::stream_forward_ex(ilines, &tx, proto, "chat-1", "M", &std::collections::HashSet::new(), None);
+        let (err, sent_any, _fi, _u) = wb_sse::stream_forward_ex(
+            ilines,
+            &tx,
+            proto,
+            "chat-1",
+            "M",
+            &std::collections::HashSet::new(),
+            None,
+        );
         drop(tx);
         let mut sent = Vec::new();
         while let Ok(frame) = rx.try_recv() {
@@ -2810,8 +3061,10 @@ mod tests {
     /// 信封错误为首帧：无字节下发、错误上抛 → 路由层换号无损
     #[test]
     fn envelope_error_before_content_uplifts_for_rotation() {
-        let (err, sent_any, sent) =
-            forward_rot(vec![ERR_ENVELOPE.to_string()], crate::api_server::routes::Protocol::OpenAi);
+        let (err, sent_any, sent) = forward_rot(
+            vec![ERR_ENVELOPE.to_string()],
+            crate::api_server::routes::Protocol::OpenAi,
+        );
         assert!(err.is_some(), "错误必须上抛供路由层换号");
         assert!(!sent_any);
         assert!(sent.is_empty(), "不得向客户端下发任何帧: {sent:?}");
@@ -2836,7 +3089,10 @@ mod tests {
     fn transport_cut_eof_skips_done_and_writes_errmeta() {
         let err_slot: Arc<Mutex<Option<ErrMeta>>> = Arc::new(Mutex::new(None));
         let t = QoderTranslate::with_read_slot(
-            vec![envelope(r#"{"choices":[{"delta":{"content":"部分输出"}}]}"#)].into_iter(),
+            vec![envelope(
+                r#"{"choices":[{"delta":{"content":"部分输出"}}]}"#,
+            )]
+            .into_iter(),
             err_slot.clone(),
             Some(cut_slot("h2 RST_STREAM pushed")),
             "chat-1",
@@ -2847,10 +3103,17 @@ mod tests {
             !frames.iter().any(|f| f.contains("[DONE]")),
             "掐断流不得补 [DONE]: {frames:?}"
         );
-        assert!(frames.iter().any(|f| f.contains("部分输出")), "已产出内容帧保留");
+        assert!(
+            frames.iter().any(|f| f.contains("部分输出")),
+            "已产出内容帧保留"
+        );
         let meta = meta_of(&err_slot).expect("EOF 掐断必须写 ErrMeta");
         assert!(matches!(meta.kind, UpstreamKind::TransportCut));
-        assert!(meta.message.starts_with("transport cut:"), "实际: {}", meta.message);
+        assert!(
+            meta.message.starts_with("transport cut:"),
+            "实际: {}",
+            meta.message
+        );
     }
 
     /// 对照组：正常 EOF（槽空）仍补 [DONE]，err_slot 保持 None
@@ -2939,11 +3202,15 @@ mod tests {
                 "M",
             );
             let ilines = InterruptibleLines::from_iterator(Box::new(t));
-            let (tx, _rx) =
-                tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
+            let (tx, _rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
             wb_sse::stream_forward_ex(
-                ilines, &tx, crate::api_server::routes::Protocol::OpenAi, "chat-1", "M",
-                &std::collections::HashSet::new(), None,
+                ilines,
+                &tx,
+                crate::api_server::routes::Protocol::OpenAi,
+                "chat-1",
+                "M",
+                &std::collections::HashSet::new(),
+                None,
             )
         };
         assert!(err.is_none(), "内容已流出，错误不得上抛换号");
@@ -3021,7 +3288,9 @@ mod tests {
     fn usage_without_finish_emits_independent_frame() {
         let (out, _) = run(vec![
             envelope(r#"{"id":"u1","choices":[{"delta":{"content":"hi"}}]}"#),
-            envelope(r#"{"choices":[{"delta":{}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#),
+            envelope(
+                r#"{"choices":[{"delta":{}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#,
+            ),
             "data: [DONE]".to_string(),
         ]);
         let v = delta_of(&out[1]);
@@ -3049,7 +3318,9 @@ mod tests {
     #[test]
     fn missing_done_still_flushes() {
         // 上游不发 [DONE]：行耗尽后 flush_finish 兜底
-        let (out, _) = run(vec![envelope(r#"{"choices":[{"delta":{"content":"tail"}}]}"#)]);
+        let (out, _) = run(vec![envelope(
+            r#"{"choices":[{"delta":{"content":"tail"}}]}"#,
+        )]);
         assert_eq!(out.last().map(String::as_str), Some("data: [DONE]"));
         let c: String = out
             .iter()
@@ -3070,8 +3341,8 @@ mod tests {
         );
         let slot: Arc<Mutex<Option<ErrMeta>>> = Arc::new(Mutex::new(None));
         let reader = std::io::Cursor::new(text.into_bytes());
-        let ilines = open_qoder_stream(Box::new(reader), slot, "chat-1", "M")
-            .expect("首字正常应成功");
+        let ilines =
+            open_qoder_stream(Box::new(reader), slot, "chat-1", "M").expect("首字正常应成功");
         let (completion, err) = wb_sse::aggregate(ilines, "chat-1", None);
         assert!(err.is_none(), "无流内错误");
         let completion = completion.expect("必须聚合出 completion");
@@ -3125,7 +3396,10 @@ mod tests {
             "please upgrade at https://qoder.com/pricing?plan=x today",
         );
         assert!(matches!(c.kind, UpstreamKind::Quota));
-        assert_eq!(c.pricing_url.as_deref(), Some("https://qoder.com/pricing?plan=x"));
+        assert_eq!(
+            c.pricing_url.as_deref(),
+            Some("https://qoder.com/pricing?plan=x")
+        );
     }
 
     #[test]
@@ -3204,10 +3478,16 @@ mod tests {
             .expect("实抓文件缺失（temp/qoder_model_list_full.json）");
         let payload: Value = serde_json::from_str(&raw).expect("实抓 JSON 解析失败");
         let models = parse_catalog(&payload);
-        assert_eq!(models.len(), 13, "chat 数组 14 条减下线的 Auto 应解析出 13 个模型");
+        assert_eq!(
+            models.len(),
+            13,
+            "chat 数组 14 条减下线的 Auto 应解析出 13 个模型"
+        );
         assert!(
-            models.iter().all(|m| text_of(m, "id").to_lowercase() != "auto"),
-            "下线模型 Auto 不得出现在解析结果" 
+            models
+                .iter()
+                .all(|m| text_of(m, "id").to_lowercase() != "auto"),
+            "下线模型 Auto 不得出现在解析结果"
         );
         let minimax = models
             .iter()
@@ -3246,7 +3526,10 @@ mod tests {
         // adopt_remote 测试注入的瞬时状态（resolve 类测试有兜底回退不受影响）
         let _catalog = catalog_test_guard();
         let items = list();
-        let flash: Vec<&Value> = items.iter().filter(|m| m["id"] == "Qwen3.8-Flash").collect();
+        let flash: Vec<&Value> = items
+            .iter()
+            .filter(|m| m["id"] == "Qwen3.8-Flash")
+            .collect();
         assert_eq!(flash.len(), 1, "并集必须按 id 去重");
         assert_eq!(flash[0]["region"], "global", "去重时 global 优先");
         assert_eq!(flash[0]["credits"], "x0.08 credits");
@@ -3383,7 +3666,15 @@ mod tests {
         assert_eq!(models.len(), 1, "6 个下线模型必须全部过滤");
         assert_eq!(text_of(&models[0], "id"), "KeepModel");
         // 兜底表已删：resolve 双区都解析不到
-        for removed in ["Auto", "auto", "Sonus", "Cantus", "Ultimate", "Performance", "Efficient"] {
+        for removed in [
+            "Auto",
+            "auto",
+            "Sonus",
+            "Cantus",
+            "Ultimate",
+            "Performance",
+            "Efficient",
+        ] {
             assert!(
                 resolve(removed, QoderRegion::Cn).is_none(),
                 "{removed} 不应再可解析"
@@ -3420,7 +3711,11 @@ mod tests {
             .iter()
             .find(|m| text_of(m, "id") == "Step5Preview")
             .expect("缺 Step 5 Preview");
-        assert_eq!(text_of(step, "vendor"), "阶跃星辰", "Step 5 Preview 为阶跃星辰模型");
+        assert_eq!(
+            text_of(step, "vendor"),
+            "阶跃星辰",
+            "Step 5 Preview 为阶跃星辰模型"
+        );
         let qwen = models
             .iter()
             .find(|m| text_of(m, "id") == "Qwen3.8-Flash")
@@ -3439,7 +3734,11 @@ mod tests {
             .iter()
             .find(|m| text_of(m, "id") == "Step-5-Preview")
             .expect("缺 Step-5-Preview（对外 id 保留连字符）");
-        assert_eq!(text_of(step, "vendor"), "阶跃星辰", "连字符风格 id 仍命中厂商映射");
+        assert_eq!(
+            text_of(step, "vendor"),
+            "阶跃星辰",
+            "连字符风格 id 仍命中厂商映射"
+        );
     }
 
     /// P2 前缀误匹配回归：数字形态码必须做后随字符边界校验——
@@ -3505,7 +3804,8 @@ mod tests {
             ],
             "max_tokens": 999999,
         });
-        let bytes = prepare_qoder_body(&peek, &catalog_entry(), "u-1").expect("合法 body 必须可构造");
+        let bytes =
+            prepare_qoder_body(&peek, &catalog_entry(), "u-1").expect("合法 body 必须可构造");
         let v: Value = serde_json::from_slice(&bytes).expect("产出必须是合法 JSON");
         assert_eq!(v["session_type"], "qodercli");
         assert_eq!(v["agent_id"], "agent_common");
@@ -3520,6 +3820,8 @@ mod tests {
         assert_eq!(v["parameters"]["max_tokens"], MAX_OUTPUT_TOKENS);
         assert_eq!(v["chat_context"]["text"], "你好世界");
         assert_eq!(v["business"]["name"], "你好世界");
+        // 官网会话概述（user_input_preview）来源：此前恒空串 → 上游回落占位文案
+        assert_eq!(v["chat_prompt"], "你好世界");
     }
 
     /// 上下文窗口覆盖：设置 → parameters.context_length；未设置 → 请求体除随机
@@ -3541,12 +3843,18 @@ mod tests {
             v
         };
         let base = stable(prepare_qoder_body(&peek, &catalog_entry(), "u-1").unwrap());
-        assert!(base["parameters"].get("context_length").is_none(), "未设置不下发");
+        assert!(
+            base["parameters"].get("context_length").is_none(),
+            "未设置不下发"
+        );
 
         let mut unset = catalog_entry();
         apply_context_override(&mut unset, None);
         assert_eq!(unset, catalog_entry(), "None 不改条目");
-        assert_eq!(stable(prepare_qoder_body(&peek, &unset, "u-1").unwrap()), base);
+        assert_eq!(
+            stable(prepare_qoder_body(&peek, &unset, "u-1").unwrap()),
+            base
+        );
 
         let mut set = catalog_entry();
         apply_context_override(&mut set, Some(1_000_000));
@@ -3559,7 +3867,10 @@ mod tests {
         assert_eq!(context_override_hint(&set, 404), "", "非 400 不附指引");
         assert_eq!(context_override_hint(&unset, 400), "", "未设置不附指引");
         let mut got_rest = got.clone();
-        got_rest["parameters"].as_object_mut().unwrap().remove("context_length");
+        got_rest["parameters"]
+            .as_object_mut()
+            .unwrap()
+            .remove("context_length");
         assert_eq!(got_rest, base);
     }
 
@@ -3617,19 +3928,17 @@ mod tests {
     /// 原样保留
     #[test]
     fn normalize_messages_image_variants() {
-        let messages = vec![
-            json!({"role": "user", "content": [
-                {"type": "text", "text": "看图"},
-                // Anthropic base64 形态
-                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}},
-                // Responses input_image 形态
-                {"type": "input_image", "image_url": "https://example.com/x.png"},
-                // 坏块：空 data 应丢弃
-                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}},
-                // OpenAI 主形态
-                {"type": "image_url", "image_url": {"url": "https://example.com/y.png"}},
-            ]}),
-        ];
+        let messages = vec![json!({"role": "user", "content": [
+            {"type": "text", "text": "看图"},
+            // Anthropic base64 形态
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}},
+            // Responses input_image 形态
+            {"type": "input_image", "image_url": "https://example.com/x.png"},
+            // 坏块：空 data 应丢弃
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}},
+            // OpenAI 主形态
+            {"type": "image_url", "image_url": {"url": "https://example.com/y.png"}},
+        ]})];
         let out = normalize_messages(&messages);
         let content = out[0]["content"].as_array().unwrap();
         // 文本 + 3 张有效图（坏块被滤掉）
@@ -3660,25 +3969,5 @@ mod tests {
         let x = session_id_for("u", "qfmodel", None);
         let y = session_id_for("u", "qfmodel", None);
         assert_ne!(x, y, "空种子 = 一次性会话");
-    }
-
-    #[test]
-    fn first_user_fingerprint_stable_and_distinct() {
-        // 同会话追加式 messages：首条 user 恒定 → 指纹稳定（跨轮一致）
-        let round1 = vec![json!({"role": "user", "content": "q1"})];
-        let round2 = vec![
-            json!({"role": "user", "content": "q1"}),
-            json!({"role": "assistant", "content": "a1"}),
-            json!({"role": "user", "content": "q2"}),
-        ];
-        let f1 = first_user_fingerprint(&round1).unwrap();
-        let f2 = first_user_fingerprint(&round2).unwrap();
-        assert_eq!(f1, f2, "同会话跨轮指纹一致");
-        // 无 user 消息 / 空 content → None（回落一次性会话语义）
-        assert!(first_user_fingerprint(&[json!({"role": "system", "content": "s"})]).is_none());
-        assert!(first_user_fingerprint(&[json!({"role": "user", "content": ""})]).is_none());
-        // 跨会话不同
-        let other = first_user_fingerprint(&[json!({"role": "user", "content": "q2"})]).unwrap();
-        assert_ne!(f1, other);
     }
 }

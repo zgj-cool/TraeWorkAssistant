@@ -38,8 +38,16 @@ const RETRY_GAP: Duration = Duration::from_secs(1);
 /// 说明：status 顶层 credits 无法离线确证是「签到后余额」还是「可领奖励额度」，
 /// 因此 delta 优先取 claim 响应自身的奖励字段（接口返回为准）。
 const CLAIM_REWARD_KEYS: [&str; 10] = [
-    "reward", "reward_credits", "claim_credits", "checkin_credits", "delta", "increase", "obtain",
-    "gained", "credits", "amount",
+    "reward",
+    "reward_credits",
+    "claim_credits",
+    "checkin_credits",
+    "delta",
+    "increase",
+    "obtain",
+    "gained",
+    "credits",
+    "amount",
 ];
 
 /// 单轮结果（供命令层重试编排消费）：per-uid 最终状态与失败类型。
@@ -191,7 +199,9 @@ pub fn humanize_device_signed(message: &str) -> String {
 /// 恢复，需重走 OAuth。特征词取服务端完整短语（小写比对），过宽会误伤其他业务
 /// 错误触发重新登录引导（对齐 #76 特征词窄口径教训）
 fn is_auth_rejected_error(message: &str) -> bool {
-    message.to_lowercase().contains("not able to authenticate you")
+    message
+        .to_lowercase()
+        .contains("not able to authenticate you")
 }
 
 /// 识别「服务端拒绝认证」类错误并追加 Tip（issue #128）：命中特征词时在原文后
@@ -252,7 +262,11 @@ fn status_check(
     let dev = get_device_for(state, uid);
     let (status, body, raw) = http_post(agent, jwt, &dev, STATUS_URL);
     if status == 0 {
-        let msg = if raw.is_empty() { "网络异常".to_string() } else { raw };
+        let msg = if raw.is_empty() {
+            "网络异常".to_string()
+        } else {
+            raw
+        };
         return none(&msg);
     }
     let Some(data) = body.filter(|b| b.is_object()) else {
@@ -275,16 +289,29 @@ fn status_check(
         None => None,
     };
     let credits = find_payload_field(&data, "credits").and_then(as_int_tolerant);
-    let msg = data.get("message").and_then(Value::as_str).unwrap_or("").to_string();
+    let msg = data
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if code != Some(0) {
         return StatusOutcome {
             ok: false,
             checked_in,
             credits,
-            message: if msg.is_empty() { format!("HTTP {status}") } else { humanize_checkin_error(&msg) },
+            message: if msg.is_empty() {
+                format!("HTTP {status}")
+            } else {
+                humanize_checkin_error(&msg)
+            },
         };
     }
-    StatusOutcome { ok: true, checked_in, credits, message: msg }
+    StatusOutcome {
+        ok: true,
+        checked_in,
+        credits,
+        message: msg,
+    }
 }
 
 /// 底层签到请求 + 响应解析 → (ok, msg, code, http_status, data)。
@@ -304,7 +331,11 @@ fn signin_request(
     let dev = get_device_for(state, uid);
     let (status, body, raw) = http_post(agent, jwt, &dev, SIGNIN_URL);
     if status == 0 {
-        let msg = if raw.is_empty() { "网络异常".to_string() } else { raw };
+        let msg = if raw.is_empty() {
+            "网络异常".to_string()
+        } else {
+            raw
+        };
         return (false, msg, None, 0, None);
     }
     match body.filter(|b| b.is_object()) {
@@ -319,7 +350,13 @@ fn signin_request(
         }
         None => {
             let head: String = raw.chars().take(200).collect();
-            (false, format!("HTTP {status}: 非 JSON 响应: {head}"), None, status, None)
+            (
+                false,
+                format!("HTTP {status}: 非 JSON 响应: {head}"),
+                None,
+                status,
+                None,
+            )
         }
     }
 }
@@ -377,7 +414,13 @@ fn classify_error(http_status: i32, code: Option<i64>) -> (&'static str, i64) {
 
 /// 写入/更新账号冷却状态到 account_cooldowns.json（语义对齐 python save_cooldown）。
 /// Server/Client 类错误前 2 次仅计数不冷却（until=0），第 3 次起进入冷却。
-fn save_cooldown(state: &AppState, uid: &str, error_type: &str, cooldown_seconds: i64, reason: &str) {
+fn save_cooldown(
+    state: &AppState,
+    uid: &str,
+    error_type: &str,
+    cooldown_seconds: i64,
+    reason: &str,
+) {
     // C4（审查）：整表 load→save 持 ACCOUNT_COOLDOWNS_LOCK（叶子锁）——与手动
     // 清理命令/解冻回写并发时防整表覆盖丢冷却条目（已冷却账号被重新探测）
     let _g = crate::store::docs::ACCOUNT_COOLDOWNS_LOCK
@@ -393,11 +436,21 @@ fn save_cooldown(state: &AppState, uid: &str, error_type: &str, cooldown_seconds
         return;
     }
     let entry = if cooldown_seconds == -1 {
-        CooldownEntry { error_type: error_type.into(), until: 9_999_999_999, reason: reason.into(), error_count: 0 }
+        CooldownEntry {
+            error_type: error_type.into(),
+            until: 9_999_999_999,
+            reason: reason.into(),
+            error_count: 0,
+        }
     } else if error_type == "Server" || error_type == "Client" {
         let count = data.cooldowns.get(uid).map(|e| e.error_count).unwrap_or(0) + 1;
         if count < 3 {
-            CooldownEntry { error_type: error_type.into(), until: 0, reason: reason.into(), error_count: count }
+            CooldownEntry {
+                error_type: error_type.into(),
+                until: 0,
+                reason: reason.into(),
+                error_count: count,
+            }
         } else {
             CooldownEntry {
                 error_type: error_type.into(),
@@ -556,7 +609,11 @@ fn save_credits_history(state: &AppState, user_id: &str, credits: i64, delta: i6
         .format("%Y-%m-%d")
         .to_string();
     let _ = store.with_conn(|c| {
-        c.execute("DELETE FROM credits_history WHERE date < ?1", [cutoff.as_str()]).map(|_| ())
+        c.execute(
+            "DELETE FROM credits_history WHERE date < ?1",
+            [cutoff.as_str()],
+        )
+        .map(|_| ())
     });
 }
 
@@ -596,12 +653,18 @@ fn save_summary_merged(state: &AppState, results: Vec<Value>, warnings: &[String
             }
         }
     }
-    let total_ok = merged.iter().filter(|r| r.get("ok") == Some(&json!(true))).count();
+    let total_ok = merged
+        .iter()
+        .filter(|r| r.get("ok") == Some(&json!(true)))
+        .count();
     let already = merged
         .iter()
         .filter(|r| r.get("action") == Some(&json!("skip_already")))
         .count();
-    let failed = merged.iter().filter(|r| r.get("ok") != Some(&json!(true))).count();
+    let failed = merged
+        .iter()
+        .filter(|r| r.get("ok") != Some(&json!(true)))
+        .count();
     let summary = json!({
         "time": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
         "results": merged,
@@ -646,7 +709,11 @@ pub fn run_round(
             std::thread::sleep(std::time::Duration::from_secs(gap_secs));
         }
         let idx = i + 1; // 1-based（前端 next[index-1] 定位行）
-        let name = if acc.name.is_empty() { format!("账号{idx}") } else { acc.name.clone() };
+        let name = if acc.name.is_empty() {
+            format!("账号{idx}")
+        } else {
+            acc.name.clone()
+        };
 
         // 未配置 jwt：直接失败（对齐 python 分支）
         let jwt = acc.jwt.trim().to_string();
@@ -701,7 +768,9 @@ pub fn run_round(
             if h < 0.0 {
                 warnings.push(format!("{name}: JWT 已过期({exp_txt})，请重新抓取"));
             } else if h < EXPIRY_WARN_HOURS {
-                warnings.push(format!("{name}: JWT 将于 {h:.1}h 后过期({exp_txt})，请重新抓取"));
+                warnings.push(format!(
+                    "{name}: JWT 将于 {h:.1}h 后过期({exp_txt})，请重新抓取"
+                ));
             }
         }
 
@@ -767,13 +836,18 @@ pub fn run_round(
             if error_type != "Unknown" {
                 save_cooldown(state, &uid_str, error_type, cooldown_secs, &msg);
                 emit_error_type = Some(error_type);
-                let cd = crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
+                let cd =
+                    crate::store::docs::account_cooldowns_load(&crate::store::db(&state.data_dir));
                 emit_cooldown_until = cd.cooldowns.get(&uid_str).map(|e| e.until).or(Some(0));
-                outcome.error_types.insert(uid_str.clone(), error_type.to_string());
+                outcome
+                    .error_types
+                    .insert(uid_str.clone(), error_type.to_string());
             }
             failed += 1;
         }
-        outcome.statuses.insert(uid_str.clone(), if ok { "success" } else { "fail" });
+        outcome
+            .statuses
+            .insert(uid_str.clone(), if ok { "success" } else { "fail" });
         round_names.insert(uid_str, name.clone());
 
         results.push({
@@ -806,14 +880,21 @@ pub fn run_round(
     );
     if !warnings.is_empty() {
         log_line.push_str(&format!(" | 告警: {}", warnings.join("; ")));
-        fs_utils::app_log(&state.data_dir, &format!("签到告警: {}", warnings.join("; ")));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("签到告警: {}", warnings.join("; ")),
+        );
     }
     log_line.push('\n');
     let log_path = state.data_dir.join("logs").join("checkin.log");
     if let Some(p) = log_path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
         use std::io::Write as _;
         let _ = f.write_all(log_line.as_bytes());
     }
@@ -884,7 +965,11 @@ mod tests {
     #[test]
     fn resolve_claim_credits_三层兜底顺序() {
         // 层1：claim 奖励字段命中 → credits 沿用签到前余额
-        let (c, d, s) = resolve_claim_credits(Some(&json!({"reward": 5})), Some(100), None::<&mut dyn FnMut() -> (bool, Option<i64>)>);
+        let (c, d, s) = resolve_claim_credits(
+            Some(&json!({"reward": 5})),
+            Some(100),
+            None::<&mut dyn FnMut() -> (bool, Option<i64>)>,
+        );
         assert_eq!((c, d, s), (Some(100), 5, "claim_reward"));
         // 层2：无奖励字段 → 复查余额差值（正差采信）
         let mut re = || (true, Some(105i64));
@@ -895,7 +980,11 @@ mod tests {
         let (c, d, s) = resolve_claim_credits(Some(&json!({})), Some(100), Some(&mut re));
         assert_eq!((c, d, s), (Some(100), 100, "legacy"));
         // 层3：签到前余额缺失 → (None, 0)
-        let (c, d, s) = resolve_claim_credits(Some(&json!({})), None, None::<&mut dyn FnMut() -> (bool, Option<i64>)>);
+        let (c, d, s) = resolve_claim_credits(
+            Some(&json!({})),
+            None,
+            None::<&mut dyn FnMut() -> (bool, Option<i64>)>,
+        );
         assert_eq!((c, d, s), (None, 0, "legacy"));
     }
 
@@ -940,7 +1029,10 @@ mod tests {
         );
         // 未命中 → 原样透传（不影响常规错误可见性；「已签到」单独出现不命中）
         assert_eq!(humanize_device_signed("已签到"), "已签到");
-        assert_eq!(humanize_device_signed("签到成功，获得5积分"), "签到成功，获得5积分");
+        assert_eq!(
+            humanize_device_signed("签到成功，获得5积分"),
+            "签到成功，获得5积分"
+        );
         assert_eq!(humanize_device_signed(""), "");
     }
 
@@ -1041,7 +1133,9 @@ mod tests {
     fn parse_claim_reward_零值跳过与多层嵌套() {
         // credits:0 占位不挡住后面的真实奖励字段
         assert_eq!(
-            parse_claim_reward(Some(&json!({"code": 0, "data": {"credits": 0, "reward": 12}}))),
+            parse_claim_reward(Some(
+                &json!({"code": 0, "data": {"credits": 0, "reward": 12}})
+            )),
             Some(12)
         );
         // 多层信封：data.data.reward 也能命中
@@ -1051,12 +1145,20 @@ mod tests {
         );
         // 内层优先于顶层
         assert_eq!(
-            parse_claim_reward(Some(&json!({"code": 0, "data": {"delta": 7}, "credits": 99}))),
+            parse_claim_reward(Some(
+                &json!({"code": 0, "data": {"delta": 7}, "credits": 99})
+            )),
             Some(7)
         );
         // 全部候选字段均为 0 → 无奖励
-        assert_eq!(parse_claim_reward(Some(&json!({"code": 0, "data": {"credits": 0}}))), None);
+        assert_eq!(
+            parse_claim_reward(Some(&json!({"code": 0, "data": {"credits": 0}}))),
+            None
+        );
         // 0 值不再被当作有效奖励（旧行为会返回 0，delta 联动显示「积分+0」）
-        assert_eq!(parse_claim_reward(Some(&json!({"code": 0, "data": {"amount": 0}}))), None);
+        assert_eq!(
+            parse_claim_reward(Some(&json!({"code": 0, "data": {"amount": 0}}))),
+            None
+        );
     }
 }

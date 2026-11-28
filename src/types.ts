@@ -447,12 +447,6 @@ export interface Settings {
   qoder_credits_sync_hours: string;
   /** Qoder Token 定时续期开关（默认开：qoder-refresh 每 6 小时兜底刷新全部账号凭证） */
   qoder_token_renew_enabled: boolean;
-  /** Qoder 会话流水定时合并开关（默认开：qoder-sessions-compact 每 6 小时将早于保留窗的流水按会话合并为单行） */
-  qoder_sessions_compact_enabled: boolean;
-  /** Qoder 会话流水合并保留窗天数（默认 3，1..=90：近 N 天保留请求级明细，更早的合并） */
-  qoder_sessions_compact_days: string;
-  /** Qoder 会话流水合并触发时刻 HH:MM（保留兼容字段；调度已改每 6 小时档，不参与判定） */
-  qoder_sessions_compact_hhmm: string;
   /** Trae 每日签到调度触发时刻 HH:MM（默认 09:00，环境配置页可改；Windows 计划任务注册时间复用该值） */
   trae_checkin_hhmm: string;
   /** Trae 签到多账号间隔秒（默认 3s，环境配置页可改，0=关闭；防上游频控） */

@@ -146,7 +146,12 @@ pub(crate) fn csprng_fill(dest: &mut [u8]) -> Result<(), String> {
             unsafe { std::mem::zeroed() };
         // STATUS_SUCCESS == 0
         let status = unsafe {
-            BCryptGenRandom(halg, dest.as_mut_ptr(), dest.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+            BCryptGenRandom(
+                halg,
+                dest.as_mut_ptr(),
+                dest.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
         };
         if status != 0 {
             return Err(format!(
@@ -183,8 +188,7 @@ fn vault_password_at(data_dir: &Path) -> Result<Vec<u8>, String> {
     let _ = std::fs::create_dir_all(&conf);
     let key_path = conf.join("vault_key.bin");
     if key_path.exists() {
-        let blob =
-            std::fs::read(&key_path).map_err(|e| vault_key_io_err("读取", &key_path, e))?;
+        let blob = std::fs::read(&key_path).map_err(|e| vault_key_io_err("读取", &key_path, e))?;
         let pwd = parse_key_file(&blob, &key_path)?;
         // 共享模式一次性迁移：DPAPI 密钥 → V2: 文本（显式开启方生效，见 maybe_convert_to_v2）
         maybe_convert_to_v2(&key_path, &blob, &pwd, data_dir);
@@ -373,10 +377,14 @@ pub fn ns_get(data_dir: &Path, ns: &str, key: &str) -> Option<serde_json::Value>
         let client = sh
             .get_client(CLIENT_PATH.to_vec())
             .map_err(|e| format!("获取 vault client 失败: {e}"))?;
-        match client.store().get(&ns_vault_key(ns, key)).map_err(|e| format!("vault 读取失败: {e}"))? {
-            Some(v) => {
-                serde_json::from_slice(&v).map(Some).map_err(|e| format!("凭证解析失败: {e}"))
-            }
+        match client
+            .store()
+            .get(&ns_vault_key(ns, key))
+            .map_err(|e| format!("vault 读取失败: {e}"))?
+        {
+            Some(v) => serde_json::from_slice(&v)
+                .map(Some)
+                .map_err(|e| format!("凭证解析失败: {e}")),
             None => Ok(None),
         }
     })
@@ -419,7 +427,10 @@ pub fn ns_remove(data_dir: &Path, ns: &str, key: &str) {
         sh.save().map_err(|e| format!("vault 快照落盘失败: {e}"))
     });
     if let Err(e) = result {
-        fs_utils::app_log(data_dir, &format!("vault: 删除 {ns}:{key} 凭证失败（残留加密记录无碍安全）: {e}"));
+        fs_utils::app_log(
+            data_dir,
+            &format!("vault: 删除 {ns}:{key} 凭证失败（残留加密记录无碍安全）: {e}"),
+        );
     }
 }
 
@@ -429,7 +440,8 @@ pub fn ns_remove(data_dir: &Path, ns: &str, key: &str) {
 /// JSON 中已有的明文凭据优先（更新鲜，例如 MITM 新捕获，待下次保存迁移进 vault）。
 pub fn load_accounts(state: &AppState) -> AccountsFile {
     // SQLite 化（P3）：checkin_accounts.json → accounts 表（行保序、user_id 可空）
-    let mut file: AccountsFile = crate::store::docs::accounts_load(&crate::store::db(&state.data_dir));
+    let mut file: AccountsFile =
+        crate::store::docs::accounts_load(&crate::store::db(&state.data_dir));
     // vault 不可用：降级返回 JSON 原样（占位 jwt 视为空，上层自行报错）
     let _ = with_open(&state.data_dir, |sh| {
         let client = sh
@@ -569,7 +581,10 @@ pub fn remove_secret(state: &AppState, uid: &str) {
         sh.save().map_err(|e| format!("vault 快照落盘失败: {e}"))
     });
     match result {
-        Ok(()) => fs_utils::app_log(&state.data_dir, &format!("vault: 已删除账号 {uid} 的凭据记录")),
+        Ok(()) => fs_utils::app_log(
+            &state.data_dir,
+            &format!("vault: 已删除账号 {uid} 的凭据记录"),
+        ),
         Err(e) => fs_utils::app_log(
             &state.data_dir,
             &format!("vault: 删除账号 {uid} 凭据失败（残留记录无碍安全）: {e}"),
@@ -621,13 +636,18 @@ pub fn migrate_ns_on_startup(state: &AppState) {
                 tokens
                     .iter()
                     .filter(|(_, rec)| {
-                        ["access_token", "accessToken", "refresh_token", "refreshToken"]
-                            .iter()
-                            .any(|k| {
-                                rec.get(k)
-                                    .and_then(|v| v.as_str())
-                                    .map_or(false, |s| !s.is_empty())
-                            })
+                        [
+                            "access_token",
+                            "accessToken",
+                            "refresh_token",
+                            "refreshToken",
+                        ]
+                        .iter()
+                        .any(|k| {
+                            rec.get(k)
+                                .and_then(|v| v.as_str())
+                                .map_or(false, |s| !s.is_empty())
+                        })
                     })
                     .map(|(id, rec)| (id.clone(), rec.clone()))
                     .collect()
@@ -671,15 +691,22 @@ pub fn migrate_ns_on_startup(state: &AppState) {
     // ③ 豆包账号池（doubao_accounts 表）
     {
         // 读-改-写互斥：load→save 持池锁，防启动迁移与并发写方互踩
-        let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .doubao_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let pool = crate::store::docs::doubao_pool_load(&crate::store::db(&state.data_dir));
         let plain = pool
             .accounts
             .iter()
             .filter(|a| {
-                [a.session_id.as_deref(), a.sid_guard.as_deref(), a.ttwid.as_deref()]
-                    .iter()
-                    .any(|v| v.map_or(false, |s| !s.is_empty()))
+                [
+                    a.session_id.as_deref(),
+                    a.sid_guard.as_deref(),
+                    a.ttwid.as_deref(),
+                ]
+                .iter()
+                .any(|v| v.map_or(false, |s| !s.is_empty()))
             })
             .count();
         if plain > 0 {
@@ -690,7 +717,9 @@ pub fn migrate_ns_on_startup(state: &AppState) {
                 ),
                 Err(e) => fs_utils::app_log(
                     &state.data_dir,
-                    &format!("启动迁移: 豆包凭证入 vault 失败（数据库未改动，明文保留待重试）: {e}"),
+                    &format!(
+                        "启动迁移: 豆包凭证入 vault 失败（数据库未改动，明文保留待重试）: {e}"
+                    ),
                 ),
             }
         }
@@ -730,7 +759,11 @@ fn cleanup_temp_in(dir: &Path) -> usize {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
-        if entry.file_name().to_string_lossy().starts_with(TEMP_ACCOUNTS_PREFIX) {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(TEMP_ACCOUNTS_PREFIX)
+        {
             if std::fs::remove_file(entry.path()).is_ok() {
                 n += 1;
             }
@@ -863,7 +896,10 @@ mod tests {
         // 带首尾空白（复制粘贴常见）也能解析
         std::fs::write(&path, format!("  V2:{}\r\n", bytes_to_hex(&key))).unwrap();
         let raw = std::fs::read(&path).unwrap();
-        assert_eq!(parse_key_file(&raw, &path).expect("parse trimmed"), key.to_vec());
+        assert_eq!(
+            parse_key_file(&raw, &path).expect("parse trimmed"),
+            key.to_vec()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -897,10 +933,16 @@ mod tests {
         let key = [0x5Au8; 32];
         std::fs::write(&path, dpapi::protect(&key).unwrap()).unwrap();
         let raw = std::fs::read(&path).unwrap();
-        assert_eq!(parse_key_file(&raw, &path).expect("dpapi fallback"), key.to_vec());
+        assert_eq!(
+            parse_key_file(&raw, &path).expect("dpapi fallback"),
+            key.to_vec()
+        );
         // 既非 V2: 也非 DPAPI（随机字节）→ 明确报错且点出两种格式
         let err = parse_key_file(&[0xFF, 0x00, 0x13, 0x37], &path).unwrap_err();
-        assert!(err.contains("既非 V2:") && err.contains("DPAPI"), "实际报错: {err}");
+        assert!(
+            err.contains("既非 V2:") && err.contains("DPAPI"),
+            "实际报错: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -916,7 +958,8 @@ mod tests {
         {
             let sh = Stronghold::new(&path, password.clone()).expect("open new");
             if sh.get_client(CLIENT_PATH.to_vec()).is_err() {
-                sh.create_client(CLIENT_PATH.to_vec()).expect("create client");
+                sh.create_client(CLIENT_PATH.to_vec())
+                    .expect("create client");
             }
             let entry = SecretEntry {
                 jwt: "jwt-value".into(),

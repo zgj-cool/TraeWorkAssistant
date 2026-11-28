@@ -465,9 +465,13 @@ mod tests {
         assert_eq!(qw.layout, Layout::ElectronRoot);
         assert_eq!(
             qw.data_dir,
-            PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("com.qodercn.app.stable")
+            PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
+                .join("com.qodercn.app.stable")
         );
-        assert_eq!(qw.profiles_dir, data.join("data").join("profiles_qoder_work"));
+        assert_eq!(
+            qw.profiles_dir,
+            data.join("data").join("profiles_qoder_work")
+        );
         assert_eq!(qw.settings_path_key, "qoder_work_path");
         assert_eq!(qw.graceful_wait_secs, 8);
         assert_eq!(qw.proc_names, &["Qoder CN"]);
@@ -482,7 +486,9 @@ mod tests {
         let trae = profile_for(TargetApp::Trae, &data);
         assert_eq!(
             trae.current_account_file(),
-            data.join("data").join("profiles_trae").join("current_account.txt")
+            data.join("data")
+                .join("profiles_trae")
+                .join("current_account.txt")
         );
     }
 
@@ -490,10 +496,22 @@ mod tests {
     fn exe_matches_大小写不敏感与白名单外拒绝() {
         let data = temp_data();
         let trae = profile_for(TargetApp::Trae, &data);
-        assert!(exe_matches(std::path::Path::new("C:\\x\\Trae CN.exe"), &trae));
-        assert!(exe_matches(std::path::Path::new("D:\\a\\trae cn.EXE"), &trae));
+        assert!(exe_matches(
+            std::path::Path::new("C:\\x\\Trae CN.exe"),
+            &trae
+        ));
+        assert!(exe_matches(
+            std::path::Path::new("D:\\a\\trae cn.EXE"),
+            &trae
+        ));
         // 白名单外的 exe 拒绝（TRAE SOLO CN 随 Trae Work 退役，恒不在白名单）
-        assert!(!exe_matches(std::path::Path::new("C:\\x\\TRAE SOLO CN.EXE"), &trae));
-        assert!(!exe_matches(std::path::Path::new("C:\\x\\Doubao.exe"), &trae));
+        assert!(!exe_matches(
+            std::path::Path::new("C:\\x\\TRAE SOLO CN.EXE"),
+            &trae
+        ));
+        assert!(!exe_matches(
+            std::path::Path::new("C:\\x\\Doubao.exe"),
+            &trae
+        ));
     }
 }

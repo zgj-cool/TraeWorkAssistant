@@ -36,7 +36,7 @@ use super::wb_sse::{cache_write_tokens_of, cached_tokens_of, u64_pair};
 use super::wb_sticky::SessionKey;
 use super::wb_upstream::{self, WbCreds};
 use super::{classify_error, ApiSharedState, ErrKind, InflightGuard};
-use crate::api_server::routes::{anthropic_error, openai_error, Protocol, stream_msg_or_fallback};
+use crate::api_server::routes::{anthropic_error, openai_error, stream_msg_or_fallback, Protocol};
 
 // ==================== wb 族执行视图（buddy-ai 阶段 2 分流） ====================
 
@@ -65,16 +65,26 @@ pub(crate) struct WbView {
 impl WbView {
     /// CN Buddy 档视图（现状路径，行为与改造前完全一致）
     pub fn wb(state: Arc<ApiSharedState>) -> Self {
-        Self { state, buddy_ai: false }
+        Self {
+            state,
+            buddy_ai: false,
+        }
     }
 
     /// Intl buddy-ai 档视图
     pub fn intl(state: Arc<ApiSharedState>) -> Self {
-        Self { state, buddy_ai: true }
+        Self {
+            state,
+            buddy_ai: true,
+        }
     }
 
     pub fn new(state: Arc<ApiSharedState>, buddy_ai: bool) -> Self {
-        if buddy_ai { Self::intl(state) } else { Self::wb(state) }
+        if buddy_ai {
+            Self::intl(state)
+        } else {
+            Self::wb(state)
+        }
     }
 
     /// 家族池视图（执行路径取号/记账/冷却全走此池）
@@ -132,7 +142,11 @@ impl WbView {
 
     /// 池标签（请求日志 pool 列 + Key 白名单约束作用域）
     pub fn pool_label(&self) -> &'static str {
-        if self.buddy_ai { "buddy-ai" } else { "buddy" }
+        if self.buddy_ai {
+            "buddy-ai"
+        } else {
+            "buddy"
+        }
     }
 
     /// 记账桶（§3.1 硬约束 5：Intl 用量与国内分账）
@@ -154,11 +168,7 @@ impl WbView {
     }
 
     /// 粘性解析（带开关门控；关闭时恒 None，不读陈旧绑定）
-    pub fn sticky_resolve(
-        &self,
-        key: &SessionKey,
-        now: i64,
-    ) -> Option<super::wb_sticky::Binding> {
+    pub fn sticky_resolve(&self, key: &SessionKey, now: i64) -> Option<super::wb_sticky::Binding> {
         if !self.sticky_on() {
             return None;
         }
@@ -175,7 +185,11 @@ impl WbView {
 
     /// 家族清洗模板键（§4.3 分区：wb_template_map | buddy_ai_template_map）
     pub fn templates_key(&self) -> &'static str {
-        if self.buddy_ai { "buddy_ai_template_map" } else { "wb_template_map" }
+        if self.buddy_ai {
+            "buddy_ai_template_map"
+        } else {
+            "wb_template_map"
+        }
     }
 }
 
@@ -212,7 +226,11 @@ pub(crate) fn gen_conv_id() -> String {
     let hex: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
     format!(
         "{}-{}-{}-{}-{}",
-        &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
     )
 }
 
@@ -311,15 +329,11 @@ pub(crate) fn account_model_cooling_remaining(
 
 /// 成功请求后清除账号×模型冷却对（与 clear_model_failure 同触发点）
 pub(crate) fn clear_account_model_cooldown(state: &WbView, uid: &str, model: &str) {
-    safe_lock(&state.route_account_model_cooldowns())
-        .remove(&(uid.to_string(), model.to_string()));
+    safe_lock(&state.route_account_model_cooldowns()).remove(&(uid.to_string(), model.to_string()));
 }
 
 /// 清空指定账号的全部账号×模型冷却（账号级禁用/凭证失效等场景调用）
-pub(crate) fn clear_account_model_cooldowns_for(
-    state: &WbView,
-    uid: &str,
-) {
+pub(crate) fn clear_account_model_cooldowns_for(state: &WbView, uid: &str) {
     let mut map = safe_lock(&state.route_account_model_cooldowns());
     map.retain(|k, _| k.0 != uid);
 }
@@ -370,7 +384,11 @@ fn try_parse_dt(b: &[u8], i: usize) -> Option<i64> {
     let sep = |x: u8, c: u8| x == c;
     let num = |s: &[u8]| -> Option<i64> {
         s.iter().try_fold(0i64, |acc, c| {
-            if digit(*c) { Some(acc * 10 + (*c - b'0') as i64) } else { None }
+            if digit(*c) {
+                Some(acc * 10 + (*c - b'0') as i64)
+            } else {
+                None
+            }
         })
     };
     let shape = sep(p[4], b'-')
@@ -556,9 +574,7 @@ pub(crate) fn note_wb_error(
         // issue #206：解冻时刻解析（复用账号级解析逻辑）→ Retry-After → 固定时长
         let unfreeze = parse_account_unfreeze_at(upstream_msg.unwrap_or(""))
             .or_else(|| retry_after_secs.map(|s| now_ts() + s.max(1) as i64))
-            .unwrap_or_else(|| {
-                now_ts() + kind.cooldown_duration().as_secs() as i64
-            });
+            .unwrap_or_else(|| now_ts() + kind.cooldown_duration().as_secs() as i64);
         note_account_model_cooldown(state, uid, model, unfreeze);
         // 有意不进 note_error_until → 不计 e.failures（审查确认的取舍）：429 是
         // 模型维度限流而非账号质量问题，成功率因子（weighted_score）不应惩罚账号；
@@ -649,9 +665,10 @@ fn log_and_record_11128(
     } else {
         format!("；本次命中: {}", per_req.join(", "))
     };
-    state
-        .logger
-        .log_sched_event(&format!("11128 指纹样本: {}{}{}", sample, note, per_req_note));
+    state.logger.log_sched_event(&format!(
+        "11128 指纹样本: {}{}{}",
+        sample, note, per_req_note
+    ));
     // issue #125 增强：同步入内存样本环形缓冲（UI「指纹清洗」tab 一键生成规则）
     wb_payload::record_fingerprint_sample("11128", state.pool_label(), sample, &note);
     // 清洗后样本（issue #195 方案 B2）：原样与清洗产物同落「指纹样本」环形缓冲，
@@ -843,7 +860,8 @@ pub fn classify_wb_error(code: i64, msg: &str) -> ErrKind {
     {
         return ErrKind::HardCredit;
     }
-    if code == 429 || lower.contains("rate") || lower.contains("too many") || lower.contains("限频") {
+    if code == 429 || lower.contains("rate") || lower.contains("too many") || lower.contains("限频")
+    {
         return ErrKind::SoftRate;
     }
     // 短语兜底（issue #212/#151）：code 未带 4054 的「模型请求失败，请稍后
@@ -905,13 +923,17 @@ impl HedgeLease {
     fn acquire(state: &WbView, uid: &str) -> Self {
         let counter = state.route_pool().inflight_handle(uid);
         counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self { uid: uid.to_string(), counter }
+        Self {
+            uid: uid.to_string(),
+            counter,
+        }
     }
 }
 
 impl Drop for HedgeLease {
     fn drop(&mut self) {
-        self.counter.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        self.counter
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -983,7 +1005,7 @@ struct RaceWin {
 fn race_first_byte(
     state: &WbView,
     primary_uid: &str,
-    conv_id: &str,
+    conversation_ids: &wb_upstream::WbConversationIds,
     model: &str,
     converted: &[u8],
     reader: Box<dyn Read + Send>,
@@ -997,8 +1019,8 @@ fn race_first_byte(
     if hedge_ms == 0 || converted.len() > super::routes::HEDGE_SKIP_BODY_BYTES {
         // P2-2：tracked 变体——行源被 Box 擦拭类型后读错误须经共享槽跨层读取
         let read_slot = wb_upstream::new_read_err_slot();
-        return wb_upstream::lines_with_first_byte_timeout_tracked(reader, read_slot.clone())
-            .map(|lines| RaceWin {
+        return wb_upstream::lines_with_first_byte_timeout_tracked(reader, read_slot.clone()).map(
+            |lines| RaceWin {
                 lines,
                 uid: primary_uid.to_string(),
                 hedge: None,
@@ -1006,7 +1028,8 @@ fn race_first_byte(
                 primary_failed: false,
                 hedge_failed: false,
                 read_slot,
-            });
+            },
+        );
     }
     let state2 = state.clone();
     let tried2 = tried.clone();
@@ -1016,8 +1039,8 @@ fn race_first_byte(
     // issue #206：对冲取号同样按账号×模型冷却过滤（模型名随闭包捕获）
     let model2 = model.to_string();
     let view2 = state.clone();
-    // 对冲闭包 move 捕获（同 body 取快照）：conv_id 随闭包存续
-    let conv_id2 = conv_id.to_string();
+    // 对冲闭包 move 捕获（同 body 取快照）：会话/轮次/消息 id 随闭包存续
+    let ids2 = conversation_ids.clone();
     // 审查修复（L2）：捕获对冲账号 uid（仅建连成功 = 对冲实际发起时记录）——
     // 双败 Err 路径租约随竞速 Drop、无从取 uid，Err 时据此对对冲侧补记错误
     let hedge_uid_cell = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
@@ -1045,7 +1068,7 @@ fn race_first_byte(
             enterprise_id: picked2.enterprise_id.clone(),
             global_region: picked2.global_region,
         };
-        let reader2 = wb_upstream::make_wb_request(&creds2, &conv_id2, &body).ok()?;
+        let reader2 = wb_upstream::make_wb_request_with_ids(&creds2, &ids2, &body).ok()?;
         *hedge_uid_slot.borrow_mut() = Some(picked2.uid.clone());
         Some((reader2, lease))
     };
@@ -1257,7 +1280,10 @@ pub fn wb_stream_chat(
 
         // wb 族池视图（§3.2）：Buddy（CN）/ BuddyAI（Intl）共用执行内核
         let view = WbView::new(state, buddy_ai);
-        run_wb_stream(&view, &body_vec, &model, proto, &key_id, &chat_id, &tx, start_ts, guard, &encoded, &fallback);
+        run_wb_stream(
+            &view, &body_vec, &model, proto, &key_id, &chat_id, &tx, start_ts, guard, &encoded,
+            &fallback,
+        );
     });
 
     let stream = ReceiverStream::new(rx);
@@ -1385,16 +1411,34 @@ pub(crate) fn run_wb_stream(
 ) {
     // 请求日志附带的 API Key 展示名（匿名/未知 → 空串，日志显示 "-"）
     let key_name = super::api_keys::key_name_for(&state.data_dir, key_id);
+    // 客户端声明的用途（`X-Agent-Purpose`）：标题/主对话由下面按本地口径覆盖，
+    // 其余（尤其子 agent 的 `subagent:<名>`）原样透传，上游据此加本地化前缀
+    let client_purpose: Option<String> = guard.agent_purpose().map(str::to_string);
     // issue #138 P0：peek DOM 用完即弃——块内一次性提取 sticky/longctx 提示与
     // effort 后立即释放，不再存活整条流（大 body 下 DOM 放大 3~6 倍）；sticky
     // 键改走 from_slice 窄探测，块内也不再有整包 DOM
-    let (sticky_key, effort_hint) = {
+    let (sticky_key, effort_hint, conv_seed, turn_seed, message_seed, agent_purpose) = {
         let peek: Value = serde_json::from_slice(body_vec).unwrap_or(json!({}));
         // F-76④ 上下文过大提示（仅日志标注，不做真裁剪）
         log_longctx_hint(state, &peek, model);
+        let is_title = super::payload::is_title_generation_request(&peek);
         (
             SessionKey::from_slice(body_vec),
-            peek.get("reasoning_effort").and_then(|v| v.as_str()).map(str::to_string),
+            peek.get("reasoning_effort")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            // 官方口径：标题与主消息共享会话 + 轮次；消息 id 由 last_turn_seed 区分。
+            super::payload::stable_wb_conversation_seed(&peek),
+            super::payload::stable_wb_turn_seed(&peek),
+            super::payload::last_turn_seed(&peek),
+            // 标题/主对话用本地口径（标题必须与主消息分域，见 stable_wb_* 注释）；
+            // 其余用途原样透传客户端声明（如子 agent `subagent:Explore`），
+            // 让上游按官方规则生成同样的本地化前缀
+            match (is_title, client_purpose.as_deref()) {
+                (true, _) => "conversation_topic",
+                (false, Some(p)) if p != "conversation" && p != "conversation_topic" => p,
+                _ => "conversation",
+            },
         )
     };
     let templates = load_templates(state);
@@ -1420,9 +1464,8 @@ pub(crate) fn run_wb_stream(
 
     // 粘性首轮：命中绑定且账号 healthy → 锁定账号与上游会话（双段分配）；
     // 子 Key 限定上游不含粘性账号时忽略粘性
-    let sticky0: Option<(String, String)> = state
-        .sticky_resolve(&sticky_key, now_ts())
-        .and_then(|b| {
+    let sticky0: Option<(String, String)> =
+        state.sticky_resolve(&sticky_key, now_ts()).and_then(|b| {
             if allowed_set.as_ref().map_or(false, |a| !a.contains(&b.uid)) {
                 return None;
             }
@@ -1437,10 +1480,7 @@ pub(crate) fn run_wb_stream(
                 .map(|_| (b.uid, b.conv_id))
         });
     let sticky_uid: Option<String> = sticky0.as_ref().map(|(u, _)| u.clone());
-    let sticky_conv: String = sticky0
-        .as_ref()
-        .map(|(_, c)| c.clone())
-        .unwrap_or_default();
+    let sticky_conv: String = sticky0.as_ref().map(|(_, c)| c.clone()).unwrap_or_default();
     // 首选：粘性 > 专一绑定 > 调度策略（F-77④：粘性账号 busy 且有空闲候选时让位）
     let mut first_pick: Option<PickedAccount> = sticky0
         .as_ref()
@@ -1473,19 +1513,19 @@ pub(crate) fn run_wb_stream(
         });
     let mut tried: HashSet<String> = HashSet::new();
     let mut refreshed: HashSet<String> = HashSet::new(); // 401 刷新每账号一次
-    // issue #213 阶段2 审查修复：预算累计计数器——重开轮换会把 tried 中非冷却
-    // 账号移出（tried.len() 回落到池账号数），用 tried.len() 判预算会归零导致
-    // 无限轮换（cut/空完成不冷却时 budget 永不耗尽）。改为 insert 累加、耗尽
-    // 判定用累计值，跨轮不重置（口径 =「累计发起过上游请求的账号次数」）。
+                                                         // issue #213 阶段2 审查修复：预算累计计数器——重开轮换会把 tried 中非冷却
+                                                         // 账号移出（tried.len() 回落到池账号数），用 tried.len() 判预算会归零导致
+                                                         // 无限轮换（cut/空完成不冷却时 budget 永不耗尽）。改为 insert 累加、耗尽
+                                                         // 判定用累计值，跨轮不重置（口径 =「累计发起过上游请求的账号次数」）。
     let mut budget_used: u32 = 0;
     let mut empty_hits: usize = 0; // 空完成计数：轮换耗尽收尾区分指纹拦截与账号耗尽
-    // PR #162：传输掐断计数——全池被掐时耗尽收尾改报传输掐断而非误报无健康账号
+                                   // PR #162：传输掐断计数——全池被掐时耗尽收尾改报传输掐断而非误报无健康账号
     let mut cut_hits: usize = 0;
     let mut last_11128_sample: Option<String> = None; // 11128 诊断样本按请求去重
     let mut last_residual_note: Option<String> = None; // 残指纹自检按请求去重（issue #122 C3）
-    // issue #195：11128 激进升级按请求一次。wb_sanitize 默认开时首轮已带默认
-    // 清洗，旧守卫 `!sanitize` 使升级分支永不进入 → 首轮 11128 直接 Fatal，
-    // 激进规则（兜未知指纹变体的唯一防线）形同虚设
+                                                       // issue #195：11128 激进升级按请求一次。wb_sanitize 默认开时首轮已带默认
+                                                       // 清洗，旧守卫 `!sanitize` 使升级分支永不进入 → 首轮 11128 直接 Fatal，
+                                                       // 激进规则（兜未知指纹变体的唯一防线）形同虚设
     let mut aggressive_tried = false;
     // 审查修复（L1）：最近绑定账号（绑定成功才更新）——外层断连终局归因复用，
     // 防换号重试期间断连落 "none" 致账单排查失据
@@ -1499,7 +1539,17 @@ pub(crate) fn run_wb_stream(
             let duration_ms = start_ts.elapsed().as_millis() as u64;
             // 审查修复（L1）：归因复用最近绑定账号（从未绑定才落 "none"）
             let uid = last_bound_uid.as_deref().unwrap_or("none");
-            state.record_usage_bucket(state.usage_bucket(), model, uid, key_id, false, true, duration_ms, 0, 0);
+            state.record_usage_bucket(
+                state.usage_bucket(),
+                model,
+                uid,
+                key_id,
+                false,
+                true,
+                duration_ms,
+                0,
+                0,
+            );
             return;
         }
         // ── 取号：粘性/专一命中优先，否则按 Key 约束 + 调度策略；换号后仅走策略 ──
@@ -1524,7 +1574,9 @@ pub(crate) fn run_wb_stream(
                     // 清空非冷却账号 + 抖动退避后重开（0 = 旧行为，直接落收尾）
                     let budget = state.retry_budget(state.buddy_ai);
                     let rounds = budget_used;
-                    if let Some(new_tried) = budget_retry_round(&state, &tried, model, rounds, budget) {
+                    if let Some(new_tried) =
+                        budget_retry_round(&state, &tried, model, rounds, budget)
+                    {
                         let round = rounds / state.route_pool().count().max(1) as u32;
                         let delay = budget_backoff_ms(round.max(1));
                         state.logger.log_sched_event(&format!(
@@ -1537,7 +1589,17 @@ pub(crate) fn run_wb_stream(
                         std::thread::sleep(std::time::Duration::from_millis(delay));
                         // 退避期间客户端离开 → 不再烧重开轮次（对齐轮换入口断连检测）
                         if tx.is_closed() {
-                            state.record_usage_bucket(state.usage_bucket(), model, "none", key_id, false, true, start_ts.elapsed().as_millis() as u64, 0, 0);
+                            state.record_usage_bucket(
+                                state.usage_bucket(),
+                                model,
+                                "none",
+                                key_id,
+                                false,
+                                true,
+                                start_ts.elapsed().as_millis() as u64,
+                                0,
+                                0,
+                            );
                             return;
                         }
                         tried = new_tried;
@@ -1549,10 +1611,15 @@ pub(crate) fn run_wb_stream(
                     // wb_template_map.json），否则维持原文案；code 保持 no_healthy_account
                     let (healthy_total, _) = state.route_pool().selectable_stats_in(None, false);
                     let (hard_credit_cnt, _) = state.route_pool().hard_credit_stats();
-                    let (exhaust_msg, exhaust_tag) = super::routes::exhaust_message_with_transport_cut(
-                        empty_hits, tried.len(), healthy_total, hard_credit_cnt, cut_hits,
-                        state.pool_label(),
-                    );
+                    let (exhaust_msg, exhaust_tag) =
+                        super::routes::exhaust_message_with_transport_cut(
+                            empty_hits,
+                            tried.len(),
+                            healthy_total,
+                            hard_credit_cnt,
+                            cut_hits,
+                            state.pool_label(),
+                        );
                     // 池级指纹拦截短记忆（issue #122 缺口2）：空完成主导（指纹拦截）
                     // 才标记，TTL 内同池新请求直接激进起步，不再从零试探烧账号
                     super::wb_payload::mark_channel_fp_block(
@@ -1560,8 +1627,16 @@ pub(crate) fn run_wb_stream(
                         exhaust_tag == "CHANNEL_FINGERPRINT_BLOCK",
                     );
                     state.logger.log_request(
-                        state.pool_label(), "POST", "/v2/chat/completions", model, true, 503, "none",
-                        duration_ms, &key_name, "",
+                        state.pool_label(),
+                        "POST",
+                        "/v2/chat/completions",
+                        model,
+                        true,
+                        503,
+                        "none",
+                        duration_ms,
+                        &key_name,
+                        "",
                         Some(&exhaust_msg),
                     );
                     let diag = state.route_pool().diagnose();
@@ -1600,11 +1675,33 @@ pub(crate) fn run_wb_stream(
                     // 由接收池落终态用量（含真实账号），本池不再补 "none" 行，
                     // 避免同一请求两条用量行（双记账）
                     if !fallback.is_empty() && !tx.is_closed() {
-                        if super::cross_pool::continue_stream_on_next_pool(&state.state, state.pool_label(), fallback, body_vec, proto, key_id, chat_id, tx, guard, encoded, start_ts) {
+                        if super::cross_pool::continue_stream_on_next_pool(
+                            &state.state,
+                            state.pool_label(),
+                            fallback,
+                            body_vec,
+                            proto,
+                            key_id,
+                            chat_id,
+                            tx,
+                            guard,
+                            encoded,
+                            start_ts,
+                        ) {
                             return;
                         }
                     }
-                    state.record_usage_bucket(state.usage_bucket(), model, "none", key_id, false, true, duration_ms, 0, 0);
+                    state.record_usage_bucket(
+                        state.usage_bucket(),
+                        model,
+                        "none",
+                        key_id,
+                        false,
+                        true,
+                        duration_ms,
+                        0,
+                        0,
+                    );
                     match proto {
                         Protocol::Anthropic => {
                             let err = json!({"type":"error","error":{"type":"api_error","message":exhaust_msg}});
@@ -1643,11 +1740,11 @@ pub(crate) fn run_wb_stream(
         };
         tried.insert(picked.uid.clone());
         budget_used += 1; // 预算累计计数（重开轮换不清零，见声明处注释）
-        // F-77 账号级在途计数：取号即绑定（重试换号时 bind_account 自动解绑旧账号）。
-        // 审查 P1-4 TOCTOU 收紧：普通候选 CAS 复核「在途 < 并发上限」，已满则
-        // 不发起请求换下一候选（不计错误不冷却）；over_limit 候选（专一/粘性
-        // 锁定、busy_fallback 降级）保留原无条件绑定语义。
-        // active_uid 仅在绑定成功后更新（CAS 拒绝的候选不得污染「当前账号」展示）
+                          // F-77 账号级在途计数：取号即绑定（重试换号时 bind_account 自动解绑旧账号）。
+                          // 审查 P1-4 TOCTOU 收紧：普通候选 CAS 复核「在途 < 并发上限」，已满则
+                          // 不发起请求换下一候选（不计错误不冷却）；over_limit 候选（专一/粘性
+                          // 锁定、busy_fallback 降级）保留原无条件绑定语义。
+                          // active_uid 仅在绑定成功后更新（CAS 拒绝的候选不得污染「当前账号」展示）
         let bound = if picked.over_limit {
             guard = guard.bind_account(state.route_pool().inflight_handle(&picked.uid));
             true
@@ -1664,13 +1761,22 @@ pub(crate) fn run_wb_stream(
         last_bound_uid = Some(picked.uid.clone());
         *safe_lock(&state.active_uid) = Some(picked.uid.clone());
 
-        // 上游会话 id：粘性命中复用，否则新生成（成功后绑定）
-        let is_sticky_hit = sticky_uid.as_deref() == Some(picked.uid.as_str()) && !sticky_conv.is_empty();
+        // 上游会话 id：粘性命中复用；否则按「账号 + 会话种子」确定性派生——
+        // 同一次任务的每轮请求落到同一上游会话，官网用量/计费侧聚合为一条
+        //（对齐官方客户端「一次任务一条记录」）；无种子时退化为随机 id
+        let is_sticky_hit =
+            sticky_uid.as_deref() == Some(picked.uid.as_str()) && !sticky_conv.is_empty();
         let conv_id = if is_sticky_hit {
             sticky_conv.clone()
         } else {
-            gen_conv_id()
+            super::payload::stable_uuid("wb-conv", &picked.uid, conv_seed.as_deref())
         };
+        let conversation_ids = wb_upstream::WbConversationIds::new(
+            conv_id.clone(),
+            super::payload::stable_hex_id("wb-req", &picked.uid, turn_seed.as_deref()),
+            super::payload::stable_hex_id("wb-msg", &picked.uid, message_seed.as_deref()),
+            agent_purpose,
+        );
 
         let catalog = super::wb_catalog::load(&state.data_dir);
         let effort = super::wb_catalog::find(&catalog, model)
@@ -1682,16 +1788,22 @@ pub(crate) fn run_wb_stream(
         // 新号重建请求体若回退默认表，指纹回归必再 11128（对齐 toolexec force_aggressive 口径）
         let seed = wb_payload::variant_seed(&conv_id, tried.len() as u64);
         let mut converted = wb_payload::prepare_wb_chat_body(
-            body_vec, model, &picked.uid, &conv_id, effort.as_deref(), sanitize, &templates,
-            seed, empty_hits > 0 || aggressive_tried || wb_payload::fp_block_recent(state.pool_label()),
+            body_vec,
+            model,
+            &picked.uid,
+            &conv_id,
+            effort.as_deref(),
+            sanitize,
+            &templates,
+            seed,
+            empty_hits > 0 || aggressive_tried || wb_payload::fp_block_recent(state.pool_label()),
         );
         // 工具别名正向改写（issue #150）：受 sanitize 门控（与 Trae/Qoder 池同口径）；
         // 逆映射供响应侧回改（覆盖 tools/tool_choice/历史 tool_calls 三个透传点，
         // 零命中 None 直通）。改写改变 JSON 长度，故入参为 &mut Vec<u8> 整体替换
         let mut tool_alias: Option<std::collections::HashMap<String, String>> = None;
         if sanitize {
-            tool_alias =
-                wb_payload::apply_tool_alias_forward(&mut converted, &tool_alias_rules);
+            tool_alias = wb_payload::apply_tool_alias_forward(&mut converted, &tool_alias_rules);
         }
         // 残指纹自检（issue #122 方案 C3）：改写后首条 system 仍命中已知特征词
         // → debug 日志（按请求去重），提示模板表需经 UI「指纹清洗」tab 热更新
@@ -1725,11 +1837,21 @@ pub(crate) fn run_wb_stream(
             // 审查 M5：断连为请求终局，补记一行失败用量（已绑定 picked 账号）
             if tx.is_closed() {
                 let duration_ms = start_ts.elapsed().as_millis() as u64;
-                state.record_usage_bucket(state.usage_bucket(), model, &picked.uid, key_id, false, true, duration_ms, 0, 0);
+                state.record_usage_bucket(
+                    state.usage_bucket(),
+                    model,
+                    &picked.uid,
+                    key_id,
+                    false,
+                    true,
+                    duration_ms,
+                    0,
+                    0,
+                );
                 return;
             }
             let ttfb_start = Instant::now();
-            match wb_upstream::make_wb_request(&creds, &conv_id, &converted) {
+            match wb_upstream::make_wb_request_with_ids(&creds, &conversation_ids, &converted) {
                 Ok(reader) => {
                     // 首字超时 10s（T2.7/F-34）：超时视为上游故障 → 换号；
                     // F-76③ 慢请求竞速对冲：首字超阈值时向第二账号发对冲请求，
@@ -1737,7 +1859,7 @@ pub(crate) fn run_wb_stream(
                     let mut win = match race_first_byte(
                         state,
                         &picked.uid,
-                        &conv_id,
+                        &conversation_ids,
                         model,
                         &converted,
                         reader,
@@ -1761,8 +1883,15 @@ pub(crate) fn run_wb_stream(
                     let win_lines = super::wb_upstream::InterruptibleLines::from_iterator(
                         Box::new(win.lines) as Box<dyn Iterator<Item = String> + Send>,
                     );
-                    let (error_info, sent_any, failed_inline, usage) =
-                        wb_sse::stream_forward_ex(win_lines, tx, proto, chat_id, model, encoded, tool_alias.as_ref());
+                    let (error_info, sent_any, failed_inline, usage) = wb_sse::stream_forward_ex(
+                        win_lines,
+                        tx,
+                        proto,
+                        chat_id,
+                        model,
+                        encoded,
+                        tool_alias.as_ref(),
+                    );
                     // P2-2：竞速桥接行源的读错误在共享槽（wb_sse 只见桥 EOF）——
                     // 合并为传输掐断哨兵，按账号无关故障处置
                     let error_info = merge_transport_cut_info(error_info, &win.read_slot);
@@ -1785,9 +1914,16 @@ pub(crate) fn run_wb_stream(
                             // is_wb=true，buddy-ai 流式成功请求全部误入 wb_days 桶
                             //（国内 Buddy 看板虚高、buddy_ai_days 只剩失败行，积分看板失真）
                             state.record_usage_bucket_ttfb(
-                                state.usage_bucket(), model, win_uid, key_id,
+                                state.usage_bucket(),
+                                model,
+                                win_uid,
+                                key_id,
                                 error_info.is_none() && !failed_inline,
-                                true, duration_ms, pt, ct, Some(ttfb_ms),
+                                true,
+                                duration_ms,
+                                pt,
+                                ct,
+                                Some(ttfb_ms),
                             );
                         }
                     }
@@ -1801,9 +1937,18 @@ pub(crate) fn run_wb_stream(
                                 // 补发，客户端看到完整流），上方通用记账块已落失败行
                                 if sent_any {
                                     state.logger.log_request_ttfb(
-                                        state.pool_label(), "POST", "/v2/chat/completions", model, true, 200, win_uid,
-                                        duration_ms, Some(ttfb_ms), &key_name,
-                                        &state.route_pool().name_of(win_uid), Some(&msg),
+                                        state.pool_label(),
+                                        "POST",
+                                        "/v2/chat/completions",
+                                        model,
+                                        true,
+                                        200,
+                                        win_uid,
+                                        duration_ms,
+                                        Some(ttfb_ms),
+                                        &key_name,
+                                        &state.route_pool().name_of(win_uid),
+                                        Some(&msg),
                                     );
                                     return;
                                 }
@@ -1818,9 +1963,18 @@ pub(crate) fn run_wb_stream(
                                 // 会向同一 SSE 流拼接第二份完整响应 → 就地收尾不再重试
                                 if sent_any {
                                     state.logger.log_request_ttfb(
-                                        state.pool_label(), "POST", "/v2/chat/completions", model, true, 200, win_uid,
-                                        duration_ms, Some(ttfb_ms), &key_name,
-                                        &state.route_pool().name_of(win_uid), Some("空完成（内容已流出）→ 就地收尾"),
+                                        state.pool_label(),
+                                        "POST",
+                                        "/v2/chat/completions",
+                                        model,
+                                        true,
+                                        200,
+                                        win_uid,
+                                        duration_ms,
+                                        Some(ttfb_ms),
+                                        &key_name,
+                                        &state.route_pool().name_of(win_uid),
+                                        Some("空完成（内容已流出）→ 就地收尾"),
                                     );
                                     return;
                                 }
@@ -1828,9 +1982,21 @@ pub(crate) fn run_wb_stream(
                                 // 不绑定粘性，换号重试（收尾帧未发，重试流可续传）
                                 empty_hits += 1;
                                 state.logger.log_request_ttfb(
-                                    state.pool_label(), "POST", "/v2/chat/completions", model, true, 200, win_uid,
-                                    duration_ms, Some(ttfb_ms), &key_name,
-                                    &state.route_pool().name_of(win_uid), Some(&format!("空完成 → 换号重试{}", wb_payload::template_hit_note())),
+                                    state.pool_label(),
+                                    "POST",
+                                    "/v2/chat/completions",
+                                    model,
+                                    true,
+                                    200,
+                                    win_uid,
+                                    duration_ms,
+                                    Some(ttfb_ms),
+                                    &key_name,
+                                    &state.route_pool().name_of(win_uid),
+                                    Some(&format!(
+                                        "空完成 → 换号重试{}",
+                                        wb_payload::template_hit_note()
+                                    )),
                                 );
                                 break;
                             }
@@ -1852,22 +2018,41 @@ pub(crate) fn run_wb_stream(
                                     aggressive_tried = true;
                                     sanitize = true;
                                     state.logger.log_sched_event(&format!(
-                                        "11128 强制清洗重试（流内）{}", wb_payload::template_hit_note()
+                                        "11128 强制清洗重试（流内）{}",
+                                        wb_payload::template_hit_note()
                                     ));
                                     converted = wb_payload::prepare_wb_chat_body(
-                                        body_vec, model, &picked.uid, &conv_id, effort.as_deref(),
-                                        true, &templates, seed, true,
+                                        body_vec,
+                                        model,
+                                        &picked.uid,
+                                        &conv_id,
+                                        effort.as_deref(),
+                                        true,
+                                        &templates,
+                                        seed,
+                                        true,
                                     );
                                     // 重建后须重做工具别名（issue #150）：prepare 产物是
                                     // 原名工具集，不重做即逆映射失配且指纹未消除
                                     tool_alias = wb_payload::apply_tool_alias_forward(
-                                        &mut converted, &tool_alias_rules,
+                                        &mut converted,
+                                        &tool_alias_rules,
                                     );
                                     std::thread::sleep(std::time::Duration::from_millis(200));
                                     // 断连检测：重试等待期间客户端离开则终止
                                     if tx.is_closed() {
                                         let duration_ms = start_ts.elapsed().as_millis() as u64;
-                                        state.record_usage_bucket(state.usage_bucket(), model, &picked.uid, key_id, false, true, duration_ms, 0, 0);
+                                        state.record_usage_bucket(
+                                            state.usage_bucket(),
+                                            model,
+                                            &picked.uid,
+                                            key_id,
+                                            false,
+                                            true,
+                                            duration_ms,
+                                            0,
+                                            0,
+                                        );
                                         return;
                                     }
                                     continue; // 内层 attempt loop：同号重试
@@ -1876,7 +2061,11 @@ pub(crate) fn run_wb_stream(
                                 // 无需按请求去重）
                                 let sample = wb_payload::fingerprint_sample(body_vec);
                                 log_and_record_11128(
-                                    state, &sample, &converted, &tool_alias_rules, hit_cursor,
+                                    state,
+                                    &sample,
+                                    &converted,
+                                    &tool_alias_rules,
+                                    hit_cursor,
                                     Some((&creds, model)),
                                 );
                                 // 终局说明（审查修复：区分两种不可重试情形——清洗后
@@ -1898,12 +2087,31 @@ pub(crate) fn run_wb_stream(
                                 // requests 重复虚高。归因统一 win_uid（对冲胜者可能与
                                 // picked 不一致，与下方日志口径一致）
                                 if !sent_any {
-                                    state.record_usage_bucket(state.usage_bucket(), model, win_uid, key_id, false, true, duration_ms, 0, 0);
+                                    state.record_usage_bucket(
+                                        state.usage_bucket(),
+                                        model,
+                                        win_uid,
+                                        key_id,
+                                        false,
+                                        true,
+                                        duration_ms,
+                                        0,
+                                        0,
+                                    );
                                 }
                                 state.logger.log_request_ttfb(
-                                    state.pool_label(), "POST", "/v2/chat/completions", model, true, 400, win_uid,
-                                    duration_ms, Some(ttfb_ms), &key_name,
-                                    &state.route_pool().name_of(win_uid), Some(&fatal_msg),
+                                    state.pool_label(),
+                                    "POST",
+                                    "/v2/chat/completions",
+                                    model,
+                                    true,
+                                    400,
+                                    win_uid,
+                                    duration_ms,
+                                    Some(ttfb_ms),
+                                    &key_name,
+                                    &state.route_pool().name_of(win_uid),
+                                    Some(&fatal_msg),
                                 );
                                 send_stream_error_wb(tx, proto, 400, &fatal_msg);
                                 return;
@@ -1921,9 +2129,18 @@ pub(crate) fn run_wb_stream(
                                 break;
                             }
                             state.logger.log_request_ttfb(
-                                state.pool_label(), "POST", "/v2/chat/completions", model, true, 200, win_uid,
-                                duration_ms, Some(ttfb_ms), &key_name,
-                                &state.route_pool().name_of(win_uid), Some(&msg),
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                model,
+                                true,
+                                200,
+                                win_uid,
+                                duration_ms,
+                                Some(ttfb_ms),
+                                &key_name,
+                                &state.route_pool().name_of(win_uid),
+                                Some(&msg),
                             );
                             return; // 已有数据流出：就地收尾
                         }
@@ -1934,9 +2151,18 @@ pub(crate) fn run_wb_stream(
                                 // 粘性会话；亦不 note_error——错误已原样给到客户端，内容类
                                 // 失败计入冷却会造成账号过度冷却
                                 state.logger.log_request_ttfb(
-                                    state.pool_label(), "POST", "/v2/chat/completions", model, true, 200, win_uid,
-                                    duration_ms, Some(ttfb_ms), &key_name,
-                                    &state.route_pool().name_of(win_uid), Some("流内失败已透传客户端"),
+                                    state.pool_label(),
+                                    "POST",
+                                    "/v2/chat/completions",
+                                    model,
+                                    true,
+                                    200,
+                                    win_uid,
+                                    duration_ms,
+                                    Some(ttfb_ms),
+                                    &key_name,
+                                    &state.route_pool().name_of(win_uid),
+                                    Some("流内失败已透传客户端"),
                                 );
                                 return;
                             }
@@ -1948,9 +2174,18 @@ pub(crate) fn run_wb_stream(
                             state.sticky_bind(&sticky_key, win_uid, &conv_id, now_ts());
                             state.route_sticky().save(&state.data_dir);
                             state.logger.log_request_ttfb(
-                                state.pool_label(), "POST", "/v2/chat/completions", model, true, 200, win_uid,
-                                duration_ms, Some(ttfb_ms), &key_name,
-                                &state.route_pool().name_of(win_uid), None,
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                model,
+                                true,
+                                200,
+                                win_uid,
+                                duration_ms,
+                                Some(ttfb_ms),
+                                &key_name,
+                                &state.route_pool().name_of(win_uid),
+                                None,
                             );
                             return;
                         }
@@ -1966,23 +2201,42 @@ pub(crate) fn run_wb_stream(
                             aggressive_tried = true;
                             sanitize = true;
                             state.logger.log_sched_event(&format!(
-                                "11128 强制清洗重试{}", wb_payload::template_hit_note()
+                                "11128 强制清洗重试{}",
+                                wb_payload::template_hit_note()
                             ));
                             // aggressive=true（issue #122 缺口3）：11128 是显式指纹
                             // 确认，强制清洗即全力清洗（激进规则一并生效）
                             converted = wb_payload::prepare_wb_chat_body(
-                                body_vec, model, &picked.uid, &conv_id, effort.as_deref(), true, &templates,
-                                seed, true,
+                                body_vec,
+                                model,
+                                &picked.uid,
+                                &conv_id,
+                                effort.as_deref(),
+                                true,
+                                &templates,
+                                seed,
+                                true,
                             );
                             // 重建后须重做工具别名（issue #150）：与流内形态同口径
                             tool_alias = wb_payload::apply_tool_alias_forward(
-                                &mut converted, &tool_alias_rules,
+                                &mut converted,
+                                &tool_alias_rules,
                             );
                             std::thread::sleep(std::time::Duration::from_millis(200));
                             // 断连检测：重试等待期间客户端离开则终止（审查 M5：补记失败终态用量）
                             if tx.is_closed() {
                                 let duration_ms = start_ts.elapsed().as_millis() as u64;
-                                state.record_usage_bucket(state.usage_bucket(), model, &picked.uid, key_id, false, true, duration_ms, 0, 0);
+                                state.record_usage_bucket(
+                                    state.usage_bucket(),
+                                    model,
+                                    &picked.uid,
+                                    key_id,
+                                    false,
+                                    true,
+                                    duration_ms,
+                                    0,
+                                    0,
+                                );
                                 return;
                             }
                             continue;
@@ -1994,7 +2248,11 @@ pub(crate) fn run_wb_stream(
                         if last_11128_sample.as_deref() != Some(sample.as_str()) {
                             last_11128_sample = Some(sample.clone());
                             log_and_record_11128(
-                                state, &sample, &converted, &tool_alias_rules, hit_cursor,
+                                state,
+                                &sample,
+                                &converted,
+                                &tool_alias_rules,
+                                hit_cursor,
                                 Some((&creds, model)),
                             );
                             // Fatal 透传前的排查指引（仅日志，客户端响应体不变）
@@ -2007,12 +2265,24 @@ pub(crate) fn run_wb_stream(
                     match retry_plan(status, &resp_body, same_attempt, retry_after) {
                         RetryAction::RetrySame { delay_ms } => {
                             same_attempt += 1;
-                            std::thread::sleep(std::time::Duration::from_millis(delay_ms.min(60_000)));
+                            std::thread::sleep(std::time::Duration::from_millis(
+                                delay_ms.min(60_000),
+                            ));
                             // 断连检测：重试等待期间客户端离开则终止，不再占用该账号并发槽
                             // （审查 M5：补记失败终态用量）
                             if tx.is_closed() {
                                 let duration_ms = start_ts.elapsed().as_millis() as u64;
-                                state.record_usage_bucket(state.usage_bucket(), model, &picked.uid, key_id, false, true, duration_ms, 0, 0);
+                                state.record_usage_bucket(
+                                    state.usage_bucket(),
+                                    model,
+                                    &picked.uid,
+                                    key_id,
+                                    false,
+                                    true,
+                                    duration_ms,
+                                    0,
+                                    0,
+                                );
                                 return;
                             }
                             continue;
@@ -2021,15 +2291,22 @@ pub(crate) fn run_wb_stream(
                             // T2.6：401 → 刷新一次凭证后同号重试（每账号每请求一次）
                             if status == 401 && !refreshed.contains(&picked.uid) {
                                 refreshed.insert(picked.uid.clone());
-                                match wb_upstream::refresh_access_token_for(&state.data_dir, &picked.uid, Some(&creds.token), state.buddy_ai) {
+                                match wb_upstream::refresh_access_token_for(
+                                    &state.data_dir,
+                                    &picked.uid,
+                                    Some(&creds.token),
+                                    state.buddy_ai,
+                                ) {
                                     Ok(new_token) => {
                                         state.route_pool().update_jwt(&picked.uid, &new_token);
                                         creds.token = new_token;
                                         continue;
                                     }
                                     Err(e) => {
-                                        *safe_lock(&state.last_error) =
-                                            Some(format!("wb refresh uid={} err={}", picked.uid, e));
+                                        *safe_lock(&state.last_error) = Some(format!(
+                                            "wb refresh uid={} err={}",
+                                            picked.uid, e
+                                        ));
                                         // 他方进程刷新中（≠真实刷新失败）：本轮直接换号，不走
                                         // classify_error→note_error，防瞬时忙态误置 disabled；
                                         // 对方刷新结果由下轮请求持锁双检/stale 对比复用
@@ -2057,8 +2334,14 @@ pub(crate) fn run_wb_stream(
                                 // issue #206：SoftRate 记账号×模型冷却对（不钉账号级 until）；
                                 // 其余类别维持既有账号级/模型级分账
                                 let upstream = upstream_msg(&resp_body);
-                                note_wb_error(state, &picked.uid, model, kind,
-                                    upstream.as_deref(), retry_after);
+                                note_wb_error(
+                                    state,
+                                    &picked.uid,
+                                    model,
+                                    kind,
+                                    upstream.as_deref(),
+                                    retry_after,
+                                );
                             }
                             *safe_lock(&state.last_error) = Some(format!(
                                 "wb uid={} status={} body={}",
@@ -2067,23 +2350,50 @@ pub(crate) fn run_wb_stream(
                                 safe_slice(&resp_body, 200)
                             ));
                             state.logger.log_request(
-                                state.pool_label(), "POST", "/v2/chat/completions", model, true, status, &picked.uid,
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                model,
+                                true,
+                                status,
+                                &picked.uid,
                                 start_ts.elapsed().as_millis() as u64,
-                                &key_name, &state.route_pool().name_of(&picked.uid),
+                                &key_name,
+                                &state.route_pool().name_of(&picked.uid),
                                 Some(&format!("upstream status={}", status)),
                             );
                             break; // 换号
                         }
                         RetryAction::Fatal => {
-                            let msg = format!("upstream {} error: {}", status, safe_slice(&resp_body, 300));
+                            let msg = format!(
+                                "upstream {} error: {}",
+                                status,
+                                safe_slice(&resp_body, 300)
+                            );
                             // 终态记账对齐 SwitchKey/耗尽收尾（审查 F3）：Fatal 是请求
                             // 终局，此前仅 log_request 导致用量统计页缺口
-                            state.record_usage_bucket(state.usage_bucket(), model, &picked.uid, key_id, false, true,
-                                start_ts.elapsed().as_millis() as u64, 0, 0);
-                            state.logger.log_request(
-                                state.pool_label(), "POST", "/v2/chat/completions", model, true, status, &picked.uid,
+                            state.record_usage_bucket(
+                                state.usage_bucket(),
+                                model,
+                                &picked.uid,
+                                key_id,
+                                false,
+                                true,
                                 start_ts.elapsed().as_millis() as u64,
-                                &key_name, &state.route_pool().name_of(&picked.uid),
+                                0,
+                                0,
+                            );
+                            state.logger.log_request(
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                model,
+                                true,
+                                status,
+                                &picked.uid,
+                                start_ts.elapsed().as_millis() as u64,
+                                &key_name,
+                                &state.route_pool().name_of(&picked.uid),
                                 Some(&msg),
                             );
                             send_stream_error_wb(tx, proto, status as i64, &msg);
@@ -2146,163 +2456,204 @@ pub(crate) fn run_wb_aggregate_inner(
     // 共享字段（data_dir/logger/wb_sanitize）经 Deref 零改动
     // 请求日志附带的 API Key 展示名（匿名/未知 → 空串，日志显示 "-"）
     let key_name = super::api_keys::key_name_for(&state.data_dir, key_id);
+    // 客户端声明的用途（`X-Agent-Purpose`）：标题/主对话由下面按本地口径覆盖，
+    // 其余（尤其子 agent 的 `subagent:<名>`）原样透传，上游据此加本地化前缀
+    let client_purpose: Option<String> = guard.agent_purpose().map(str::to_string);
     // issue #138 P0：peek DOM 用完即弃——块内一次性提取 sticky/longctx 提示
     // 与 effort 后立即释放，不再存活整条闭包；sticky 键改走 from_slice 窄探测，
     // 块内也不再有整包 DOM（大 body 下 DOM 放大 3~6 倍）
-    let (sticky_key, effort_hint) = {
+    let (sticky_key, effort_hint, conv_seed, turn_seed, message_seed, agent_purpose) = {
         let peek: Value = serde_json::from_slice(&body_vec).unwrap_or(json!({}));
         // F-76④ 上下文过大提示（仅日志标注，不做真裁剪）
         log_longctx_hint(&state, &peek, &model);
+        let is_title = super::payload::is_title_generation_request(&peek);
         (
             SessionKey::from_slice(&body_vec),
-            peek.get("reasoning_effort").and_then(|v| v.as_str()).map(str::to_string),
+            peek.get("reasoning_effort")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            // 官方口径：标题与主消息共享会话 + 轮次；消息 id 由 last_turn_seed 区分。
+            super::payload::stable_wb_conversation_seed(&peek),
+            super::payload::stable_wb_turn_seed(&peek),
+            super::payload::last_turn_seed(&peek),
+            // 标题/主对话用本地口径（标题必须与主消息分域，见 stable_wb_* 注释）；
+            // 其余用途原样透传客户端声明（如子 agent `subagent:Explore`），
+            // 让上游按官方规则生成同样的本地化前缀
+            match (is_title, client_purpose.as_deref()) {
+                (true, _) => "conversation_topic",
+                (false, Some(p)) if p != "conversation" && p != "conversation_topic" => p,
+                _ => "conversation",
+            },
         )
     };
-        let templates = load_templates(&state);
-        // 工具名别名表（issue #150 接线）：WB 族池（Buddy CN / BuddyAI Intl）共用；
-        // 与 wb_stream_chat 同口径（详见该入口注记）
-        let tool_alias_rules = load_tool_alias_rules(&state);
-        // 本次请求命中流水游标（issue #195 方案 B5，口径同流式路径）
-        let hit_cursor = wb_payload::template_hits_mark();
-        let mut sanitize = state.wb_sanitize.load(std::sync::atomic::Ordering::Relaxed);
+    let templates = load_templates(&state);
+    // 工具名别名表（issue #150 接线）：WB 族池（Buddy CN / BuddyAI Intl）共用；
+    // 与 wb_stream_chat 同口径（详见该入口注记）
+    let tool_alias_rules = load_tool_alias_rules(&state);
+    // 本次请求命中流水游标（issue #195 方案 B5，口径同流式路径）
+    let hit_cursor = wb_payload::template_hits_mark();
+    let mut sanitize = state.wb_sanitize.load(std::sync::atomic::Ordering::Relaxed);
 
-        // F-35 子 Key 约束（与非流式同款；issue #30 混合白名单按前缀作用域分池）
-        let (allowed_set, dedicated) = super::api_keys::constraints_for(&state.data_dir, &key_id)
-            .and_then(|k| k.pool_constraints(state.pool_label()))
-            .map_or((None, None), |c| (c.allowed, c.dedicated));
+    // F-35 子 Key 约束（与非流式同款；issue #30 混合白名单按前缀作用域分池）
+    let (allowed_set, dedicated) = super::api_keys::constraints_for(&state.data_dir, &key_id)
+        .and_then(|k| k.pool_constraints(state.pool_label()))
+        .map_or((None, None), |c| (c.allowed, c.dedicated));
 
-        let sticky0: Option<(String, String)> = state
-            .sticky_resolve(&sticky_key, now_ts())
-            .and_then(|b| {
-                if allowed_set.as_ref().map_or(false, |a| !a.contains(&b.uid)) {
-                    return None;
-                }
-                // issue #206：绑定账号对该模型冷却中（429 模型维度限流）→ 忽略粘性，
-                // 走正常调度换可用账号（口径同流式路径 sticky0）
-                if account_model_cooling_remaining(&state, &b.uid, &model).is_some() {
-                    return None;
-                }
-                state
-                    .route_pool()
-                    .pick_by_uid(&b.uid, false)
-                    .map(|_| (b.uid, b.conv_id))
-            });
-        let sticky_uid: Option<String> = sticky0.as_ref().map(|(u, _)| u.clone());
-        let sticky_conv: String = sticky0
-            .as_ref()
-            .map(|(_, c)| c.clone())
-            .unwrap_or_default();
-        let mut first_pick: Option<PickedAccount> = sticky0
-            .as_ref()
-            .and_then(|(u, _)| {
-                state
-                    .route_pool()
-                    .pick_sticky_yield(u, allowed_set.as_ref(), false)
-                    .map(|(p, ev)| {
-                        if let Some(ev) = ev {
-                            state.logger.log_sched_event(&ev);
-                        }
-                        p
-                    })
-            })
-            // issue #206：专一绑定账号对该模型冷却中 → 让位走正常调度（口径同流式路径）
-            .or_else(|| {
-                dedicated.as_deref().and_then(|uid| {
-                    state
-                        .route_pool()
-                        .pick_excluding_constrained_ev_matching(
-                            &HashSet::new(),
-                            allowed_set.as_ref(),
-                            Some(uid),
-                            false,
-                            &|u| account_model_cooling_remaining(&state, u, &model).is_none(),
-                        )
-                        .map(|(p, _)| p)
-                })
-            });
-
-        let mut tried: HashSet<String> = HashSet::new();
-        let mut refreshed: HashSet<String> = HashSet::new();
-        // issue #213 阶段2 审查修复：预算累计计数器（口径同 run_wb_stream 流式
-        // 路径声明处注释——重开轮换清空 tried 后 tried.len() 会归零，必须用
-        // 跨轮累计值判预算，否则 cut/空完成不冷却场景下无限轮换）
-        let mut budget_used: u32 = 0;
-        let mut empty_hits: usize = 0; // 空完成计数：轮换耗尽收尾区分指纹拦截与账号耗尽
-        // PR #162：传输掐断计数（聚合侧对齐流式路径）
-        let mut cut_hits: usize = 0;
-        let mut last_11128_sample: Option<String> = None; // 11128 诊断样本按请求去重
-        let mut last_residual_note: Option<String> = None; // 残指纹自检按请求去重（issue #122 C3）
-        // issue #195：11128 激进升级按请求一次（口径同流式路径——wb_sanitize
-        // 默认开时旧守卫 `!sanitize` 恒假，首轮 11128 直接 Fatal）
-        let mut aggressive_tried = false;
-
-        loop {
-            // 客户端断连检测（审查修复：对齐 run_wb_stream loop 顶部口径）——
-            // 仅 Sse sink（伪流式）持有客户端通道；断连即终止轮换，不再烧账号
-            //（RetrySame 退避最长 60s×N，此前需烧完当前轮换才终止）
-            if let AggregateSink::Sse { tx, .. } = &sink {
-                if tx.is_closed() {
-                    state.record_usage_bucket(state.usage_bucket(), model, "none", key_id, false, stream, start_ts.elapsed().as_millis() as u64, 0, 0);
-                    return Ok(AggregateOutcome::SseSent);
-                }
+    let sticky0: Option<(String, String)> =
+        state.sticky_resolve(&sticky_key, now_ts()).and_then(|b| {
+            if allowed_set.as_ref().map_or(false, |a| !a.contains(&b.uid)) {
+                return None;
             }
-            let picked = match first_pick.take() {
-                Some(p) => p,
-                None => match state.route_pool().pick_excluding_constrained_ev_matching(
+            // issue #206：绑定账号对该模型冷却中（429 模型维度限流）→ 忽略粘性，
+            // 走正常调度换可用账号（口径同流式路径 sticky0）
+            if account_model_cooling_remaining(&state, &b.uid, &model).is_some() {
+                return None;
+            }
+            state
+                .route_pool()
+                .pick_by_uid(&b.uid, false)
+                .map(|_| (b.uid, b.conv_id))
+        });
+    let sticky_uid: Option<String> = sticky0.as_ref().map(|(u, _)| u.clone());
+    let sticky_conv: String = sticky0.as_ref().map(|(_, c)| c.clone()).unwrap_or_default();
+    let mut first_pick: Option<PickedAccount> = sticky0
+        .as_ref()
+        .and_then(|(u, _)| {
+            state
+                .route_pool()
+                .pick_sticky_yield(u, allowed_set.as_ref(), false)
+                .map(|(p, ev)| {
+                    if let Some(ev) = ev {
+                        state.logger.log_sched_event(&ev);
+                    }
+                    p
+                })
+        })
+        // issue #206：专一绑定账号对该模型冷却中 → 让位走正常调度（口径同流式路径）
+        .or_else(|| {
+            dedicated.as_deref().and_then(|uid| {
+                state
+                    .route_pool()
+                    .pick_excluding_constrained_ev_matching(
+                        &HashSet::new(),
+                        allowed_set.as_ref(),
+                        Some(uid),
+                        false,
+                        &|u| account_model_cooling_remaining(&state, u, &model).is_none(),
+                    )
+                    .map(|(p, _)| p)
+            })
+        });
+
+    let mut tried: HashSet<String> = HashSet::new();
+    let mut refreshed: HashSet<String> = HashSet::new();
+    // issue #213 阶段2 审查修复：预算累计计数器（口径同 run_wb_stream 流式
+    // 路径声明处注释——重开轮换清空 tried 后 tried.len() 会归零，必须用
+    // 跨轮累计值判预算，否则 cut/空完成不冷却场景下无限轮换）
+    let mut budget_used: u32 = 0;
+    let mut empty_hits: usize = 0; // 空完成计数：轮换耗尽收尾区分指纹拦截与账号耗尽
+                                   // PR #162：传输掐断计数（聚合侧对齐流式路径）
+    let mut cut_hits: usize = 0;
+    let mut last_11128_sample: Option<String> = None; // 11128 诊断样本按请求去重
+    let mut last_residual_note: Option<String> = None; // 残指纹自检按请求去重（issue #122 C3）
+                                                       // issue #195：11128 激进升级按请求一次（口径同流式路径——wb_sanitize
+                                                       // 默认开时旧守卫 `!sanitize` 恒假，首轮 11128 直接 Fatal）
+    let mut aggressive_tried = false;
+
+    loop {
+        // 客户端断连检测（审查修复：对齐 run_wb_stream loop 顶部口径）——
+        // 仅 Sse sink（伪流式）持有客户端通道；断连即终止轮换，不再烧账号
+        //（RetrySame 退避最长 60s×N，此前需烧完当前轮换才终止）
+        if let AggregateSink::Sse { tx, .. } = &sink {
+            if tx.is_closed() {
+                state.record_usage_bucket(
+                    state.usage_bucket(),
+                    model,
+                    "none",
+                    key_id,
+                    false,
+                    stream,
+                    start_ts.elapsed().as_millis() as u64,
+                    0,
+                    0,
+                );
+                return Ok(AggregateOutcome::SseSent);
+            }
+        }
+        let picked = match first_pick.take() {
+            Some(p) => p,
+            None => match state.route_pool().pick_excluding_constrained_ev_matching(
                 &tried,
                 allowed_set.as_ref(),
                 dedicated.as_deref(),
                 false,
                 &|uid| account_model_cooling_remaining(&state, uid, &model).is_none(),
             ) {
-                    Some((p, ev)) => {
-                        if let Some(ev) = ev {
-                            state.logger.log_sched_event(&ev);
-                        }
-                        p
+                Some((p, ev)) => {
+                    if let Some(ev) = ev {
+                        state.logger.log_sched_event(&ev);
                     }
-                    None => {
-                        // issue #213 阶段2：预算重开轮换（口径同 run_wb_stream 流式
-                        // 路径——聚合/伪流式两出口共用本内核）
-                        let budget = state.retry_budget(state.buddy_ai);
-                        let rounds = budget_used;
-                        if let Some(new_tried) = budget_retry_round(&state, &tried, model, rounds, budget) {
-                            let round = rounds / state.route_pool().count().max(1) as u32;
-                            let delay = budget_backoff_ms(round.max(1));
-                            state.logger.log_sched_event(&format!(
-                                "retry budget 重开轮换 round={}/budget={} 退避 {}ms pool={}",
-                                round.max(1),
-                                budget,
-                                delay,
-                                state.pool_label(),
-                            ));
-                            std::thread::sleep(std::time::Duration::from_millis(delay));
-                            // 断连检查（对齐 §4.5 聚合检查点口径）：退避后客户端离开即终止
-                            if let AggregateSink::Sse { tx, .. } = &sink {
-                                if tx.is_closed() {
-                                    state.record_usage_bucket(state.usage_bucket(), model, "none", key_id, false, stream, start_ts.elapsed().as_millis() as u64, 0, 0);
-                                    return Ok(AggregateOutcome::SseSent);
-                                }
+                    p
+                }
+                None => {
+                    // issue #213 阶段2：预算重开轮换（口径同 run_wb_stream 流式
+                    // 路径——聚合/伪流式两出口共用本内核）
+                    let budget = state.retry_budget(state.buddy_ai);
+                    let rounds = budget_used;
+                    if let Some(new_tried) =
+                        budget_retry_round(&state, &tried, model, rounds, budget)
+                    {
+                        let round = rounds / state.route_pool().count().max(1) as u32;
+                        let delay = budget_backoff_ms(round.max(1));
+                        state.logger.log_sched_event(&format!(
+                            "retry budget 重开轮换 round={}/budget={} 退避 {}ms pool={}",
+                            round.max(1),
+                            budget,
+                            delay,
+                            state.pool_label(),
+                        ));
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                        // 断连检查（对齐 §4.5 聚合检查点口径）：退避后客户端离开即终止
+                        if let AggregateSink::Sse { tx, .. } = &sink {
+                            if tx.is_closed() {
+                                state.record_usage_bucket(
+                                    state.usage_bucket(),
+                                    model,
+                                    "none",
+                                    key_id,
+                                    false,
+                                    stream,
+                                    start_ts.elapsed().as_millis() as u64,
+                                    0,
+                                    0,
+                                );
+                                return Ok(AggregateOutcome::SseSent);
                             }
-                            tried = new_tried;
-                            continue;
                         }
-                        // 审查 P2：轮换耗尽收尾对齐 routes.rs——空完成主导 → 指纹拦截语义
-                        let (healthy_total, _) = state.route_pool().selectable_stats_in(None, false);
-                        let (hard_credit_cnt, _) = state.route_pool().hard_credit_stats();
-                        let (exhaust_msg, exhaust_tag) = super::routes::exhaust_message_with_transport_cut(
-                            empty_hits, tried.len(), healthy_total, hard_credit_cnt, cut_hits,
+                        tried = new_tried;
+                        continue;
+                    }
+                    // 审查 P2：轮换耗尽收尾对齐 routes.rs——空完成主导 → 指纹拦截语义
+                    let (healthy_total, _) = state.route_pool().selectable_stats_in(None, false);
+                    let (hard_credit_cnt, _) = state.route_pool().hard_credit_stats();
+                    let (exhaust_msg, exhaust_tag) =
+                        super::routes::exhaust_message_with_transport_cut(
+                            empty_hits,
+                            tried.len(),
+                            healthy_total,
+                            hard_credit_cnt,
+                            cut_hits,
                             state.pool_label(),
                         );
-                        // 池级指纹拦截短记忆（issue #122 缺口2）：空完成主导才标记
-                        super::wb_payload::mark_channel_fp_block(
-                            state.pool_label(),
-                            exhaust_tag == "CHANNEL_FINGERPRINT_BLOCK",
-                        );
-                        // issue #99 ①：影子风控收尾落原始指纹样本（非流式路径无
-                        // 收尾 [DEBUG] 行，就地补齐；样本 = 清洗前原始请求体）
-                        if exhaust_tag == "CHANNEL_FINGERPRINT_BLOCK" {
-                            state.logger.log_debug_line(format!(
+                    // 池级指纹拦截短记忆（issue #122 缺口2）：空完成主导才标记
+                    super::wb_payload::mark_channel_fp_block(
+                        state.pool_label(),
+                        exhaust_tag == "CHANNEL_FINGERPRINT_BLOCK",
+                    );
+                    // issue #99 ①：影子风控收尾落原始指纹样本（非流式路径无
+                    // 收尾 [DEBUG] 行，就地补齐；样本 = 清洗前原始请求体）
+                    if exhaust_tag == "CHANNEL_FINGERPRINT_BLOCK" {
+                        state.logger.log_debug_line(format!(
                                 "[DEBUG] {exhaust_tag} tried={} empty_hits={} cut_hits={} pool={} 指纹样本: {}",
                                 tried.len(),
                                 empty_hits,
@@ -2310,401 +2661,585 @@ pub(crate) fn run_wb_aggregate_inner(
                                 state.pool_label(),
                                 wb_payload::fingerprint_sample(&body_vec),
                             ));
-                        }
-                        // issue #213 S5：Sse 出口跨池兜底移交（对齐 run_wb_stream 耗尽
-                        // 收尾 L1376-1381 既有范式）——移交成功由接收池落终态用量，
-                        // 本池不补 "none" 行（防双记账）；移交失败/无 fallback → 本池
-                        // 落 "none" 行 + 按 proto 发错误帧收尾（客户端仍持开流）
-                        if let AggregateSink::Sse { tx, proto, chat_id } = sink {
-                            if !fallback.is_empty() && !tx.is_closed() {
-                                if super::cross_pool::continue_stream_on_next_pool(
-                                    &state.state, state.pool_label(), &fallback, &body_vec, proto,
-                                    &key_id, &chat_id, &tx, guard, encoded, start_ts,
-                                ) {
-                                    return Ok(AggregateOutcome::SseSent);
-                                }
+                    }
+                    // issue #213 S5：Sse 出口跨池兜底移交（对齐 run_wb_stream 耗尽
+                    // 收尾 L1376-1381 既有范式）——移交成功由接收池落终态用量，
+                    // 本池不补 "none" 行（防双记账）；移交失败/无 fallback → 本池
+                    // 落 "none" 行 + 按 proto 发错误帧收尾（客户端仍持开流）
+                    if let AggregateSink::Sse { tx, proto, chat_id } = sink {
+                        if !fallback.is_empty() && !tx.is_closed() {
+                            if super::cross_pool::continue_stream_on_next_pool(
+                                &state.state,
+                                state.pool_label(),
+                                &fallback,
+                                &body_vec,
+                                proto,
+                                &key_id,
+                                &chat_id,
+                                &tx,
+                                guard,
+                                encoded,
+                                start_ts,
+                            ) {
+                                return Ok(AggregateOutcome::SseSent);
                             }
-                            state.record_usage_bucket(state.usage_bucket(), &model, "none", &key_id, false, stream,
-                                start_ts.elapsed().as_millis() as u64, 0, 0);
-                            send_pseudo_exhaust_frame(&tx, proto, &exhaust_msg);
-                            return Ok(AggregateOutcome::SseSent);
                         }
-                        state.record_usage_bucket(state.usage_bucket(), &model, "none", &key_id, false, stream,
-                            start_ts.elapsed().as_millis() as u64, 0, 0);
-                        return Err(exhaust_msg);
+                        state.record_usage_bucket(
+                            state.usage_bucket(),
+                            &model,
+                            "none",
+                            &key_id,
+                            false,
+                            stream,
+                            start_ts.elapsed().as_millis() as u64,
+                            0,
+                            0,
+                        );
+                        send_pseudo_exhaust_frame(&tx, proto, &exhaust_msg);
+                        return Ok(AggregateOutcome::SseSent);
                     }
-                },
-            };
-            tried.insert(picked.uid.clone());
-            budget_used += 1; // 预算累计计数（重开轮换不清零，见声明处注释）
-            // F-77 账号级在途计数：取号即绑定。
-            // 审查 P1-4 TOCTOU 收紧：普通候选 CAS 复核「在途 < 并发上限」，已满则
-            // 不发起请求换下一候选（不计错误不冷却）；over_limit 候选（专一/粘性
-            // 锁定、busy_fallback 降级）保留原无条件绑定语义。
-            // active_uid 仅在绑定成功后更新（CAS 拒绝的候选不得污染「当前账号」展示）
-            let bound = if picked.over_limit {
-                guard = guard.bind_account(state.route_pool().inflight_handle(&picked.uid));
-                true
-            } else {
-                guard.bind_account_cas(
-                    state.route_pool().inflight_handle(&picked.uid),
-                    state.route_pool().concurrency_limit(),
-                )
-            };
-            if !bound {
-                continue;
-            }
-            *safe_lock(&state.active_uid) = Some(picked.uid.clone());
+                    state.record_usage_bucket(
+                        state.usage_bucket(),
+                        &model,
+                        "none",
+                        &key_id,
+                        false,
+                        stream,
+                        start_ts.elapsed().as_millis() as u64,
+                        0,
+                        0,
+                    );
+                    return Err(exhaust_msg);
+                }
+            },
+        };
+        tried.insert(picked.uid.clone());
+        budget_used += 1; // 预算累计计数（重开轮换不清零，见声明处注释）
+                          // F-77 账号级在途计数：取号即绑定。
+                          // 审查 P1-4 TOCTOU 收紧：普通候选 CAS 复核「在途 < 并发上限」，已满则
+                          // 不发起请求换下一候选（不计错误不冷却）；over_limit 候选（专一/粘性
+                          // 锁定、busy_fallback 降级）保留原无条件绑定语义。
+                          // active_uid 仅在绑定成功后更新（CAS 拒绝的候选不得污染「当前账号」展示）
+        let bound = if picked.over_limit {
+            guard = guard.bind_account(state.route_pool().inflight_handle(&picked.uid));
+            true
+        } else {
+            guard.bind_account_cas(
+                state.route_pool().inflight_handle(&picked.uid),
+                state.route_pool().concurrency_limit(),
+            )
+        };
+        if !bound {
+            continue;
+        }
+        *safe_lock(&state.active_uid) = Some(picked.uid.clone());
 
-            let is_sticky_hit =
-                sticky_uid.as_deref() == Some(picked.uid.as_str()) && !sticky_conv.is_empty();
-            let conv_id = if is_sticky_hit {
-                sticky_conv.clone()
-            } else {
-                gen_conv_id()
-            };
+        let is_sticky_hit =
+            sticky_uid.as_deref() == Some(picked.uid.as_str()) && !sticky_conv.is_empty();
+        let conv_id = if is_sticky_hit {
+            sticky_conv.clone()
+        } else {
+            super::payload::stable_uuid("wb-conv", &picked.uid, conv_seed.as_deref())
+        };
+        let conversation_ids = wb_upstream::WbConversationIds::new(
+            conv_id.clone(),
+            super::payload::stable_hex_id("wb-req", &picked.uid, turn_seed.as_deref()),
+            super::payload::stable_hex_id("wb-msg", &picked.uid, message_seed.as_deref()),
+            agent_purpose,
+        );
 
-            let catalog = super::wb_catalog::load(&state.data_dir);
-            let effort = super::wb_catalog::find(&catalog, &model)
-                .and_then(|m| m.resolve_effort(effort_hint.as_deref()));
-            // 多候选改写种子 + 激进清洗开关（issue #122 方案 C1/C2，同流式路径口径：
-            // 种子随换号轮换递增，空完成后/池级拦截 TTL 内/本请求已 11128 升级
-            //（aggressive_tried，issue #195——换号保持激进，防指纹回归）追加激进规则）
-            let seed = wb_payload::variant_seed(&conv_id, tried.len() as u64);
-            let mut converted = wb_payload::prepare_wb_chat_body(
-                &body_vec, &model, &picked.uid, &conv_id, effort.as_deref(), sanitize, &templates,
-                seed, empty_hits > 0 || aggressive_tried || wb_payload::fp_block_recent(state.pool_label()),
-            );
-            // 工具别名正向改写（issue #150）：受 sanitize 门控，与 Trae/Qoder 池同口径；
-            // 逆映射随本轮账号产物，成功分支经 Ok((r, tool_alias)) 带出供响应侧回改
-            let mut tool_alias: Option<std::collections::HashMap<String, String>> = None;
-            if sanitize {
-                tool_alias =
-                    wb_payload::apply_tool_alias_forward(&mut converted, &tool_alias_rules);
-            }
-            // 残指纹自检（issue #122 方案 C3，同流式路径口径：按请求去重）
-            if sanitize {
-                if let Some(note) =
-                    wb_payload::residual_fingerprint_note_rules_bytes(&converted, &tool_alias_rules)
-                {
-                    if last_residual_note.as_deref() != Some(note.as_str()) {
-                        last_residual_note = Some(note.clone());
-                        state.logger.log_debug_line(format!(
-                            "[DEBUG] 残指纹自检命中: {note} pool={} uid={}",
-                            state.pool_label(),
-                            picked.uid
-                        ));
-                    }
+        let catalog = super::wb_catalog::load(&state.data_dir);
+        let effort = super::wb_catalog::find(&catalog, &model)
+            .and_then(|m| m.resolve_effort(effort_hint.as_deref()));
+        // 多候选改写种子 + 激进清洗开关（issue #122 方案 C1/C2，同流式路径口径：
+        // 种子随换号轮换递增，空完成后/池级拦截 TTL 内/本请求已 11128 升级
+        //（aggressive_tried，issue #195——换号保持激进，防指纹回归）追加激进规则）
+        let seed = wb_payload::variant_seed(&conv_id, tried.len() as u64);
+        let mut converted = wb_payload::prepare_wb_chat_body(
+            &body_vec,
+            &model,
+            &picked.uid,
+            &conv_id,
+            effort.as_deref(),
+            sanitize,
+            &templates,
+            seed,
+            empty_hits > 0 || aggressive_tried || wb_payload::fp_block_recent(state.pool_label()),
+        );
+        // 工具别名正向改写（issue #150）：受 sanitize 门控，与 Trae/Qoder 池同口径；
+        // 逆映射随本轮账号产物，成功分支经 Ok((r, tool_alias)) 带出供响应侧回改
+        let mut tool_alias: Option<std::collections::HashMap<String, String>> = None;
+        if sanitize {
+            tool_alias = wb_payload::apply_tool_alias_forward(&mut converted, &tool_alias_rules);
+        }
+        // 残指纹自检（issue #122 方案 C3，同流式路径口径：按请求去重）
+        if sanitize {
+            if let Some(note) =
+                wb_payload::residual_fingerprint_note_rules_bytes(&converted, &tool_alias_rules)
+            {
+                if last_residual_note.as_deref() != Some(note.as_str()) {
+                    last_residual_note = Some(note.clone());
+                    state.logger.log_debug_line(format!(
+                        "[DEBUG] 残指纹自检命中: {note} pool={} uid={}",
+                        state.pool_label(),
+                        picked.uid
+                    ));
                 }
             }
-            let mut creds = WbCreds {
-                id: picked.uid.clone(),
-                uid: picked.uid.clone(),
-                name: String::new(),
-                token: picked.jwt.clone(),
-                domain: picked.domain.clone(),
-                enterprise_id: picked.enterprise_id.clone(),
-                global_region: picked.global_region,
-            };
+        }
+        let mut creds = WbCreds {
+            id: picked.uid.clone(),
+            uid: picked.uid.clone(),
+            name: String::new(),
+            token: picked.jwt.clone(),
+            domain: picked.domain.clone(),
+            enterprise_id: picked.enterprise_id.clone(),
+            global_region: picked.global_region,
+        };
 
-            let mut same_attempt: u32 = 0;
-            loop {
-                let ttfb_start = Instant::now();
-                match wb_upstream::make_wb_request(&creds, &conv_id, &converted) {
-                    Ok(reader) => {
-                        // 首字超时：非流式聚合同样适用（上游只回 SSE）；
-                        // F-76③ 慢请求竞速对冲（对冲关闭时与纯首字超时语义一致）
-                        let mut win = match race_first_byte(
-                            &state,
-                            &picked.uid,
-                            &conv_id,
-                            &model,
-                            &converted,
-                            reader,
-                            &tried,
-                            allowed_set.as_ref(),
-                            dedicated.as_deref(),
-                        ) {
-                            Ok(w) => w,
-                            Err(()) => {
-                                state.route_pool().note_error(&picked.uid, ErrKind::Server);
-                                note_model_failure(&state, &model);
-                                break;
-                            }
-                        };
-                        let ttfb_ms = ttfb_start.elapsed().as_millis() as u64;
-                        guard = settle_hedge(&state, &mut win, guard, &picked.uid);
-                        let win_uid = win.uid.as_str();
-                        let (resp, error_info) =
-                            wb_sse::aggregate(win.lines, &format!("chatcmpl-{}", now_ts()), tool_alias.as_ref());
-                        // P2-2：读错误槽合并——掐断时丢弃部分响应（非流式不得把
-                        // 截断数据当成功交付，可能含残缺 tool_calls JSON），按流内
-                        // 错误换号重试
-                        let (resp, error_info) =
-                            aggregate_with_transport_cut(resp, error_info, &win.read_slot);
-                        let duration_ms = start_ts.elapsed().as_millis() as u64;
-                        match (resp, error_info) {
-                            (Some(mut r), None) => {
-                                if super::aggregated_response_is_empty(&r) {
-                                    // 空完成（影子风控/上游异常，issue #57）：换号重试，
-                                    // 口径同下方「empty response」（Server 级短冷却）
-                                    empty_hits += 1;
-                                    state.route_pool().note_error(win_uid, ErrKind::Server);
-                                    note_model_failure(&state, &model);
-                                    // 每请求终态单行（审查问题6）：换号是中间态不落账
-                                    // （终局由后续成功行/耗尽 none 行统一落）
-                                    state.logger.log_request_ttfb(
-                                        state.pool_label(), "POST", "/v2/chat/completions", &model, stream, 502, win_uid,
-                                        duration_ms, Some(ttfb_ms), &key_name,
-                                        &state.route_pool().name_of(win_uid), Some(&format!("空完成 → 换号重试{}", wb_payload::template_hit_note())),
-                                    );
-                                    break;
-                                }
-                                r["model"] = json!(model);
-                                // 宽口径提取（别名 + 字符串数字形态，审查 P2）
-                                let (pt, ct) = r.get("usage").map(u64_pair).unwrap_or((0, 0));
-                                // M4 审查修复：缓存读 tokens 旁路入账（未下发得 0 不入账）
-                                state.record_usage_cached(
-                                    state.usage_bucket(),
-                                    r.get("usage").map(cached_tokens_of).unwrap_or(0),
-                                );
-                                // F-76① TTFT 入账
-                                state.record_usage_bucket_ttfb(state.usage_bucket(), &model, win_uid, &key_id, true, stream, duration_ms, pt, ct, Some(ttfb_ms));
-                                state.route_pool().note_success(win_uid);
-                                clear_model_failure(&state, &model);
-                                // issue #206：成功同时清该账号×模型冷却对
-                                clear_account_model_cooldown(&state, win_uid, &model);
-                                state.sticky_bind(&sticky_key, win_uid, &conv_id, now_ts());
-                                state.route_sticky().save(&state.data_dir);
-                                state.logger.log_request_ttfb(
-                                    state.pool_label(), "POST", "/v2/chat/completions", &model, stream, 200, win_uid,
-                                    duration_ms, Some(ttfb_ms), &key_name,
-                                    &state.route_pool().name_of(win_uid), None,
-                                );
-                                // 成功出口（S3）：Json sink 原样带出 completion（薄壳投影，
-                                // tool_alias 与原路径一致在此丢弃——流式收集阶段已回改原名，
-                                // 此处再回改会二次改名损坏工具名）；Sse sink 就地合成下发
-                                return match sink {
-                                    AggregateSink::Json => Ok(AggregateOutcome::Completion(r)),
-                                    AggregateSink::Sse { tx, proto, chat_id } => {
-                                        synthesize_sse(&tx, proto, &r, &chat_id, model, encoded);
-                                        Ok(AggregateOutcome::SseSent)
-                                    }
-                                };
-                            }
-                            (None, Some((code, msg))) => {
-                                // P2-2：传输层掐断（账号无关传输故障）——不冷却、不解绑
-                                // 粘性、不计空完成指纹，换号重试
-                                if super::is_transport_cut(code, &msg) {
-                                    state.logger.log_request_ttfb(
-                                        state.pool_label(), "POST", "/v2/chat/completions", &model, stream, 200, win_uid,
-                                        duration_ms, Some(ttfb_ms), &key_name,
-                                        &state.route_pool().name_of(win_uid), Some(&msg),
-                                    );
-                                    // PR #162：cut_hits 计入轮换耗尽归因（与流式路径同口径）
-                                    cut_hits += 1;
-                                    break;
-                                }
-                                // 11128 流内形态（issue #123）：口径同下方 Err 分支——
-                                // 未清洗 → 强制清洗同号重试一次；已清洗仍命中 →
-                                // 落指纹样本后换号（不冷却：指纹拦截与账号无关）
-                                if code == 11128 || super::retry::is_illegal_channel_error(&msg) {
-                                    // issue #195：升级守卫改为按请求一次性旗标（口径同流式路径）
-                                    if !aggressive_tried {
-                                        aggressive_tried = true;
-                                        sanitize = true;
-                                        state.logger.log_sched_event(&format!(
-                                            "11128 强制清洗重试（流内）{}", wb_payload::template_hit_note()
-                                        ));
-                                        converted = wb_payload::prepare_wb_chat_body(
-                                            &body_vec, &model, &picked.uid, &conv_id, effort.as_deref(),
-                                            true, &templates, seed, true,
-                                        );
-                                        // 重建后须重做工具别名（issue #150）：与流式形态同口径
-                                        tool_alias = wb_payload::apply_tool_alias_forward(
-                                            &mut converted, &tool_alias_rules,
-                                        );
-                                        std::thread::sleep(std::time::Duration::from_millis(200));
-                                        continue; // 内层 loop：同号重试
-                                    }
-                                    // Fatal 终局：样本按请求最多落一次（落完即
-                                    // return，无需按请求去重）
-                                    let sample = wb_payload::fingerprint_sample(&body_vec);
-                                    log_and_record_11128(
-                                        &state, &sample, &converted, &tool_alias_rules, hit_cursor,
-                                        Some((&creds, &model)),
-                                    );
-                                    state.logger.log_sched_event(
-                                        "11128 清洗已启用仍被拦截：模板需更新（UI「指纹清洗」tab 热更新 wb_template_map.json），指纹样本见上方日志",
-                                    );
-                                    // 已清洗仍命中：指纹拦截与账号无关，换号必再命中
-                                    //（issue #57 口径）——Fatal 终局，外层透传 400
-                                    let fatal_msg = format!("upstream 400 error: 11128 {}", msg);
-                                    state.record_usage_bucket(state.usage_bucket(), &model, &picked.uid, &key_id, false, stream, duration_ms, 0, 0);
-                                    state.logger.log_request_ttfb(
-                                        state.pool_label(), "POST", "/v2/chat/completions", &model, stream, 400, win_uid,
-                                        duration_ms, Some(ttfb_ms), &key_name,
-                                        &state.route_pool().name_of(win_uid), Some(&fatal_msg),
-                                    );
-                                    // Sse sink Fatal 收尾（伪流式静默断流修复）：HTTP 200
-                                    // 已发出无法改状态码，内核内按 proto 发错误帧后再透传
-                                    // Err——否则客户端只收到 keep-alive 后连接静默关闭
-                                    //（Json sink 由 wb_aggregate_chat 外层映射 HTTP 错误，跳过）
-                                    if let AggregateSink::Sse { tx, proto, .. } = &sink {
-                                        send_pseudo_exhaust_frame(tx, *proto, &fatal_msg);
-                                    }
-                                    return Err(fatal_msg);
-                                }
-                                let kind = classify_wb_error(code, &msg);
-                                if kind != ErrKind::None {
-                                    // issue #206：SoftRate 记账号×模型冷却对（口径同流式路径）
-                                    note_wb_error(&state, win_uid, &model, kind, Some(&msg), None);
-                                }
-                                *safe_lock(&state.last_error) =
-                                    Some(format!("wb uid={} code={} msg={}", win_uid, code, msg));
-                                // 每请求终态单行（审查问题6）：换号是中间态不落账
-                                // （终局由后续成功行/耗尽 none 行统一落）
-                                state.logger.log_request_ttfb(
-                                    state.pool_label(), "POST", "/v2/chat/completions", &model, stream, 200, win_uid,
-                                    duration_ms, Some(ttfb_ms), &key_name,
-                                    &state.route_pool().name_of(win_uid), Some(&msg),
-                                );
-                                // 流内错误且未产出内容 → 换号重试
-                                break;
-                            }
-                            _ => {
+        let mut same_attempt: u32 = 0;
+        loop {
+            let ttfb_start = Instant::now();
+            match wb_upstream::make_wb_request_with_ids(&creds, &conversation_ids, &converted) {
+                Ok(reader) => {
+                    // 首字超时：非流式聚合同样适用（上游只回 SSE）；
+                    // F-76③ 慢请求竞速对冲（对冲关闭时与纯首字超时语义一致）
+                    let mut win = match race_first_byte(
+                        &state,
+                        &picked.uid,
+                        &conversation_ids,
+                        &model,
+                        &converted,
+                        reader,
+                        &tried,
+                        allowed_set.as_ref(),
+                        dedicated.as_deref(),
+                    ) {
+                        Ok(w) => w,
+                        Err(()) => {
+                            state.route_pool().note_error(&picked.uid, ErrKind::Server);
+                            note_model_failure(&state, &model);
+                            break;
+                        }
+                    };
+                    let ttfb_ms = ttfb_start.elapsed().as_millis() as u64;
+                    guard = settle_hedge(&state, &mut win, guard, &picked.uid);
+                    let win_uid = win.uid.as_str();
+                    let (resp, error_info) = wb_sse::aggregate(
+                        win.lines,
+                        &format!("chatcmpl-{}", now_ts()),
+                        tool_alias.as_ref(),
+                    );
+                    // P2-2：读错误槽合并——掐断时丢弃部分响应（非流式不得把
+                    // 截断数据当成功交付，可能含残缺 tool_calls JSON），按流内
+                    // 错误换号重试
+                    let (resp, error_info) =
+                        aggregate_with_transport_cut(resp, error_info, &win.read_slot);
+                    let duration_ms = start_ts.elapsed().as_millis() as u64;
+                    match (resp, error_info) {
+                        (Some(mut r), None) => {
+                            if super::aggregated_response_is_empty(&r) {
+                                // 空完成（影子风控/上游异常，issue #57）：换号重试，
+                                // 口径同下方「empty response」（Server 级短冷却）
+                                empty_hits += 1;
                                 state.route_pool().note_error(win_uid, ErrKind::Server);
                                 note_model_failure(&state, &model);
                                 // 每请求终态单行（审查问题6）：换号是中间态不落账
+                                // （终局由后续成功行/耗尽 none 行统一落）
                                 state.logger.log_request_ttfb(
-                                    state.pool_label(), "POST", "/v2/chat/completions", &model, stream, 502, win_uid,
-                                    duration_ms, Some(ttfb_ms), &key_name,
-                                    &state.route_pool().name_of(win_uid), Some("empty response"),
+                                    state.pool_label(),
+                                    "POST",
+                                    "/v2/chat/completions",
+                                    &model,
+                                    stream,
+                                    502,
+                                    win_uid,
+                                    duration_ms,
+                                    Some(ttfb_ms),
+                                    &key_name,
+                                    &state.route_pool().name_of(win_uid),
+                                    Some(&format!(
+                                        "空完成 → 换号重试{}",
+                                        wb_payload::template_hit_note()
+                                    )),
                                 );
                                 break;
                             }
+                            r["model"] = json!(model);
+                            // 宽口径提取（别名 + 字符串数字形态，审查 P2）
+                            let (pt, ct) = r.get("usage").map(u64_pair).unwrap_or((0, 0));
+                            // M4 审查修复：缓存读 tokens 旁路入账（未下发得 0 不入账）
+                            state.record_usage_cached(
+                                state.usage_bucket(),
+                                r.get("usage").map(cached_tokens_of).unwrap_or(0),
+                            );
+                            // F-76① TTFT 入账
+                            state.record_usage_bucket_ttfb(
+                                state.usage_bucket(),
+                                &model,
+                                win_uid,
+                                &key_id,
+                                true,
+                                stream,
+                                duration_ms,
+                                pt,
+                                ct,
+                                Some(ttfb_ms),
+                            );
+                            state.route_pool().note_success(win_uid);
+                            clear_model_failure(&state, &model);
+                            // issue #206：成功同时清该账号×模型冷却对
+                            clear_account_model_cooldown(&state, win_uid, &model);
+                            state.sticky_bind(&sticky_key, win_uid, &conv_id, now_ts());
+                            state.route_sticky().save(&state.data_dir);
+                            state.logger.log_request_ttfb(
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                &model,
+                                stream,
+                                200,
+                                win_uid,
+                                duration_ms,
+                                Some(ttfb_ms),
+                                &key_name,
+                                &state.route_pool().name_of(win_uid),
+                                None,
+                            );
+                            // 成功出口（S3）：Json sink 原样带出 completion（薄壳投影，
+                            // tool_alias 与原路径一致在此丢弃——流式收集阶段已回改原名，
+                            // 此处再回改会二次改名损坏工具名）；Sse sink 就地合成下发
+                            return match sink {
+                                AggregateSink::Json => Ok(AggregateOutcome::Completion(r)),
+                                AggregateSink::Sse { tx, proto, chat_id } => {
+                                    synthesize_sse(&tx, proto, &r, &chat_id, model, encoded);
+                                    Ok(AggregateOutcome::SseSent)
+                                }
+                            };
                         }
-                    }
-                    Err((status, resp_body, retry_after)) => {
-                        // 11128 渠道风控（issue #57）：清洗未启用时强制清洗后同号重试一次
-                        if status == 400 && super::retry::is_illegal_channel_error(&resp_body) {
-                            // issue #195：升级守卫改为按请求一次性旗标（口径同流式路径）
-                            if !aggressive_tried {
-                                aggressive_tried = true;
-                                sanitize = true;
-                                state.logger.log_sched_event(&format!(
-                                    "11128 强制清洗重试{}", wb_payload::template_hit_note()
-                                ));
-                                // aggressive=true（issue #122 缺口3，同流式路径口径）
-                                converted = wb_payload::prepare_wb_chat_body(
-                                    &body_vec, &model, &picked.uid, &conv_id, effort.as_deref(), true, &templates,
-                                    seed, true,
+                        (None, Some((code, msg))) => {
+                            // P2-2：传输层掐断（账号无关传输故障）——不冷却、不解绑
+                            // 粘性、不计空完成指纹，换号重试
+                            if super::is_transport_cut(code, &msg) {
+                                state.logger.log_request_ttfb(
+                                    state.pool_label(),
+                                    "POST",
+                                    "/v2/chat/completions",
+                                    &model,
+                                    stream,
+                                    200,
+                                    win_uid,
+                                    duration_ms,
+                                    Some(ttfb_ms),
+                                    &key_name,
+                                    &state.route_pool().name_of(win_uid),
+                                    Some(&msg),
                                 );
-                                // 重建后须重做工具别名（issue #150，合并审查补漏）：
-                                // 内层 loop 重发 converted 不会再走顶部 prepare 段，
-                                // 强制清洗重试若不带别名，11128 仍以原名工具集发出
-                                tool_alias = wb_payload::apply_tool_alias_forward(
-                                    &mut converted, &tool_alias_rules,
-                                );
-                                std::thread::sleep(std::time::Duration::from_millis(200));
-                                continue;
+                                // PR #162：cut_hits 计入轮换耗尽归因（与流式路径同口径）
+                                cut_hits += 1;
+                                break;
                             }
-                            // 清洗已启用仍命中（issue #99 诊断闭环）：落原始指纹样本
-                            // + 按请求去重（换号轮换重复命中样本恒定）；Fatal 透传前
-                            // 附排查指引（仅日志，客户端响应体不变）
-                            let sample = wb_payload::fingerprint_sample(&body_vec);
-                            if last_11128_sample.as_deref() != Some(sample.as_str()) {
-                                last_11128_sample = Some(sample.clone());
+                            // 11128 流内形态（issue #123）：口径同下方 Err 分支——
+                            // 未清洗 → 强制清洗同号重试一次；已清洗仍命中 →
+                            // 落指纹样本后换号（不冷却：指纹拦截与账号无关）
+                            if code == 11128 || super::retry::is_illegal_channel_error(&msg) {
+                                // issue #195：升级守卫改为按请求一次性旗标（口径同流式路径）
+                                if !aggressive_tried {
+                                    aggressive_tried = true;
+                                    sanitize = true;
+                                    state.logger.log_sched_event(&format!(
+                                        "11128 强制清洗重试（流内）{}",
+                                        wb_payload::template_hit_note()
+                                    ));
+                                    converted = wb_payload::prepare_wb_chat_body(
+                                        &body_vec,
+                                        &model,
+                                        &picked.uid,
+                                        &conv_id,
+                                        effort.as_deref(),
+                                        true,
+                                        &templates,
+                                        seed,
+                                        true,
+                                    );
+                                    // 重建后须重做工具别名（issue #150）：与流式形态同口径
+                                    tool_alias = wb_payload::apply_tool_alias_forward(
+                                        &mut converted,
+                                        &tool_alias_rules,
+                                    );
+                                    std::thread::sleep(std::time::Duration::from_millis(200));
+                                    continue; // 内层 loop：同号重试
+                                }
+                                // Fatal 终局：样本按请求最多落一次（落完即
+                                // return，无需按请求去重）
+                                let sample = wb_payload::fingerprint_sample(&body_vec);
                                 log_and_record_11128(
-                                    &state, &sample, &converted, &tool_alias_rules, hit_cursor,
+                                    &state,
+                                    &sample,
+                                    &converted,
+                                    &tool_alias_rules,
+                                    hit_cursor,
                                     Some((&creds, &model)),
                                 );
                                 state.logger.log_sched_event(
-                                    "11128 清洗已启用仍被拦截：模板需更新（UI「指纹清洗」tab 热更新 wb_template_map.json），指纹样本见上方日志",
+                                        "11128 清洗已启用仍被拦截：模板需更新（UI「指纹清洗」tab 热更新 wb_template_map.json），指纹样本见上方日志",
+                                    );
+                                // 已清洗仍命中：指纹拦截与账号无关，换号必再命中
+                                //（issue #57 口径）——Fatal 终局，外层透传 400
+                                let fatal_msg = format!("upstream 400 error: 11128 {}", msg);
+                                state.record_usage_bucket(
+                                    state.usage_bucket(),
+                                    &model,
+                                    &picked.uid,
+                                    &key_id,
+                                    false,
+                                    stream,
+                                    duration_ms,
+                                    0,
+                                    0,
                                 );
-                            }
-                        }
-                        match retry_plan(status, &resp_body, same_attempt, retry_after) {
-                            RetryAction::RetrySame { delay_ms } => {
-                                same_attempt += 1;
-                                std::thread::sleep(std::time::Duration::from_millis(delay_ms.min(60_000)));
-                                continue;
-                            }
-                            RetryAction::SwitchKey => {
-                                if status == 401 && !refreshed.contains(&picked.uid) {
-                                    refreshed.insert(picked.uid.clone());
-                                    match wb_upstream::refresh_access_token_for(&state.data_dir, &picked.uid, Some(&creds.token), state.buddy_ai) {
-                                        Ok(new_token) => {
-                                            state.route_pool().update_jwt(&picked.uid, &new_token);
-                                            creds.token = new_token;
-                                            continue;
-                                        }
-                                        Err(e) => {
-                                            *safe_lock(&state.last_error) =
-                                                Some(format!("wb refresh uid={} err={}", picked.uid, e));
-                                            // 他方进程刷新中：本轮换号且不走 note_error（防瞬时
-                                            // 忙态误置 disabled），对方刷新结果由下轮请求复用
-                                            if e == wb_upstream::ERR_PEER_REFRESHING {
-                                                break;
-                                            }
-                                            // 审查修复（第六轮 M1）：传输层错误同属瞬时失败，
-                                            // 不 classify（口径同上方流式路径）；交叉审查补口：
-                                            // 「刷新响应读取失败」（解码失败）一并放行
-                                            if e.starts_with("刷新请求失败")
-                                                || e.starts_with("刷新响应读取失败")
-                                            {
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                                let kind = classify_wb_http_error(status, &resp_body);
-                                if kind != ErrKind::None {
-                                    // issue #206：SoftRate 记账号×模型冷却对（口径同流式路径）
-                                    let upstream = upstream_msg(&resp_body);
-                                    note_wb_error(&state, &picked.uid, &model, kind,
-                                        upstream.as_deref(), retry_after);
-                                }
-                                *safe_lock(&state.last_error) =
-                                    Some(format!("wb uid={} status={}", picked.uid, status));
-                                // 每请求终态单行（审查问题6）：SwitchKey → 换号是中间态，
-                                // 不落账（对齐流式路径），由终局分支统一落行
-                                state.logger.log_request(
-                                    state.pool_label(), "POST", "/v2/chat/completions", &model, stream, status, &picked.uid,
-                                    start_ts.elapsed().as_millis() as u64,
-                                    &key_name, &state.route_pool().name_of(&picked.uid),
-                                    Some(&format!("upstream status={}", status)),
+                                state.logger.log_request_ttfb(
+                                    state.pool_label(),
+                                    "POST",
+                                    "/v2/chat/completions",
+                                    &model,
+                                    stream,
+                                    400,
+                                    win_uid,
+                                    duration_ms,
+                                    Some(ttfb_ms),
+                                    &key_name,
+                                    &state.route_pool().name_of(win_uid),
+                                    Some(&fatal_msg),
                                 );
-                                break;
-                            }
-                            RetryAction::Fatal => {
-                                // 终态记账对齐 SwitchKey 分支（审查 F3）：Fatal 是请求
-                                // 终局，此前仅 log_request 导致用量统计页缺口
-                                state.record_usage_bucket(state.usage_bucket(), &model, &picked.uid, &key_id, false, stream,
-                                    start_ts.elapsed().as_millis() as u64, 0, 0);
-                                state.logger.log_request(
-                                    state.pool_label(), "POST", "/v2/chat/completions", &model, stream, status, &picked.uid,
-                                    start_ts.elapsed().as_millis() as u64,
-                                    &key_name, &state.route_pool().name_of(&picked.uid),
-                                    Some(&safe_slice(&resp_body, 300)),
-                                );
-                                let fatal_msg = format!(
-                                    "upstream {} error: {}",
-                                    status,
-                                    safe_slice(&resp_body, 300)
-                                );
-                                // Sse sink Fatal 收尾（伪流式静默断流修复，口径同 11128
-                                // Fatal 分支）：发 proto 错误帧防客户端静默断流
+                                // Sse sink Fatal 收尾（伪流式静默断流修复）：HTTP 200
+                                // 已发出无法改状态码，内核内按 proto 发错误帧后再透传
+                                // Err——否则客户端只收到 keep-alive 后连接静默关闭
+                                //（Json sink 由 wb_aggregate_chat 外层映射 HTTP 错误，跳过）
                                 if let AggregateSink::Sse { tx, proto, .. } = &sink {
                                     send_pseudo_exhaust_frame(tx, *proto, &fatal_msg);
                                 }
                                 return Err(fatal_msg);
                             }
+                            let kind = classify_wb_error(code, &msg);
+                            if kind != ErrKind::None {
+                                // issue #206：SoftRate 记账号×模型冷却对（口径同流式路径）
+                                note_wb_error(&state, win_uid, &model, kind, Some(&msg), None);
+                            }
+                            *safe_lock(&state.last_error) =
+                                Some(format!("wb uid={} code={} msg={}", win_uid, code, msg));
+                            // 每请求终态单行（审查问题6）：换号是中间态不落账
+                            // （终局由后续成功行/耗尽 none 行统一落）
+                            state.logger.log_request_ttfb(
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                &model,
+                                stream,
+                                200,
+                                win_uid,
+                                duration_ms,
+                                Some(ttfb_ms),
+                                &key_name,
+                                &state.route_pool().name_of(win_uid),
+                                Some(&msg),
+                            );
+                            // 流内错误且未产出内容 → 换号重试
+                            break;
+                        }
+                        _ => {
+                            state.route_pool().note_error(win_uid, ErrKind::Server);
+                            note_model_failure(&state, &model);
+                            // 每请求终态单行（审查问题6）：换号是中间态不落账
+                            state.logger.log_request_ttfb(
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                &model,
+                                stream,
+                                502,
+                                win_uid,
+                                duration_ms,
+                                Some(ttfb_ms),
+                                &key_name,
+                                &state.route_pool().name_of(win_uid),
+                                Some("empty response"),
+                            );
+                            break;
+                        }
+                    }
+                }
+                Err((status, resp_body, retry_after)) => {
+                    // 11128 渠道风控（issue #57）：清洗未启用时强制清洗后同号重试一次
+                    if status == 400 && super::retry::is_illegal_channel_error(&resp_body) {
+                        // issue #195：升级守卫改为按请求一次性旗标（口径同流式路径）
+                        if !aggressive_tried {
+                            aggressive_tried = true;
+                            sanitize = true;
+                            state.logger.log_sched_event(&format!(
+                                "11128 强制清洗重试{}",
+                                wb_payload::template_hit_note()
+                            ));
+                            // aggressive=true（issue #122 缺口3，同流式路径口径）
+                            converted = wb_payload::prepare_wb_chat_body(
+                                &body_vec,
+                                &model,
+                                &picked.uid,
+                                &conv_id,
+                                effort.as_deref(),
+                                true,
+                                &templates,
+                                seed,
+                                true,
+                            );
+                            // 重建后须重做工具别名（issue #150，合并审查补漏）：
+                            // 内层 loop 重发 converted 不会再走顶部 prepare 段，
+                            // 强制清洗重试若不带别名，11128 仍以原名工具集发出
+                            tool_alias = wb_payload::apply_tool_alias_forward(
+                                &mut converted,
+                                &tool_alias_rules,
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                            continue;
+                        }
+                        // 清洗已启用仍命中（issue #99 诊断闭环）：落原始指纹样本
+                        // + 按请求去重（换号轮换重复命中样本恒定）；Fatal 透传前
+                        // 附排查指引（仅日志，客户端响应体不变）
+                        let sample = wb_payload::fingerprint_sample(&body_vec);
+                        if last_11128_sample.as_deref() != Some(sample.as_str()) {
+                            last_11128_sample = Some(sample.clone());
+                            log_and_record_11128(
+                                &state,
+                                &sample,
+                                &converted,
+                                &tool_alias_rules,
+                                hit_cursor,
+                                Some((&creds, &model)),
+                            );
+                            state.logger.log_sched_event(
+                                    "11128 清洗已启用仍被拦截：模板需更新（UI「指纹清洗」tab 热更新 wb_template_map.json），指纹样本见上方日志",
+                                );
+                        }
+                    }
+                    match retry_plan(status, &resp_body, same_attempt, retry_after) {
+                        RetryAction::RetrySame { delay_ms } => {
+                            same_attempt += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(
+                                delay_ms.min(60_000),
+                            ));
+                            continue;
+                        }
+                        RetryAction::SwitchKey => {
+                            if status == 401 && !refreshed.contains(&picked.uid) {
+                                refreshed.insert(picked.uid.clone());
+                                match wb_upstream::refresh_access_token_for(
+                                    &state.data_dir,
+                                    &picked.uid,
+                                    Some(&creds.token),
+                                    state.buddy_ai,
+                                ) {
+                                    Ok(new_token) => {
+                                        state.route_pool().update_jwt(&picked.uid, &new_token);
+                                        creds.token = new_token;
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        *safe_lock(&state.last_error) = Some(format!(
+                                            "wb refresh uid={} err={}",
+                                            picked.uid, e
+                                        ));
+                                        // 他方进程刷新中：本轮换号且不走 note_error（防瞬时
+                                        // 忙态误置 disabled），对方刷新结果由下轮请求复用
+                                        if e == wb_upstream::ERR_PEER_REFRESHING {
+                                            break;
+                                        }
+                                        // 审查修复（第六轮 M1）：传输层错误同属瞬时失败，
+                                        // 不 classify（口径同上方流式路径）；交叉审查补口：
+                                        // 「刷新响应读取失败」（解码失败）一并放行
+                                        if e.starts_with("刷新请求失败")
+                                            || e.starts_with("刷新响应读取失败")
+                                        {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            let kind = classify_wb_http_error(status, &resp_body);
+                            if kind != ErrKind::None {
+                                // issue #206：SoftRate 记账号×模型冷却对（口径同流式路径）
+                                let upstream = upstream_msg(&resp_body);
+                                note_wb_error(
+                                    &state,
+                                    &picked.uid,
+                                    &model,
+                                    kind,
+                                    upstream.as_deref(),
+                                    retry_after,
+                                );
+                            }
+                            *safe_lock(&state.last_error) =
+                                Some(format!("wb uid={} status={}", picked.uid, status));
+                            // 每请求终态单行（审查问题6）：SwitchKey → 换号是中间态，
+                            // 不落账（对齐流式路径），由终局分支统一落行
+                            state.logger.log_request(
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                &model,
+                                stream,
+                                status,
+                                &picked.uid,
+                                start_ts.elapsed().as_millis() as u64,
+                                &key_name,
+                                &state.route_pool().name_of(&picked.uid),
+                                Some(&format!("upstream status={}", status)),
+                            );
+                            break;
+                        }
+                        RetryAction::Fatal => {
+                            // 终态记账对齐 SwitchKey 分支（审查 F3）：Fatal 是请求
+                            // 终局，此前仅 log_request 导致用量统计页缺口
+                            state.record_usage_bucket(
+                                state.usage_bucket(),
+                                &model,
+                                &picked.uid,
+                                &key_id,
+                                false,
+                                stream,
+                                start_ts.elapsed().as_millis() as u64,
+                                0,
+                                0,
+                            );
+                            state.logger.log_request(
+                                state.pool_label(),
+                                "POST",
+                                "/v2/chat/completions",
+                                &model,
+                                stream,
+                                status,
+                                &picked.uid,
+                                start_ts.elapsed().as_millis() as u64,
+                                &key_name,
+                                &state.route_pool().name_of(&picked.uid),
+                                Some(&safe_slice(&resp_body, 300)),
+                            );
+                            let fatal_msg = format!(
+                                "upstream {} error: {}",
+                                status,
+                                safe_slice(&resp_body, 300)
+                            );
+                            // Sse sink Fatal 收尾（伪流式静默断流修复，口径同 11128
+                            // Fatal 分支）：发 proto 错误帧防客户端静默断流
+                            if let AggregateSink::Sse { tx, proto, .. } = &sink {
+                                send_pseudo_exhaust_frame(tx, *proto, &fatal_msg);
+                            }
+                            return Err(fatal_msg);
                         }
                     }
                 }
             }
         }
+    }
     // 轮换 loop 无 break 出口（换号 continue / 成功与终局均 return）→ 类型为 !，
     // 函数尾无需 unreachable 占位返回值
 }
@@ -2733,7 +3268,14 @@ pub async fn wb_aggregate_chat(
         .spawn_blocking(move || {
             let view = WbView::new(state, buddy_ai);
             run_wb_aggregate_inner(
-                &view, &body_vec, &model, &key_id, stream, start_ts, guard, &encoded_inner,
+                &view,
+                &body_vec,
+                &model,
+                &key_id,
+                stream,
+                start_ts,
+                guard,
+                &encoded_inner,
                 Vec::new(), // S3：聚合路径无 fallback 链（现状）；S5 伪流式入口传入
                 AggregateSink::Json,
             )
@@ -2855,18 +3397,15 @@ fn send_event(tx: &SseTx, event: &str, data: &Value) -> bool {
 
 /// 原始帧发送；blocking_send 失败（接收端已关闭 = 客户端断连）→ false
 fn send_raw(tx: &SseTx, frame: &str) -> bool {
-    tx.blocking_send(Ok(bytes::Bytes::from(frame.to_string()))).is_ok()
+    tx.blocking_send(Ok(bytes::Bytes::from(frame.to_string())))
+        .is_ok()
 }
 
 /// 伪流式耗尽收尾错误帧（issue #213 S5）：本池轮换耗尽且无 fallback 或移交
 /// 失败时，按客户端协议发各自错误帧（文案/帧形态/归因对齐 wb_stream_chat
 /// 耗尽收尾既有口径：Anthropic 收 event: error、Responses 收 response.failed、
 /// OpenAI 系 data: 错误帧 + [DONE]）
-fn send_pseudo_exhaust_frame(
-    tx: &SseTx,
-    proto: Protocol,
-    exhaust_msg: &str,
-) {
+fn send_pseudo_exhaust_frame(tx: &SseTx, proto: Protocol, exhaust_msg: &str) {
     match proto {
         Protocol::Anthropic => {
             let err = json!({"type":"error","error":{"type":"api_error","message":exhaust_msg}});
@@ -2922,12 +3461,7 @@ fn synth_finish_stream(choice: &Value, message: &Value) -> &'static str {
 }
 
 /// OpenAI /v1/chat/completions 伪流式帧序列
-fn synth_openai(
-    tx: &SseTx,
-    completion: &Value,
-    chat_id: &str,
-    model: &str,
-) {
+fn synth_openai(tx: &SseTx, completion: &Value, chat_id: &str, model: &str) {
     // 审查修复：chat_id 由入口按 proto 生成时已带前缀（chatcmpl-/cmpl-/msg_/resp_），
     // 此处直接使用，不得二次拼前缀（否则产出 "chatcmpl-chatcmpl-…" 畸形 ID）
     let id = chat_id.to_string();
@@ -2942,7 +3476,10 @@ fn synth_openai(
         })
     };
     // 首帧：role 帧
-    if !send_data(tx, &chunk(json!({"role": "assistant", "content": ""}), Value::Null)) {
+    if !send_data(
+        tx,
+        &chunk(json!({"role": "assistant", "content": ""}), Value::Null),
+    ) {
         return;
     }
     let (choice, message) = synth_choice(completion);
@@ -2953,7 +3490,10 @@ fn synth_openai(
         .cloned();
     if let Some(tcs) = tool_calls.as_ref() {
         // 内容帧（有文本仍先下发文本）
-        let text = message.get("content").and_then(|c| c.as_str()).unwrap_or("");
+        let text = message
+            .get("content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
         for piece in chunk_chars(text) {
             if !send_data(tx, &chunk(json!({"content": piece}), Value::Null)) {
                 return;
@@ -2966,7 +3506,10 @@ fn synth_openai(
             }
         }
     } else {
-        let text = message.get("content").and_then(|c| c.as_str()).unwrap_or("");
+        let text = message
+            .get("content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
         for piece in chunk_chars(text) {
             if !send_data(tx, &chunk(json!({"content": piece}), Value::Null)) {
                 return;
@@ -2992,12 +3535,7 @@ fn synth_openai(
 }
 
 /// Anthropic /v1/messages 伪流式事件序列
-fn synth_anthropic(
-    tx: &SseTx,
-    completion: &Value,
-    chat_id: &str,
-    model: &str,
-) {
+fn synth_anthropic(tx: &SseTx, completion: &Value, chat_id: &str, model: &str) {
     let (choice, message) = synth_choice(completion);
     let (it, ot) = completion.get("usage").map(u64_pair).unwrap_or((0, 0));
     // message_start（usage.output_tokens 起始 1，对齐 Anthropic 流式惯例与 §4.4 规格样例）
@@ -3025,46 +3563,74 @@ fn synth_anthropic(
         .and_then(|c| c.as_str())
         .filter(|s| !s.is_empty())
     {
-        if !send_event(tx, "content_block_start", &json!({
-            "type": "content_block_start", "index": index,
-            "content_block": {"type": "thinking", "thinking": ""},
-        })) {
+        if !send_event(
+            tx,
+            "content_block_start",
+            &json!({
+                "type": "content_block_start", "index": index,
+                "content_block": {"type": "thinking", "thinking": ""},
+            }),
+        ) {
             return;
         }
         for piece in chunk_chars(t) {
-            if !send_event(tx, "content_block_delta", &json!({
-                "type": "content_block_delta", "index": index,
-                "delta": {"type": "thinking_delta", "thinking": piece},
-            })) {
+            if !send_event(
+                tx,
+                "content_block_delta",
+                &json!({
+                    "type": "content_block_delta", "index": index,
+                    "delta": {"type": "thinking_delta", "thinking": piece},
+                }),
+            ) {
                 return;
             }
         }
-        if !send_event(tx, "content_block_stop", &json!({
-            "type": "content_block_stop", "index": index,
-        })) {
+        if !send_event(
+            tx,
+            "content_block_stop",
+            &json!({
+                "type": "content_block_stop", "index": index,
+            }),
+        ) {
             return;
         }
         index += 1;
     }
     // text block（内容非空才开块；completion_to_anthropic 投影同样空文本不出块）
-    if let Some(t) = message.get("content").and_then(|c| c.as_str()).filter(|s| !s.is_empty()) {
-        if !send_event(tx, "content_block_start", &json!({
-            "type": "content_block_start", "index": index,
-            "content_block": {"type": "text", "text": ""},
-        })) {
+    if let Some(t) = message
+        .get("content")
+        .and_then(|c| c.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        if !send_event(
+            tx,
+            "content_block_start",
+            &json!({
+                "type": "content_block_start", "index": index,
+                "content_block": {"type": "text", "text": ""},
+            }),
+        ) {
             return;
         }
         for piece in chunk_chars(t) {
-            if !send_event(tx, "content_block_delta", &json!({
-                "type": "content_block_delta", "index": index,
-                "delta": {"type": "text_delta", "text": piece},
-            })) {
+            if !send_event(
+                tx,
+                "content_block_delta",
+                &json!({
+                    "type": "content_block_delta", "index": index,
+                    "delta": {"type": "text_delta", "text": piece},
+                }),
+            ) {
                 return;
             }
         }
-        if !send_event(tx, "content_block_stop", &json!({
-            "type": "content_block_stop", "index": index,
-        })) {
+        if !send_event(
+            tx,
+            "content_block_stop",
+            &json!({
+                "type": "content_block_stop", "index": index,
+            }),
+        ) {
             return;
         }
         index += 1;
@@ -3082,21 +3648,33 @@ fn synth_anthropic(
                 .pointer("/function/name")
                 .and_then(|n| n.as_str())
                 .unwrap_or("");
-            if !send_event(tx, "content_block_start", &json!({
-                "type": "content_block_start", "index": index,
-                "content_block": {"type": "tool_use", "id": id, "name": name, "input": {}},
-            })) {
+            if !send_event(
+                tx,
+                "content_block_start",
+                &json!({
+                    "type": "content_block_start", "index": index,
+                    "content_block": {"type": "tool_use", "id": id, "name": name, "input": {}},
+                }),
+            ) {
                 return;
             }
-            if !send_event(tx, "content_block_delta", &json!({
-                "type": "content_block_delta", "index": index,
-                "delta": {"type": "input_json_delta", "partial_json": args},
-            })) {
+            if !send_event(
+                tx,
+                "content_block_delta",
+                &json!({
+                    "type": "content_block_delta", "index": index,
+                    "delta": {"type": "input_json_delta", "partial_json": args},
+                }),
+            ) {
                 return;
             }
-            if !send_event(tx, "content_block_stop", &json!({
-                "type": "content_block_stop", "index": index,
-            })) {
+            if !send_event(
+                tx,
+                "content_block_stop",
+                &json!({
+                    "type": "content_block_stop", "index": index,
+                }),
+            ) {
                 return;
             }
             index += 1;
@@ -3105,20 +3683,31 @@ fn synth_anthropic(
     }
     // 全空兜底（completion_to_anthropic 空内容兜底同口径）：补空 text 块
     if index == 0 {
-        if !send_event(tx, "content_block_start", &json!({
-            "type": "content_block_start", "index": 0,
-            "content_block": {"type": "text", "text": ""},
-        })) {
+        if !send_event(
+            tx,
+            "content_block_start",
+            &json!({
+                "type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            }),
+        ) {
             return;
         }
-        if !send_event(tx, "content_block_stop", &json!({
-            "type": "content_block_stop", "index": 0,
-        })) {
+        if !send_event(
+            tx,
+            "content_block_stop",
+            &json!({
+                "type": "content_block_stop", "index": 0,
+            }),
+        ) {
             return;
         }
     }
     // message_delta + message_stop
-    let finish = choice.get("finish_reason").and_then(|f| f.as_str()).unwrap_or("");
+    let finish = choice
+        .get("finish_reason")
+        .and_then(|f| f.as_str())
+        .unwrap_or("");
     if stop_reason != "tool_use" {
         stop_reason = match finish {
             "length" => "max_tokens",
@@ -3149,13 +3738,17 @@ fn synth_responses(
 ) {
     // 审查修复：chat_id 已带 resp_ 前缀（同 synth_openai 注释），直接使用
     let resp_id = chat_id.to_string();
-    let mut resp_obj = super::wb_responses::completion_to_responses(completion, &resp_id, model, encoded);
+    let mut resp_obj =
+        super::wb_responses::completion_to_responses(completion, &resp_id, model, encoded);
     resp_obj["model"] = json!(model);
     let send = |event: &str, data: &Value| -> bool { send_event(tx, event, data) };
     let mut created = resp_obj.clone();
     created["status"] = json!("in_progress");
     created["output"] = json!([]);
-    if !send("response.created", &json!({"type": "response.created", "response": created})) {
+    if !send(
+        "response.created",
+        &json!({"type": "response.created", "response": created}),
+    ) {
         return;
     }
     let output_items = resp_obj
@@ -3164,11 +3757,14 @@ fn synth_responses(
         .cloned()
         .unwrap_or_default();
     for (i, item) in output_items.iter().enumerate() {
-        if !send("response.output_item.added", &json!({
-            "type": "response.output_item.added",
-            "output_index": i,
-            "item": item,
-        })) {
+        if !send(
+            "response.output_item.added",
+            &json!({
+                "type": "response.output_item.added",
+                "output_index": i,
+                "item": item,
+            }),
+        ) {
             return;
         }
         // message 文本增量（512 切片多帧）
@@ -3179,13 +3775,16 @@ fn synth_responses(
                 .filter(|s| !s.is_empty())
             {
                 for piece in chunk_chars(text) {
-                    if !send("response.output_text.delta", &json!({
-                        "type": "response.output_text.delta",
-                        "item_id": item.get("id").cloned().unwrap_or(json!("")),
-                        "output_index": i,
-                        "content_index": 0,
-                        "delta": piece,
-                    })) {
+                    if !send(
+                        "response.output_text.delta",
+                        &json!({
+                            "type": "response.output_text.delta",
+                            "item_id": item.get("id").cloned().unwrap_or(json!("")),
+                            "output_index": i,
+                            "content_index": 0,
+                            "delta": piece,
+                        }),
+                    ) {
                         return;
                     }
                 }
@@ -3199,35 +3798,39 @@ fn synth_responses(
                 .filter(|s| !s.is_empty())
             {
                 for piece in chunk_chars(args) {
-                    if !send("response.function_call_arguments.delta", &json!({
-                        "type": "response.function_call_arguments.delta",
-                        "item_id": item.get("id").cloned().unwrap_or(json!("")),
-                        "output_index": i,
-                        "delta": piece,
-                    })) {
+                    if !send(
+                        "response.function_call_arguments.delta",
+                        &json!({
+                            "type": "response.function_call_arguments.delta",
+                            "item_id": item.get("id").cloned().unwrap_or(json!("")),
+                            "output_index": i,
+                            "delta": piece,
+                        }),
+                    ) {
                         return;
                     }
                 }
             }
         }
-        if !send("response.output_item.done", &json!({
-            "type": "response.output_item.done",
-            "output_index": i,
-            "item": item,
-        })) {
+        if !send(
+            "response.output_item.done",
+            &json!({
+                "type": "response.output_item.done",
+                "output_index": i,
+                "item": item,
+            }),
+        ) {
             return;
         }
     }
-    let _ = send("response.completed", &json!({"type": "response.completed", "response": resp_obj}));
+    let _ = send(
+        "response.completed",
+        &json!({"type": "response.completed", "response": resp_obj}),
+    );
 }
 
 /// OpenAiText /v1/completions 伪流式帧序列
-fn synth_openai_text(
-    tx: &SseTx,
-    completion: &Value,
-    chat_id: &str,
-    model: &str,
-) {
+fn synth_openai_text(tx: &SseTx, completion: &Value, chat_id: &str, model: &str) {
     let text = completion
         .pointer("/choices/0/message/content")
         .and_then(|c| c.as_str())
@@ -3237,21 +3840,27 @@ fn synth_openai_text(
         .and_then(|f| f.as_str())
         .unwrap_or("stop");
     for piece in chunk_chars(text) {
-        if !send_data(tx, &json!({
-            "id": chat_id,
-            "object": "text_completion",
-            "choices": [{"index": 0, "text": piece, "finish_reason": null}],
-            "model": model,
-        })) {
+        if !send_data(
+            tx,
+            &json!({
+                "id": chat_id,
+                "object": "text_completion",
+                "choices": [{"index": 0, "text": piece, "finish_reason": null}],
+                "model": model,
+            }),
+        ) {
             return;
         }
     }
-    if !send_data(tx, &json!({
-        "id": chat_id,
-        "object": "text_completion",
-        "choices": [{"index": 0, "text": "", "finish_reason": finish}],
-        "model": model,
-    })) {
+    if !send_data(
+        tx,
+        &json!({
+            "id": chat_id,
+            "object": "text_completion",
+            "choices": [{"index": 0, "text": "", "finish_reason": finish}],
+            "model": model,
+        }),
+    ) {
         return;
     }
     let _ = send_raw(tx, "data: [DONE]\n\n");
@@ -3356,6 +3965,14 @@ pub async fn wb_tool_exec_chat(
             };
             tried.insert(picked.uid.clone());
             let conv_id = gen_conv_id();
+            // 工具代执行的多轮上游请求属于同一轮对话：request/message id 复用，
+            // 避免每一轮各记一条；purpose 固定为主对话。
+            let conversation_ids = wb_upstream::WbConversationIds::new(
+                conv_id.clone(),
+                super::payload::stable_hex_id("wb-req", &picked.uid, Some(&conv_id)),
+                super::payload::stable_hex_id("wb-msg", &picked.uid, Some(&conv_id)),
+                "conversation",
+            );
             // F-77 账号级在途计数：取号即绑定。
             // 审查 P1-4 TOCTOU 收紧：普通候选 CAS 复核「在途 < 并发上限」，已满则
             // 不发起请求换下一候选（不计错误不冷却）；over_limit 候选（专一锁定）
@@ -3436,7 +4053,7 @@ pub async fn wb_tool_exec_chat(
 
                 // F-76① 各轮记首字耗时（最终轮即最终回复的 TTFT）
                 let ttfb_start = Instant::now();
-                match wb_upstream::make_wb_request(&creds, &conv_id, &converted) {
+                match wb_upstream::make_wb_request_with_ids(&creds, &conversation_ids, &converted) {
                     Ok(reader) => {
                         // P2-2：tracked 行源 + 槽——聚合 EOF 掐断可识别，截断响应
                         // 不得当成功交付（代执行场景会拿到残缺 tool_calls）
@@ -3798,7 +4415,12 @@ pub async fn wb_tool_exec_chat(
     };
 
     let resp_obj = {
-        let mut r = super::wb_responses::completion_to_responses(&final_completion, &resp_id, &model, &encoded);
+        let mut r = super::wb_responses::completion_to_responses(
+            &final_completion,
+            &resp_id,
+            &model,
+            &encoded,
+        );
         if !ws_items.is_empty() {
             let mut output = ws_items;
             if let Some(old) = r.get("output").and_then(|o| o.as_array()).cloned() {
@@ -3822,14 +4444,24 @@ pub async fn wb_tool_exec_chat(
             let mut created = resp_obj.clone();
             created["status"] = json!("in_progress");
             created["output"] = json!([]);
-            send("response.created", &json!({"type": "response.created", "response": created}));
-            let output_items = resp_obj.get("output").and_then(|o| o.as_array()).cloned().unwrap_or_default();
+            send(
+                "response.created",
+                &json!({"type": "response.created", "response": created}),
+            );
+            let output_items = resp_obj
+                .get("output")
+                .and_then(|o| o.as_array())
+                .cloned()
+                .unwrap_or_default();
             for (i, item) in output_items.iter().enumerate() {
-                send("response.output_item.added", &json!({
-                    "type": "response.output_item.added",
-                    "output_index": i,
-                    "item": item,
-                }));
+                send(
+                    "response.output_item.added",
+                    &json!({
+                        "type": "response.output_item.added",
+                        "output_index": i,
+                        "item": item,
+                    }),
+                );
                 // message 文本增量（整段一次下发，聚合投影无逐 token 流）
                 if item.get("type").and_then(|v| v.as_str()) == Some("message") {
                     if let Some(text) = item
@@ -3837,33 +4469,49 @@ pub async fn wb_tool_exec_chat(
                         .and_then(|t| t.as_str())
                         .filter(|s| !s.is_empty())
                     {
-                        send("response.output_text.delta", &json!({
-                            "type": "response.output_text.delta",
-                            "item_id": item.get("id").cloned().unwrap_or(json!("")),
-                            "output_index": i,
-                            "content_index": 0,
-                            "delta": text,
-                        }));
+                        send(
+                            "response.output_text.delta",
+                            &json!({
+                                "type": "response.output_text.delta",
+                                "item_id": item.get("id").cloned().unwrap_or(json!("")),
+                                "output_index": i,
+                                "content_index": 0,
+                                "delta": text,
+                            }),
+                        );
                     }
                 }
                 // function_call 参数增量
                 if item.get("type").and_then(|v| v.as_str()) == Some("function_call") {
-                    if let Some(args) = item.get("arguments").and_then(|a| a.as_str()).filter(|s| !s.is_empty()) {
-                        send("response.function_call_arguments.delta", &json!({
-                            "type": "response.function_call_arguments.delta",
-                            "item_id": item.get("id").cloned().unwrap_or(json!("")),
-                            "output_index": i,
-                            "delta": args,
-                        }));
+                    if let Some(args) = item
+                        .get("arguments")
+                        .and_then(|a| a.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        send(
+                            "response.function_call_arguments.delta",
+                            &json!({
+                                "type": "response.function_call_arguments.delta",
+                                "item_id": item.get("id").cloned().unwrap_or(json!("")),
+                                "output_index": i,
+                                "delta": args,
+                            }),
+                        );
                     }
                 }
-                send("response.output_item.done", &json!({
-                    "type": "response.output_item.done",
-                    "output_index": i,
-                    "item": item,
-                }));
+                send(
+                    "response.output_item.done",
+                    &json!({
+                        "type": "response.output_item.done",
+                        "output_index": i,
+                        "item": item,
+                    }),
+                );
             }
-            send("response.completed", &json!({"type": "response.completed", "response": resp_obj}));
+            send(
+                "response.completed",
+                &json!({"type": "response.completed", "response": resp_obj}),
+            );
         });
         let stream = ReceiverStream::new(rx);
         Response::builder()
@@ -3995,7 +4643,9 @@ mod tests {
         assert!(merge_transport_cut_info(None, &empty_slot).is_none());
         let business = Some((11128i64, "illegal channel".into()));
         assert_eq!(
-            merge_transport_cut_info(business.clone(), &empty_slot).unwrap().0,
+            merge_transport_cut_info(business.clone(), &empty_slot)
+                .unwrap()
+                .0,
             11128
         );
 
@@ -4076,12 +4726,18 @@ mod tests {
         assert!(matches!(classify_wb_error(429, "x"), ErrKind::SoftRate));
         assert!(matches!(classify_wb_error(503, "x"), ErrKind::Server));
         // 未识别 4xx 归 Client（10m 短冷却），不误触 30m 熔断
-        assert!(matches!(classify_wb_error(400, "bad request"), ErrKind::Client));
+        assert!(matches!(
+            classify_wb_error(400, "bad request"),
+            ErrKind::Client
+        ));
         assert!(matches!(classify_wb_error(404, "nope"), ErrKind::Client));
         // 未知业务码（<400）维持 Server 保守判定
         assert!(matches!(classify_wb_error(0, "weird"), ErrKind::Server));
         // message 关键词优先级不受 code 分段影响
-        assert!(matches!(classify_wb_error(200, "积分不足"), ErrKind::HardCredit));
+        assert!(matches!(
+            classify_wb_error(200, "积分不足"),
+            ErrKind::HardCredit
+        ));
         // 11140 账号级风控（issue #136 反馈）：流内 code / 关键词均 → Forbidden
         assert!(matches!(classify_wb_error(11140, "x"), ErrKind::Forbidden));
         assert!(matches!(
@@ -4089,7 +4745,10 @@ mod tests {
             ErrKind::Forbidden
         ));
         // 与渠道级 11128 互不误撞
-        assert!(!matches!(classify_wb_error(11128, "request illegal"), ErrKind::Forbidden));
+        assert!(!matches!(
+            classify_wb_error(11128, "request illegal"),
+            ErrKind::Forbidden
+        ));
         // 4054「模型请求失败，请稍后重试」（issue #212/#151）：瞬态过载 →
         // SoftRate 60s 短冷却，不得落兜底 Client 10 分钟误杀健康账号
         assert!(matches!(classify_wb_error(4054, "x"), ErrKind::SoftRate));
@@ -4128,7 +4787,10 @@ mod tests {
         assert_eq!(parse_quota_reset_at("将在 2099-01-01 00:00:00 重置"), None);
         assert_eq!(parse_quota_reset_at("quota exceeded"), None);
         // 过去时刻 → None（落回渐进退避）
-        assert_eq!(parse_quota_reset_at("已在 2020-01-01 00:00:00 UTC+8 重置"), None);
+        assert_eq!(
+            parse_quota_reset_at("已在 2020-01-01 00:00:00 UTC+8 重置"),
+            None
+        );
         // 超远未来（>7 天钳制）→ None
         let far = (chrono::Utc::now() + chrono::Duration::days(30))
             .with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap());
@@ -4186,7 +4848,10 @@ mod tests {
         assert_eq!(parse_account_unfreeze_at("upstream 500 error"), None);
         // ④ 审查修复回归：s 开头非秒词不误判（单位须完整词形 + 词边界）
         assert_eq!(parse_account_unfreeze_at("done in 10 steps"), None);
-        assert_eq!(parse_account_unfreeze_at("quota exceeded after 5 sessions"), None);
+        assert_eq!(
+            parse_account_unfreeze_at("quota exceeded after 5 sessions"),
+            None
+        );
         assert_eq!(parse_account_unfreeze_at("ok in 2 sets"), None);
         // ⑤ 小数/千分位片段不命中（digits_before 分隔符守卫）
         assert_eq!(parse_account_unfreeze_at("3.5s后重试"), None);
@@ -4227,14 +4892,18 @@ mod tests {
     #[test]
     fn upstream_msg_field_variants() {
         assert_eq!(
-            upstream_msg(r#"{"code":6004,"message":"将在 2099-01-01 00:00:00 UTC+8 重置"}"#).as_deref(),
+            upstream_msg(r#"{"code":6004,"message":"将在 2099-01-01 00:00:00 UTC+8 重置"}"#)
+                .as_deref(),
             Some("将在 2099-01-01 00:00:00 UTC+8 重置")
         );
         assert_eq!(
             upstream_msg(r#"{"error":{"code":6004,"message":"限额"}}"#).as_deref(),
             Some("限额")
         );
-        assert_eq!(upstream_msg(r#"{"code":6004,"msg":"腾讯系 msg 字段"}"#).as_deref(), Some("腾讯系 msg 字段"));
+        assert_eq!(
+            upstream_msg(r#"{"code":6004,"msg":"腾讯系 msg 字段"}"#).as_deref(),
+            Some("腾讯系 msg 字段")
+        );
         assert_eq!(upstream_msg("not json"), None);
         assert_eq!(upstream_msg("{}"), None);
     }
@@ -4304,7 +4973,9 @@ mod tests {
     /// 返回原始帧字符串列表（synth_* 内部 blocking_send 要求非 async 上下文，
     /// 测试线程恰好满足；通道类型与 SseTx 一致）
     fn collect_frames(
-        f: impl FnOnce(&tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>) + Send + 'static,
+        f: impl FnOnce(&tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>)
+            + Send
+            + 'static,
     ) -> Vec<String> {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let handle = std::thread::spawn(move || {
@@ -4374,24 +5045,34 @@ mod tests {
             synth_openai(tx, &completion, "cid2", "gpt-test");
         });
         // role + 内容帧(空文本仍有空串切片帧) + tool_calls 帧 + usage 帧 + finish + [DONE]
-        let datas: Vec<Option<Value>> =
-            frames.iter().map(|f| data_payload(f)).collect();
+        let datas: Vec<Option<Value>> = frames.iter().map(|f| data_payload(f)).collect();
         assert_eq!(frames.last().unwrap(), "data: [DONE]\n\n");
         // tool_calls 帧：delta.tool_calls 整段下发
-        let tc_frame = datas.iter().flatten()
+        let tc_frame = datas
+            .iter()
+            .flatten()
             .find(|d| d["choices"][0]["delta"]["tool_calls"].is_array())
             .expect("必须有 tool_calls 帧");
-        assert_eq!(tc_frame["choices"][0]["delta"]["tool_calls"][0]["id"], json!("call_a"));
-        assert_eq!(tc_frame["choices"][0]["delta"]["tool_calls"][0]["function"]["name"],
-                   json!("get_weather"));
+        assert_eq!(
+            tc_frame["choices"][0]["delta"]["tool_calls"][0]["id"],
+            json!("call_a")
+        );
+        assert_eq!(
+            tc_frame["choices"][0]["delta"]["tool_calls"][0]["function"]["name"],
+            json!("get_weather")
+        );
         // usage 帧：choices 为空数组
-        let usage_frame = datas.iter().flatten()
+        let usage_frame = datas
+            .iter()
+            .flatten()
             .find(|d| d.get("usage").is_some())
             .expect("必须有 usage 帧");
         assert_eq!(usage_frame["choices"], json!([]));
         assert_eq!(usage_frame["usage"]["total_tokens"], json!(15));
         // 收尾帧 finish_reason:"tool_calls"
-        let finish = datas.iter().flatten()
+        let finish = datas
+            .iter()
+            .flatten()
             .find(|d| d["choices"][0]["finish_reason"] == json!("tool_calls"))
             .expect("收尾帧必须 tool_calls");
         assert_eq!(finish["choices"][0]["delta"], json!({}));
@@ -4411,30 +5092,35 @@ mod tests {
         });
         // message_start + block_start + 1 delta + block_stop + message_delta + message_stop
         assert_eq!(frames.len(), 6, "frames: {frames:?}");
-        let events: Vec<&str> = frames.iter()
+        let events: Vec<&str> = frames
+            .iter()
             .filter_map(|f| f.strip_prefix("event: "))
             .filter_map(|rest| rest.split('\n').next())
             .collect();
-        assert_eq!(events, vec![
-            "message_start", "content_block_start", "content_block_delta",
-            "content_block_stop", "message_delta", "message_stop",
-        ]);
+        assert_eq!(
+            events,
+            vec![
+                "message_start",
+                "content_block_start",
+                "content_block_delta",
+                "content_block_stop",
+                "message_delta",
+                "message_stop",
+            ]
+        );
         // message_start 元信息
-        let start: Value = serde_json::from_str(
-            frames[0].split("\ndata: ").nth(1).unwrap().trim_end(),
-        ).unwrap();
+        let start: Value =
+            serde_json::from_str(frames[0].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
         assert_eq!(start["type"], json!("message_start"));
         assert_eq!(start["message"]["usage"]["input_tokens"], json!(7));
         // text_delta 内容
-        let delta: Value = serde_json::from_str(
-            frames[2].split("\ndata: ").nth(1).unwrap().trim_end(),
-        ).unwrap();
+        let delta: Value =
+            serde_json::from_str(frames[2].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
         assert_eq!(delta["delta"]["type"], json!("text_delta"));
         assert_eq!(delta["delta"]["text"], json!("你好"));
         // message_delta stop_reason + usage
-        let msg_delta: Value = serde_json::from_str(
-            frames[4].split("\ndata: ").nth(1).unwrap().trim_end(),
-        ).unwrap();
+        let msg_delta: Value =
+            serde_json::from_str(frames[4].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
         assert_eq!(msg_delta["delta"]["stop_reason"], json!("end_turn"));
         assert_eq!(msg_delta["usage"]["output_tokens"], json!(3));
     }
@@ -4450,7 +5136,8 @@ mod tests {
         let frames = collect_frames(move |tx| {
             synth_responses(tx, &completion, "cid4", "gpt-test", &HashSet::new());
         });
-        let events: Vec<&str> = frames.iter()
+        let events: Vec<&str> = frames
+            .iter()
             .filter_map(|f| f.strip_prefix("event: "))
             .filter_map(|rest| rest.split('\n').next())
             .collect();
@@ -4463,14 +5150,16 @@ mod tests {
         let mut text = String::new();
         for f in &frames {
             if f.starts_with("event: response.output_text.delta") {
-                let v: Value = serde_json::from_str(f.split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
+                let v: Value =
+                    serde_json::from_str(f.split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
                 text.push_str(v["delta"].as_str().unwrap_or(""));
             }
         }
         assert_eq!(text, "回复正文");
         // completed 载荷含 message item 文本
         let last = frames.last().unwrap();
-        let v: Value = serde_json::from_str(last.split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
+        let v: Value =
+            serde_json::from_str(last.split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
         assert_eq!(v["response"]["status"], json!("completed"));
         assert_eq!(v["response"]["output"][0]["type"], json!("message"));
     }
@@ -4542,7 +5231,8 @@ mod tests {
         });
         assert_eq!(frames.len(), 1);
         assert!(frames[0].starts_with("event: error\ndata: "));
-        let err: Value = serde_json::from_str(frames[0].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
+        let err: Value =
+            serde_json::from_str(frames[0].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
         assert_eq!(err["type"], json!("error"));
         assert_eq!(err["error"]["type"], json!("api_error"));
         assert_eq!(err["error"]["message"], json!("池内无可用账号"));
@@ -4553,10 +5243,14 @@ mod tests {
         });
         assert_eq!(frames.len(), 1);
         assert!(frames[0].starts_with("event: response.failed\ndata: "));
-        let body: Value = serde_json::from_str(frames[0].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
+        let body: Value =
+            serde_json::from_str(frames[0].split("\ndata: ").nth(1).unwrap().trim_end()).unwrap();
         assert_eq!(body["type"], json!("response.failed"));
         assert_eq!(body["response"]["status"], json!("failed"));
-        assert_eq!(body["response"]["error"]["code"], json!("no_healthy_account"));
+        assert_eq!(
+            body["response"]["error"]["code"],
+            json!("no_healthy_account")
+        );
     }
 
     /// 预算耗尽判定（issue #213 阶段2）：budget=0 旧行为恒耗尽；rounds 达 budget 耗尽
@@ -4573,12 +5267,14 @@ mod tests {
     /// 全部冷却中（无状态变化）→ None 落耗尽收尾防空转
     #[test]
     fn budget_retry_round_keeps_cooldown_and_detects_stall() {
-        let shared = Arc::new(crate::api_server::test_shared_state(std::env::temp_dir().join(
-            "wb_route_budget_retry_test",
-        )));
+        let shared = Arc::new(crate::api_server::test_shared_state(
+            std::env::temp_dir().join("wb_route_budget_retry_test"),
+        ));
         let state = WbView::wb(shared);
         let model = "gpt-test";
-        let tried: HashSet<String> = ["wb-a".to_string(), "wb-b".to_string()].into_iter().collect();
+        let tried: HashSet<String> = ["wb-a".to_string(), "wb-b".to_string()]
+            .into_iter()
+            .collect();
 
         // 预算 0（旧行为）→ 不重开
         assert!(budget_retry_round(&state, &tried, model, 3, 0).is_none());
@@ -4592,11 +5288,19 @@ mod tests {
         // 排除，不烧已判定不可用的号），非冷却账号清空（可被 pick 重选）
         note_account_model_cooldown(&state, "wb-a", model, now_ts() + 120);
         let next = budget_retry_round(&state, &tried, model, 3, 9).expect("有冷却变化必须重开");
-        assert!(next.contains("wb-a"), "冷却中的账号必须保留（pick 继续排除它）");
-        assert!(!next.contains("wb-b"), "非冷却账号必须清空（重开轮换可再选中）");
+        assert!(
+            next.contains("wb-a"),
+            "冷却中的账号必须保留（pick 继续排除它）"
+        );
+        assert!(
+            !next.contains("wb-b"),
+            "非冷却账号必须清空（重开轮换可再选中）"
+        );
 
         // 重开后再耗尽且 wb-a 仍在冷却、wb-b 仍未冷却 → 再次重开同样只留 wb-a
-        let tried2: HashSet<String> = ["wb-a".to_string(), "wb-b".to_string()].into_iter().collect();
+        let tried2: HashSet<String> = ["wb-a".to_string(), "wb-b".to_string()]
+            .into_iter()
+            .collect();
         let next2 = budget_retry_round(&state, &tried2, model, 6, 9).expect("预算未用尽仍有变化");
         assert_eq!(next2.len(), 1);
         assert!(next2.contains("wb-a"));

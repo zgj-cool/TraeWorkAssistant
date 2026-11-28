@@ -193,7 +193,10 @@ fn exchange_agent() -> Result<ureq::Agent, String> {
     // 优先），与外置 oauth_client.json 同口径；降级直连逻辑不变
     let dir = oauth_data_root();
     let ca_path = dir.as_ref().map(|d| d.join("certs").join("ca.crt"));
-    let ca_pem = match ca_path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()) {
+    let ca_pem = match ca_path
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+    {
         Some(p) => p,
         None => {
             if let Some(d) = dir.as_ref() {
@@ -253,7 +256,12 @@ pub(crate) fn random_hex_result(len: usize) -> Result<String, String> {
         unsafe { std::mem::zeroed() };
     // STATUS_SUCCESS == 0
     let status = unsafe {
-        BCryptGenRandom(halg, bytes.as_mut_ptr(), bytes.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        BCryptGenRandom(
+            halg,
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
     };
     if status != 0 {
         return Err(format!(
@@ -308,7 +316,11 @@ fn hash_hex_fallback(len: usize) -> String {
             .unwrap_or([0u8; 16]),
     );
     h.update(std::process::id().to_le_bytes());
-    h.update(COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_le_bytes());
+    h.update(
+        COUNTER
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .to_le_bytes(),
+    );
     let mut digest = h.finalize();
     let mut out = String::with_capacity(len);
     while out.len() < len {
@@ -324,7 +336,11 @@ fn hash_hex_fallback(len: usize) -> String {
         }
         let mut h2 = Sha256::new();
         h2.update(digest);
-        h2.update(COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_le_bytes());
+        h2.update(
+            COUNTER
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .to_le_bytes(),
+        );
         digest = h2.finalize();
     }
     out
@@ -361,7 +377,8 @@ fn load_or_create_oauth_device(state: &AppState) -> OAuthDevice {
     }
     if dev.machine_id.is_empty() || dev.device_id.is_empty() {
         if dev.device_id.is_empty() {
-            let map: DeviceMap = crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
+            let map: DeviceMap =
+                crate::store::docs::device_map_load(&crate::store::db(&state.data_dir));
             if let Some((_, entry)) = map.iter().min_by_key(|(k, _)| k.as_str()) {
                 if !entry.device_id.is_empty() {
                     dev.device_id = entry.device_id.clone();
@@ -405,8 +422,7 @@ fn find_cred_by_device(
     device_id: &str,
 ) -> Option<crate::icube_auth::DeviceCredential> {
     let store = crate::store::db(&state.data_dir);
-    let pending: serde_json::Value =
-        store.kv_get(&format!("{SYNTHETIC_DEVICE_KEY_PREFIX}pending"));
+    let pending: serde_json::Value = store.kv_get(&format!("{SYNTHETIC_DEVICE_KEY_PREFIX}pending"));
     if let Some(cred) = crate::icube_auth::device_credential_from_json(&pending)
         .filter(|c| c.device_id == device_id)
     {
@@ -516,7 +532,10 @@ fn select_login_device(state: &AppState) -> (String, String) {
     match generate_and_persist_login_device(state) {
         Ok(cred) => (cred.device_id, cred.machine_id),
         Err(e) => {
-            fs_utils::app_log(&state.data_dir, &format!("OAuth: 合成设备身份生成失败: {e}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("OAuth: 合成设备身份生成失败: {e}"),
+            );
             let dev = load_or_create_oauth_device(state);
             (dev.device_id, dev.machine_id)
         }
@@ -605,8 +624,8 @@ pub(crate) fn remove_account_synthetic_device(state: &AppState, uid: &str) {
     if fs_utils::ensure_uid_safe(uid).is_err() {
         return;
     }
-    let _ = crate::store::db(&state.data_dir)
-        .kv_delete(&format!("{SYNTHETIC_DEVICE_KEY_PREFIX}{uid}"));
+    let _ =
+        crate::store::db(&state.data_dir).kv_delete(&format!("{SYNTHETIC_DEVICE_KEY_PREFIX}{uid}"));
 }
 
 /// OAuth 登录成功后回写 device_map（issue #76 次因修复）：登录/交换签发的新 JWT
@@ -742,7 +761,11 @@ pub fn oauth_get_login_url(state: State<AppState>) -> Result<OAuthLoginUrl, Stri
     // 记录本机登录会话（CSRF + PKCE + 会话设备）供回调校验/交换/回写使用
     {
         let mut guard = LAST_OAUTH_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(PendingLogin { state: trace_id.clone(), pkce_verifier, device_id: device_id.clone() });
+        *guard = Some(PendingLogin {
+            state: trace_id.clone(),
+            pkce_verifier,
+            device_id: device_id.clone(),
+        });
     }
 
     Ok(OAuthLoginUrl {
@@ -835,7 +858,10 @@ pub fn oauth_parse_callback(
     // loginTraceID 双向绑定——授权页把 login_trace_id 原样回传为 loginTraceID）。
     // 本进程签发过登录会话且回调携带 loginTraceID 时两者必须一致；回调不带
     // loginTraceID 或本进程未签发过（重启后粘贴回调）时保持宽容，不阻断正常登录。
-    if let Some(cb_trace) = params.get("loginTraceID").or_else(|| params.get("login_trace_id")) {
+    if let Some(cb_trace) = params
+        .get("loginTraceID")
+        .or_else(|| params.get("login_trace_id"))
+    {
         let issued = LAST_OAUTH_STATE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -854,7 +880,9 @@ pub fn oauth_parse_callback(
             .as_ref()
             .map(|p| p.state.clone());
         if issued.is_some() {
-            return Err("OAuth 回调缺少 loginTraceID，无法确认与本机登录请求的对应关系，已拒绝".into());
+            return Err(
+                "OAuth 回调缺少 loginTraceID，无法确认与本机登录请求的对应关系，已拒绝".into(),
+            );
         }
     }
 
@@ -963,7 +991,13 @@ fn validate_exchange_host(host: &str) -> Result<(), String> {
     }
 }
 
-fn exchange_code(code: &str, verifier: Option<&str>, device_id: &str, host: &str, state: &AppState) -> Result<(String, String), String> {
+fn exchange_code(
+    code: &str,
+    verifier: Option<&str>,
+    device_id: &str,
+    host: &str,
+    state: &AppState,
+) -> Result<(String, String), String> {
     validate_exchange_host(host)?;
     let client_id = oauth_client().client_id.clone();
     let code_v = code.to_string();
@@ -979,9 +1013,11 @@ fn exchange_code(code: &str, verifier: Option<&str>, device_id: &str, host: &str
 
     // 主变体（真实客户端形态）：DeviceInfo 对象 + IDEVersion，无 DeviceProof
     if let Some(ref cred) = cred {
-        let pub_pem = crate::icube_auth::device_public_key_pem(cred)
-            .unwrap_or_default();
-        let url = format!("{}/trae/api/v3/oauth/ExchangeToken", host.trim_end_matches('/'));
+        let pub_pem = crate::icube_auth::device_public_key_pem(cred).unwrap_or_default();
+        let url = format!(
+            "{}/trae/api/v3/oauth/ExchangeToken",
+            host.trim_end_matches('/')
+        );
         variants.push((
             "ExchangeToken/DeviceInfo".into(),
             url,
@@ -1026,7 +1062,9 @@ fn exchange_code(code: &str, verifier: Option<&str>, device_id: &str, host: &str
                 oauth_client().exchange_url.clone(),
             ),
         ] {
-            if let Ok(proof) = crate::icube_auth::device_proof(cred, proof_path_com, &client_id, code, fmt) {
+            if let Ok(proof) =
+                crate::icube_auth::device_proof(cred, proof_path_com, &client_id, code, fmt)
+            {
                 variants.push((
                     format!("{}{}", tag_base, fmt.suffix()),
                     url.clone(),
@@ -1059,14 +1097,32 @@ fn exchange_code(code: &str, verifier: Option<&str>, device_id: &str, host: &str
             false,
         )
     };
-    variants.push(mk("ExchangeToken/AuthCode", "AuthCode", oauth_client().exchange_url.clone()));
-    variants.push(mk("ExchangeToken/Code", "Code", oauth_client().exchange_url.clone()));
+    variants.push(mk(
+        "ExchangeToken/AuthCode",
+        "AuthCode",
+        oauth_client().exchange_url.clone(),
+    ));
+    variants.push(mk(
+        "ExchangeToken/Code",
+        "Code",
+        oauth_client().exchange_url.clone(),
+    ));
 
     let mut errs: Vec<String> = Vec::new();
     for (tag, url, payload, with_proof_header) in &variants {
-        match try_exchange_variant(tag, url, payload.clone(), device_id, *with_proof_header, &state.data_dir) {
+        match try_exchange_variant(
+            tag,
+            url,
+            payload.clone(),
+            device_id,
+            *with_proof_header,
+            &state.data_dir,
+        ) {
             Ok(t) => {
-                fs_utils::app_log(&state.data_dir, &format!("[OAuth交换] 变体 {tag} 成功（协议固化前保留探测链）"));
+                fs_utils::app_log(
+                    &state.data_dir,
+                    &format!("[OAuth交换] 变体 {tag} 成功（协议固化前保留探测链）"),
+                );
                 return Ok(t);
             }
             Err(e) => errs.push(format!("{tag}: {e}")),
@@ -1080,7 +1136,8 @@ fn exchange_code(code: &str, verifier: Option<&str>, device_id: &str, host: &str
 /// find_cred_by_device 三级匹配命中，本函数不提供「全局首个凭证」兜底，
 /// 防刷新/签到悄悄落回共享设备
 fn icube_device_creds() -> &'static [crate::icube_auth::DeviceCredential] {
-    static CREDS: std::sync::OnceLock<Vec<crate::icube_auth::DeviceCredential>> = std::sync::OnceLock::new();
+    static CREDS: std::sync::OnceLock<Vec<crate::icube_auth::DeviceCredential>> =
+        std::sync::OnceLock::new();
     CREDS.get_or_init(crate::icube_auth::extract_device_credentials)
 }
 
@@ -1144,7 +1201,10 @@ fn try_exchange_variant(
     // 兼容旧解析（顶层 code/message 形态）
     let code_val = body.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
     if code_val != 0 {
-        let msg = body.get("message").and_then(|v| v.as_str()).unwrap_or("未知错误");
+        let msg = body
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知错误");
         return Err(format!("code={code_val}: {msg}"));
     }
 
@@ -1232,14 +1292,24 @@ fn volcano_error(body: &serde_json::Value) -> Option<(String, String, String)> {
 /// （20403/20405 等设备与协议级问题）凭证可能仍有效，不当失效处理。
 /// Message 兜底匹配大小写不敏感，防上游改码不改语义。
 fn refresh_token_rejected(code: &str, message: &str) -> bool {
-    code == "20101" || message.to_ascii_lowercase().contains("refresh token is invalid")
+    code == "20101"
+        || message
+            .to_ascii_lowercase()
+            .contains("refresh token is invalid")
 }
 
 /// 脱敏红线（仅打码值不删结构）：键名含 token/jwt/secret/password/authcode/code/credential
 /// 的字符串值替换为「前6位…(长度N)」——错误码为数字不受影响，诊断信息完整保留
 fn mask_sensitive(v: &mut serde_json::Value) {
     const SENSITIVE: &[&str] = &[
-        "token", "jwt", "secret", "password", "authcode", "credential", "verifier", "code",
+        "token",
+        "jwt",
+        "secret",
+        "password",
+        "authcode",
+        "credential",
+        "verifier",
+        "code",
     ];
     fn is_sensitive_key(k: &str) -> bool {
         let kl = k.to_ascii_lowercase();
@@ -1281,7 +1351,8 @@ fn mask_sensitive(v: &mut serde_json::Value) {
 }
 
 /// 在 JSON 树中递归查找指定键（大小写不敏感）的首个非空字符串值（仅取值，不落日志）
-fn find_token_value(v: &serde_json::Value, keys: &[&str]) -> Option<String> {    match v {
+fn find_token_value(v: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    match v {
         serde_json::Value::Object(m) => {
             // 精确匹配优先，其次大小写不敏感
             for k in keys {
@@ -1321,7 +1392,11 @@ fn collect_key_paths_public(v: &serde_json::Value, out: &mut Vec<String>) {
         match v {
             serde_json::Value::Object(m) => {
                 for (k, val) in m {
-                    let p = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                    let p = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
                     out.push(p.clone());
                     rec(val, &p, depth + 1, out);
                 }
@@ -1428,7 +1503,14 @@ pub(crate) fn exchange_token_refresh(
 
     let mut last_err: Option<RefreshExchangeError> = None;
     for (tag, url, payload, with_proof_header) in &variants {
-        match try_refresh_variant(tag, url, payload.clone(), &device_id, *with_proof_header, &state.data_dir) {
+        match try_refresh_variant(
+            tag,
+            url,
+            payload.clone(),
+            &device_id,
+            *with_proof_header,
+            &state.data_dir,
+        ) {
             Ok(t) => return Ok(t),
             Err(e) => {
                 // 旧形态数字 code != 0：服务端明确拒绝，立即采纳不再探测
@@ -1583,10 +1665,14 @@ fn get_user_info(access_token: &str) -> Result<(String, String), String> {
         .send_json(ureq::json!({}))
         .map_err(|e| format!("GetUserInfo 请求失败: {}", e))?;
 
-    let body: serde_json::Value =
-        resp.into_json().map_err(|e| format!("解析响应失败: {}", e))?;
+    let body: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("解析响应失败: {}", e))?;
 
-    let data = body.get("data").or(body.get("result")).ok_or("响应中缺少 data 字段")?;
+    let data = body
+        .get("data")
+        .or(body.get("result"))
+        .ok_or("响应中缺少 data 字段")?;
 
     let user_id = data
         .get("user_id")
@@ -1610,7 +1696,13 @@ fn get_user_info(access_token: &str) -> Result<(String, String), String> {
 
 /// 取 uid 尾 6 位用于报错辨认，避免完整 uid 出现在提示中
 fn tail6(s: &str) -> String {
-    s.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect()
+    s.chars()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
 }
 
 /// OAuth 登录闭环：解析回调 → 换取 accessToken → 获取用户信息 → 保存账号
@@ -1673,7 +1765,13 @@ pub fn oauth_login(
         ],
     )
     .and_then(|v| v.as_i64())
-    .map(|exp| if exp > 10_000_000_000 { exp / 1000 } else { exp });
+    .map(|exp| {
+        if exp > 10_000_000_000 {
+            exp / 1000
+        } else {
+            exp
+        }
+    });
     if refresh_token_expires_at.is_none() && exchange_body.is_object() {
         let top_keys: Vec<&str> = exchange_body
             .as_object()
@@ -1723,7 +1821,11 @@ pub fn oauth_login(
     // 浏览器误登其他账号时直接拒绝——此刻尚未做任何落库/设备回写，零副作用。
     // 取 uid 尾 6 位用于报错辨认，避免完整 uid 出现在提示中；
     // expect_uid 先 trim，空串视为未指定（前端对空输入曾回传 Some("")，导致重登必失败）
-    if let Some(expected) = expect_uid.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(expected) = expect_uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if expected != user_id {
             return Err(format!(
                 "登录账号与目标账号不一致：本次授权的账号 uid 尾号 {}，目标账号 uid 尾号 {}。\
@@ -1750,7 +1852,10 @@ pub fn oauth_login(
                 &format!("OAuth: 账号合成设备身份持久化失败: {e}"),
             );
         }
-    } else if icube_device_creds().iter().any(|c| c.device_id == login_device_id) {
+    } else if icube_device_creds()
+        .iter()
+        .any(|c| c.device_id == login_device_id)
+    {
         remove_account_synthetic_device(&state, &user_id);
     }
 
@@ -1770,8 +1875,8 @@ pub fn oauth_login(
         });
 
     // 6. 确定最终的 refresh_token（优先使用 ExchangeToken 返回的新 token）
-    let final_refresh_token = new_refresh_token
-        .unwrap_or_else(|| callback_info.refresh_token.clone());
+    let final_refresh_token =
+        new_refresh_token.unwrap_or_else(|| callback_info.refresh_token.clone());
 
     // 7. 检查账号是否已存在（同 uid 视为同一服务端账号，合并更新而非新增）
     let mut accounts = crate::vault::load_accounts(&state);
@@ -1846,7 +1951,10 @@ pub fn oauth_login(
     // 持 group_defs_lock：membership RMW 与并发分组增删/导入互斥防丢更新；
     // invalidate 在锁 drop 后执行
     if let Some(g) = group_id {
-        let _defs = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _defs = state
+            .group_defs_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut groups: crate::models::GroupsFile =
             crate::store::docs::groups_load(&crate::store::db(&state.data_dir));
         groups.membership.insert(user_id.clone(), g);
@@ -1922,10 +2030,17 @@ mod oauth_tests {
     /// 顶层 Error / 信封键包裹的 Error 均可识别（抗包裹层变动）
     #[test]
     fn volcano_error_tolerates_wrapping() {
-        let flat = serde_json::json!({"Error": {"Code": "20101", "Message": "refresh token is invalid"}});
-        assert_eq!(volcano_error(&flat).map(|(c, _, _)| c), Some("20101".to_string()));
+        let flat =
+            serde_json::json!({"Error": {"Code": "20101", "Message": "refresh token is invalid"}});
+        assert_eq!(
+            volcano_error(&flat).map(|(c, _, _)| c),
+            Some("20101".to_string())
+        );
         let wrapped = serde_json::json!({"data": {"Error": {"Code": "20101"}}});
-        assert_eq!(volcano_error(&wrapped).map(|(c, _, _)| c), Some("20101".to_string()));
+        assert_eq!(
+            volcano_error(&wrapped).map(|(c, _, _)| c),
+            Some("20101".to_string())
+        );
     }
 
     /// 成功信封不得误判为失败；code=0 由调用方按「非 0 才算错误」过滤
@@ -1937,13 +2052,19 @@ mod oauth_tests {
         });
         assert!(volcano_error(&ok).is_none());
         let zero = serde_json::json!({"ResponseMetadata": {"Error": {"Code": "0"}}});
-        assert_eq!(volcano_error(&zero).map(|(c, _, _)| c), Some("0".to_string()));
+        assert_eq!(
+            volcano_error(&zero).map(|(c, _, _)| c),
+            Some("0".to_string())
+        );
     }
 
     /// Message 兜底匹配（上游改码不改语义）：大小写不敏感命中「refresh token is invalid」
     #[test]
     fn refresh_token_rejected_matches_message_case_insensitively() {
-        assert!(refresh_token_rejected("99999", "Token Invalid: Refresh Token Is Invalid."));
+        assert!(refresh_token_rejected(
+            "99999",
+            "Token Invalid: Refresh Token Is Invalid."
+        ));
         assert!(!refresh_token_rejected("20405", "Device proof required."));
         assert!(!refresh_token_rejected("0", ""));
     }

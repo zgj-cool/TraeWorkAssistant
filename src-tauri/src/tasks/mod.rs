@@ -14,6 +14,7 @@
 //! 不启动 Tauri（分支在 Builder 之前，天然绕开单实例插件）。任务名随批次扩展：
 //! P1 `doubao-quota`；P2 `wb-checkin`/`wb-renew`/`checkin`；P3 `doubao-renew`。
 
+pub mod buddy_ai_checkin;
 pub mod doubao_chats;
 pub mod doubao_checkin;
 pub mod doubao_probe;
@@ -32,7 +33,6 @@ pub mod qoder_web_usage;
 pub mod scheduler;
 pub mod trae_checkin;
 pub mod ui_click;
-pub mod buddy_ai_checkin;
 pub mod wb_checkin;
 pub mod wb_common;
 pub mod wb_credits;
@@ -156,24 +156,14 @@ pub fn parse_task_mode(args: &[String]) -> Option<String> {
     None
 }
 
-/// Qoder 会话流水合并保留窗天数（审查 F12）：统一读 settings.qoder_sessions_compact_days
-/// （非法/缺失回退默认值，越界 clamp 1..=90），调度器与应用内/CLI 手工触发同源，
-/// 防两入口口径漂移
-pub(crate) fn qoder_sessions_compact_days(state: &AppState) -> i64 {
-    state
-        .settings()
-        .qoder_sessions_compact_days
-        .trim()
-        .parse::<i64>()
-        .unwrap_or(crate::store::docs::QODER_SESSIONS_COMPACT_AFTER_DAYS)
-        .clamp(1, 90)
-}
-
 /// 豆包保活前置检查（issue #147）：返回 Some(跳过原因) 时不应拉起客户端。
 /// ① 账号池为空 → 无可续期的豆包会话；② 六级发现找不到 Doubao.exe →
 /// 启动注定失败（避免每日失败日志与当日首败通知）
 pub fn doubao_keepalive_skip_reason(state: &AppState) -> Option<String> {
-    if crate::commands::doubao::load_pool(state).accounts.is_empty() {
+    if crate::commands::doubao::load_pool(state)
+        .accounts
+        .is_empty()
+    {
         return Some("无豆包账号".into());
     }
     let args = crate::switcher::RunArgs {
@@ -244,7 +234,9 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
                     &wb_checkin::CheckinOpts::daily(),
                     &mut print_progress,
                 )),
-                Err(why) => Ok(serde_json::json!({ "ok": true, "skipped": why, "skipped_busy": true })),
+                Err(why) => {
+                    Ok(serde_json::json!({ "ok": true, "skipped": why, "skipped_busy": true }))
+                }
             }
         }
         // WorkBuddy 每周兜底续期（对齐 python --renew-only，lazy 24h）
@@ -263,7 +255,9 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
                     wb_checkin::run_growth_round(state, &flags, &[], &mut print_progress);
                     Ok(serde_json::json!({ "ok": true }))
                 }
-                Err(why) => Ok(serde_json::json!({ "ok": true, "skipped": why, "skipped_busy": true })),
+                Err(why) => {
+                    Ok(serde_json::json!({ "ok": true, "skipped": why, "skipped_busy": true }))
+                }
             }
         }
         // Qoder 每日签到（F-80；schtasks 直调 + 应用内调度器共用；10:15 单次覆盖双活动）
@@ -274,7 +268,10 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
             // 口径对齐调度器（scheduler.rs 同款）：empty_campaigns（无签到任务）
             // 2026-11-21 起归类 skip、不计失败，任务签到直接跳过；CLI 进程本身
             // 无 30min 冷却重试链，重试由次日调度覆盖
-            let failed = done.get("failed").and_then(serde_json::Value::as_i64).unwrap_or(0);
+            let failed = done
+                .get("failed")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
             // 永久性认证失败与调度器口径对齐（scheduler.rs 同款）：重试注定失败，
             // 不计入 Err（否则失效账号让 schtasks 每日执行结果恒为失败）
             let failed_permanent = done
@@ -288,8 +285,14 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
             if failed - failed_permanent - failed_blocked > 0 {
-                let ok = done.get("ok").and_then(serde_json::Value::as_i64).unwrap_or(0);
-                let already = done.get("already").and_then(serde_json::Value::as_i64).unwrap_or(0);
+                let ok = done
+                    .get("ok")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let already = done
+                    .get("already")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
                 Err(format!(
                     "Qoder 签到：{ok} 成功 / {already} 已领 / {failed} 失败（稍后自动重试）"
                 ))
@@ -306,8 +309,10 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
         "qoder-catalog-sync" => qoder_catalog::run_task(state),
         // Buddy 国际版积分数据同步 / 凭证兜底续期 / 模型目录同步（调度器/CLI 共用；
         // runtime=None：CLI 独立进程无网关运行态，仅落库不做运行池拨新）
-        "buddy-ai-credits-sync" => crate::commands::workbuddy::buddy_ai_credits_sync_impl(state, None)
-            .map(|v| serde_json::json!({ "ok": true, "accounts": v.len() })),
+        "buddy-ai-credits-sync" => {
+            crate::commands::workbuddy::buddy_ai_credits_sync_impl(state, None)
+                .map(|v| serde_json::json!({ "ok": true, "accounts": v.len() }))
+        }
         "buddy-ai-renew" => crate::commands::workbuddy::buddy_ai_renew_task(state),
         "buddy-ai-catalog-sync" => crate::commands::workbuddy::buddy_ai_catalog_sync_impl(state)
             .map(|n| serde_json::json!({ "ok": true, "models": n })),
@@ -321,8 +326,12 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
             match crate::commands::workbuddy::try_acquire_buddy_ai_round() {
                 Ok(_round) => {
                     // runtime=None：CLI 独立进程无网关运行态，打卡到账仅落持久池
-                    let done = buddy_ai_checkin::run_checkin_round(state, None, &mut print_progress);
-                    let ok = done.get("ok").and_then(serde_json::Value::as_i64).unwrap_or(0);
+                    let done =
+                        buddy_ai_checkin::run_checkin_round(state, None, &mut print_progress);
+                    let ok = done
+                        .get("ok")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0);
                     let already = done
                         .get("already")
                         .and_then(serde_json::Value::as_i64)
@@ -353,7 +362,12 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
         "checkin" => {
             let accounts = crate::vault::load_accounts(state);
             let retry = state.settings().retry.max(0) as u32;
-            Ok(trae_checkin::run_round(state, &accounts.accounts, retry, &mut print_progress))
+            Ok(trae_checkin::run_round(
+                state,
+                &accounts.accounts,
+                retry,
+                &mut print_progress,
+            ))
         }
         // 豆包会话续期巡检（诊断 + 网络续期；schtasks 每日任务走 PS 桥 KeepAlive，此为手动巡检入口）
         "doubao-renew" => doubao_session::run(state, false, None),
@@ -387,10 +401,8 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
         // 刷新全部账号剩余积分：按积分包 CycleStartTime 归日口径重算 credits_daily
         // 快照（今日 earned + API 可见历史修正），无需启动 GUI。
         // runtime=None：CLI 独立进程，不存在网关运行态
-        "refresh-credits" => {
-            crate::commands::accounts::refresh_remaining_credits_impl(state, None)
-                .map(|n| serde_json::json!({ "refreshed": n, "snapshot": "credits_daily.json" }))
-        }
+        "refresh-credits" => crate::commands::accounts::refresh_remaining_credits_impl(state, None)
+            .map(|n| serde_json::json!({ "refreshed": n, "snapshot": "credits_daily.json" })),
         // Trae 消耗明细同步（issue #61；调度器/CLI 共用；无账号跳过，全部账号拉取失败返 Err）
         "trae-usage-sync" => {
             let accounts = crate::vault::load_accounts(state);
@@ -401,19 +413,12 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
                     .map(|r| serde_json::json!({ "ok": true, "accounts": r.accounts.len() }))
             }
         }
-        // Qoder 会话流水定时合并（调度器/CLI 共用；纯本地 SQLite 无网络，幂等）。
-        // 不注册 schtasks——本地任务无「应用未启动也要跑」诉求，CLI 入口仅供手工触发/排查。
-        // 保留天数与调度器同源：读 settings.qoder_sessions_compact_days（审查 F12）
-        "qoder-sessions-compact" => {
-            let days = qoder_sessions_compact_days(state);
-            crate::store::docs::qoder_sessions_compact(&crate::store::db(&state.data_dir), days)
-                .map(|(merged, deleted)| {
-                    serde_json::json!({ "ok": true, "merged": merged, "deleted": deleted, "days": days })
-                })
-        }
         other => {
             eprintln!("未知任务: {other}");
-            println!("{}", serde_json::json!({"ok": false, "error": format!("未知任务: {other}")}));
+            println!(
+                "{}",
+                serde_json::json!({"ok": false, "error": format!("未知任务: {other}")})
+            );
             return 1;
         }
     };
@@ -451,9 +456,6 @@ mod tests {
             "socks5://proxy.example.com:1080"
         );
         // 无 scheme 仅凭证段
-        assert_eq!(
-            sanitize_proxy_url_for_log("user:pass@10.0.0.1"),
-            "10.0.0.1"
-        );
+        assert_eq!(sanitize_proxy_url_for_log("user:pass@10.0.0.1"), "10.0.0.1");
     }
 }

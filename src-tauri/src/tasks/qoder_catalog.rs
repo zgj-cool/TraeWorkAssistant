@@ -21,7 +21,10 @@ const MODEL_LIST_PATH: &str = "algo/api/v2/model/list";
 
 /// CN 区 model/list 完整 URL（抽纯函数便于单测锚定端点形态）
 fn model_list_url() -> String {
-    format!("{}{MODEL_LIST_PATH}", qoder_upstream::QoderRegion::Cn.gateway())
+    format!(
+        "{}{MODEL_LIST_PATH}",
+        qoder_upstream::QoderRegion::Cn.gateway()
+    )
 }
 
 /// 调度器/CLI 共用入口：CN 区模型目录同步
@@ -81,11 +84,9 @@ pub fn run_task(state: &AppState) -> Result<Value, String> {
                             .map_err(|e| format!("model/list 响应非 JSON: {e}"))
                     })
                     .and_then(|payload| {
-                        let count = qoder_upstream::adopt_remote(
-                            qoder_upstream::QoderRegion::Cn,
-                            &payload,
-                        )
-                        .map_err(|e| format!("model/list 目录采纳失败: {e}"))?;
+                        let count =
+                            qoder_upstream::adopt_remote(qoder_upstream::QoderRegion::Cn, &payload)
+                                .map_err(|e| format!("model/list 目录采纳失败: {e}"))?;
                         // 目录落盘（重启恢复；此前只存进程内存，重启即回落静态兜底表，
                         // 表现为「目录缺新模型/倍率回旧快照」）
                         if let Err(e) = qoder_upstream::save_persisted(&state.data_dir) {
@@ -99,8 +100,7 @@ pub fn run_task(state: &AppState) -> Result<Value, String> {
                             &format!("[qoder] 模型目录同步（账号 {id}）：采纳 {count} 条"),
                         );
                         Ok(count)
-                    })
-                {
+                    }) {
                     Ok(count) => return Ok(json!({ "ok": true, "models": count, "account": id })),
                     Err(e) => last_err = Some(e),
                 }
@@ -114,7 +114,10 @@ pub fn run_task(state: &AppState) -> Result<Value, String> {
         }
         crate::fs_utils::app_log(
             &state.data_dir,
-            &format!("[qoder] 账号 {id} 目录同步失败，尝试下一账号: {}", last_err.as_deref().unwrap_or("")),
+            &format!(
+                "[qoder] 账号 {id} 目录同步失败，尝试下一账号: {}",
+                last_err.as_deref().unwrap_or("")
+            ),
         );
     }
     match last_err {
@@ -129,8 +132,10 @@ mod tests {
     use serde_json::json;
 
     fn temp_state(tag: &str) -> AppState {
-        let dir = std::env::temp_dir()
-            .join(format!("aiwork_qoder_catalog_test_{tag}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "aiwork_qoder_catalog_test_{tag}_{}",
+            std::process::id()
+        ));
         let _ = std::fs::create_dir_all(dir.join("data"));
         AppState {
             data_dir: dir,
@@ -156,7 +161,10 @@ mod tests {
         let st = temp_state("empty");
         let out = run_task(&st).expect("空池应 Ok");
         assert_eq!(out["ok"], true);
-        assert!(out["skipped"].as_str().unwrap_or_default().contains("无 Qoder 账号"));
+        assert!(out["skipped"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("无 Qoder 账号"));
     }
 
     #[test]
@@ -171,6 +179,9 @@ mod tests {
         .expect("写池失败");
         let out = run_task(&st).expect("无凭证应 Ok 跳过");
         assert_eq!(out["ok"], true);
-        assert!(out["skipped"].as_str().unwrap_or_default().contains("无可用 Qoder 凭证"));
+        assert!(out["skipped"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("无可用 Qoder 凭证"));
     }
 }

@@ -139,7 +139,11 @@ fn parse_serverchan_resp(body: &str) -> Result<(), String> {
     if code == 0 {
         return Ok(());
     }
-    let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("").trim();
+    let msg = v
+        .get("message")
+        .and_then(|m| m.as_str())
+        .unwrap_or("")
+        .trim();
     if msg.is_empty() {
         Err(format!("返回业务码 {code}"))
     } else {
@@ -164,8 +168,9 @@ pub fn notify_serverchan(sendkey: &str, title: &str, body: &str) -> Result<(), S
     {
         // HTTP 200 仍可能业务失败（code != 0），必须查响应体
         Ok(resp) => {
-            let text =
-                resp.into_string().map_err(|e| format!("Server酱 响应读取失败: {e}"))?;
+            let text = resp
+                .into_string()
+                .map_err(|e| format!("Server酱 响应读取失败: {e}"))?;
             parse_serverchan_resp(&text).map_err(|e| format!("Server酱 {e}"))
         }
         // HTTP 4xx/5xx：错误体同样含业务码（如超限），解析后带出具体原因
@@ -215,16 +220,26 @@ pub fn notify_pushplus(
         .filter(|s| !s.is_empty())
         .unwrap_or("txt");
     if !PUSHPLUS_TEMPLATES.contains(&tpl) {
-        return Err(format!("PushPlus 模板仅支持 {}", PUSHPLUS_TEMPLATES.join("/")));
+        return Err(format!(
+            "PushPlus 模板仅支持 {}",
+            PUSHPLUS_TEMPLATES.join("/")
+        ));
     }
     let topic = topic.map(str::trim).filter(|s| !s.is_empty());
     if let Some(tp) = topic {
-        if !tp.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        if !tp
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
             return Err("PushPlus 群组编码格式不正确（仅字母/数字/-/_）".into());
         }
     }
     // markdown 模板下换行转两空格+换行保持段落（与 Server酱 desp 同手法）
-    let content = if tpl == "markdown" { body.replace('\n', "  \n") } else { body.to_string() };
+    let content = if tpl == "markdown" {
+        body.replace('\n', "  \n")
+    } else {
+        body.to_string()
+    };
     let mut payload = serde_json::json!({
         "token": key,
         "title": title,
@@ -319,7 +334,12 @@ pub fn notify_account_state(
 /// pub(crate)：notify_test（misc.rs）发送测试后同样记录（src="test"，面板区分展示），
 /// 记录后 emit `notify-result-updated` 供打开中的面板实时刷新（global_app 未注册时
 /// 静默跳过；渠道失败静默的总原则不受影响）。
-pub(crate) fn record_channel_result(data_dir: &std::path::Path, channel: &str, src: &str, res: &Result<(), String>) {
+pub(crate) fn record_channel_result(
+    data_dir: &std::path::Path,
+    channel: &str,
+    src: &str,
+    res: &Result<(), String>,
+) {
     let now = chrono::Utc::now().timestamp_millis();
     let entry = match res {
         Ok(()) => serde_json::json!({ "ts": now, "ok": true, "src": src }),
@@ -357,35 +377,57 @@ pub(crate) fn record_channel_result(data_dir: &std::path::Path, channel: &str, s
 }
 
 /// 统一分发入口：桌面通知（有 AppHandle 时）+ 可选渠道；渠道失败仅记日志。
-pub fn notify_all(app: Option<&AppHandle>, data_dir: &std::path::Path, title: &str, body: &str, channels: &NotifyChannels) {
+pub fn notify_all(
+    app: Option<&AppHandle>,
+    data_dir: &std::path::Path,
+    title: &str,
+    body: &str,
+    channels: &NotifyChannels,
+) {
     if let Some(app) = app {
         notify(app, title, body);
     }
     if channels.is_empty() {
         return;
     }
-    if let Some(bark) = channels.bark_url.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(bark) = channels
+        .bark_url
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         let res = notify_bark(bark, title, body);
         if let Err(e) = &res {
             crate::fs_utils::app_log(data_dir, &format!("通知渠道(Bark)失败: {e}"));
         }
         record_channel_result(data_dir, "bark", "push", &res);
     }
-    if let Some(webhook) = channels.wechat_webhook.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(webhook) = channels
+        .wechat_webhook
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         let res = notify_wechat_webhook(webhook, title, body);
         if let Err(e) = &res {
             crate::fs_utils::app_log(data_dir, &format!("通知渠道(企业微信)失败: {e}"));
         }
         record_channel_result(data_dir, "wechat", "push", &res);
     }
-    if let Some(sendkey) = channels.serverchan_sendkey.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(sendkey) = channels
+        .serverchan_sendkey
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         let res = notify_serverchan(sendkey, title, body);
         if let Err(e) = &res {
             crate::fs_utils::app_log(data_dir, &format!("通知渠道(Server酱)失败: {e}"));
         }
         record_channel_result(data_dir, "serverchan", "push", &res);
     }
-    if let Some(token) = channels.pushplus_token.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(token) = channels
+        .pushplus_token
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         let res = notify_pushplus(
             token,
             title,
@@ -408,20 +450,50 @@ mod tests {
     #[test]
     fn channels_empty_detection() {
         assert!(NotifyChannels::default().is_empty());
-        assert!(!NotifyChannels { bark_url: Some(" https://api.day.app/k ".into()), ..Default::default() }.is_empty());
-        assert!(!NotifyChannels { serverchan_sendkey: Some("SCT123".into()), ..Default::default() }.is_empty());
-        assert!(!NotifyChannels { wechat_webhook: Some("https://qyapi.weixin.qq.com/x".into()), ..Default::default() }.is_empty());
-        assert!(!NotifyChannels { pushplus_token: Some("pp123".into()), ..Default::default() }.is_empty());
+        assert!(!NotifyChannels {
+            bark_url: Some(" https://api.day.app/k ".into()),
+            ..Default::default()
+        }
+        .is_empty());
+        assert!(!NotifyChannels {
+            serverchan_sendkey: Some("SCT123".into()),
+            ..Default::default()
+        }
+        .is_empty());
+        assert!(!NotifyChannels {
+            wechat_webhook: Some("https://qyapi.weixin.qq.com/x".into()),
+            ..Default::default()
+        }
+        .is_empty());
+        assert!(!NotifyChannels {
+            pushplus_token: Some("pp123".into()),
+            ..Default::default()
+        }
+        .is_empty());
         // 仅模板/群组编码有值而 token 为空：渠道仍视为未配置
-        assert!(NotifyChannels { pushplus_template: Some("html".into()), pushplus_topic: Some("dev".into()), ..Default::default() }.is_empty());
+        assert!(NotifyChannels {
+            pushplus_template: Some("html".into()),
+            pushplus_topic: Some("dev".into()),
+            ..Default::default()
+        }
+        .is_empty());
     }
 
     /// Bark 地址校验（错误路径，不触网）：协议 / 空 Key / 非 alnum Key 均拒绝
     #[test]
     fn bark_url_validation_rejects_bad_input() {
-        assert!(notify_bark("http://api.day.app/abc123", "t", "b").is_err(), "非 https 拒绝");
-        assert!(notify_bark("https://api.day.app/", "t", "b").is_err(), "空 Key 拒绝");
-        assert!(notify_bark("https://api.day.app/ab c!/", "t", "b").is_err(), "非法字符 Key 拒绝");
+        assert!(
+            notify_bark("http://api.day.app/abc123", "t", "b").is_err(),
+            "非 https 拒绝"
+        );
+        assert!(
+            notify_bark("https://api.day.app/", "t", "b").is_err(),
+            "空 Key 拒绝"
+        );
+        assert!(
+            notify_bark("https://api.day.app/ab c!/", "t", "b").is_err(),
+            "非法字符 Key 拒绝"
+        );
     }
 
     /// 事件门控映射完整（Other 不受事件开关限制，在 push_notify 层处理）
@@ -452,7 +524,10 @@ mod tests {
     fn notify_all_empty_channels_no_log_no_panic() {
         let dir = tmp_dir("empty");
         notify_all(None, &dir, "标题", "内容", &NotifyChannels::default());
-        assert!(!dir.join("logs").join("app.log").exists(), "空渠道不应产生任何日志");
+        assert!(
+            !dir.join("logs").join("app.log").exists(),
+            "空渠道不应产生任何日志"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -461,10 +536,10 @@ mod tests {
     fn notify_all_invalid_channels_all_logged() {
         let dir = tmp_dir("invalid");
         let ch = NotifyChannels {
-            bark_url: Some("http://api.day.app/abc".into()),          // 非 https 拒绝
+            bark_url: Some("http://api.day.app/abc".into()), // 非 https 拒绝
             wechat_webhook: Some("ftp://qyapi.example.com/x".into()), // 非 https 拒绝
-            serverchan_sendkey: Some("SCT abc!".into()),              // 含空格/非法字符拒绝
-            pushplus_token: Some("pp abc!".into()),                   // 含空格/非法字符拒绝
+            serverchan_sendkey: Some("SCT abc!".into()),     // 含空格/非法字符拒绝
+            pushplus_token: Some("pp abc!".into()),          // 含空格/非法字符拒绝
             ..Default::default()
         };
         notify_all(None, &dir, "标题", "内容", &ch);
@@ -479,10 +554,22 @@ mod tests {
     /// PushPlus 入参校验（错误路径，不触网）：token / 模板白名单 / 群组编码字符
     #[test]
     fn pushplus_validation_rejects_bad_input() {
-        assert!(notify_pushplus("", "t", "b", None, None).is_err(), "空 token 拒绝");
-        assert!(notify_pushplus("pp abc!", "t", "b", None, None).is_err(), "非法字符 token 拒绝");
-        assert!(notify_pushplus("abc123", "t", "b", Some("xml"), None).is_err(), "白名单外模板拒绝");
-        assert!(notify_pushplus("abc123", "t", "b", None, Some("群组")).is_err(), "非法群组编码拒绝");
+        assert!(
+            notify_pushplus("", "t", "b", None, None).is_err(),
+            "空 token 拒绝"
+        );
+        assert!(
+            notify_pushplus("pp abc!", "t", "b", None, None).is_err(),
+            "非法字符 token 拒绝"
+        );
+        assert!(
+            notify_pushplus("abc123", "t", "b", Some("xml"), None).is_err(),
+            "白名单外模板拒绝"
+        );
+        assert!(
+            notify_pushplus("abc123", "t", "b", None, Some("群组")).is_err(),
+            "非法群组编码拒绝"
+        );
     }
 
     /// PushPlus 响应码解析（纯函数，不触网）：200 成功；业务码带出 msg；非 JSON 拒绝
@@ -499,8 +586,13 @@ mod tests {
     #[test]
     fn parse_serverchan_resp_codes() {
         assert!(parse_serverchan_resp(r#"{"code":0,"message":"","data":[]}"#).is_ok());
-        assert!(parse_serverchan_resp(r#"{"code":40001,"message":"错误的SENDKEY，请检查您的SENDKEY"}"#).is_err());
-        assert!(parse_serverchan_resp(r#"{"code":40002,"message":"每日次数超过免费上限5次"}"#).is_err());
+        assert!(parse_serverchan_resp(
+            r#"{"code":40001,"message":"错误的SENDKEY，请检查您的SENDKEY"}"#
+        )
+        .is_err());
+        assert!(
+            parse_serverchan_resp(r#"{"code":40002,"message":"每日次数超过免费上限5次"}"#).is_err()
+        );
         assert!(parse_serverchan_resp(r#"{"code":40002,"message":""}"#).is_err());
         assert!(parse_serverchan_resp("不是 JSON").is_err());
     }
@@ -510,10 +602,16 @@ mod tests {
     #[test]
     fn notify_all_valid_format_unreachable_bark_logged() {
         let dir = tmp_dir("unreachable");
-        let ch = NotifyChannels { bark_url: Some("https://127.0.0.1:1/abcKey123".into()), ..Default::default() };
+        let ch = NotifyChannels {
+            bark_url: Some("https://127.0.0.1:1/abcKey123".into()),
+            ..Default::default()
+        };
         notify_all(None, &dir, "标题", "内容", &ch);
         let log = read_log(&dir);
-        assert!(log.contains("通知渠道(Bark)失败"), "合法格式 Bark 请求失败应落日志: {log}");
+        assert!(
+            log.contains("通知渠道(Bark)失败"),
+            "合法格式 Bark 请求失败应落日志: {log}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

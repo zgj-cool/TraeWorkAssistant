@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use super::wb_upstream::InterruptibleLines;
 use super::wb_sse::{cache_write_tokens_of, cached_tokens_of};
+use super::wb_upstream::InterruptibleLines;
 use crate::api_server::routes::stream_msg_or_fallback;
 
 /// 上游停滞期间的断连轮询间隔：每 500ms 醒来检查一次客户端是否断连
@@ -143,8 +143,13 @@ fn parse_solo_line(event: &str, data: &str) -> Option<SoloEvent> {
             // 审查加固：值过 OpenAI 词表白名单，词表外/空值归 stop——旧实现
             // 硬编码 stop 兼具归一化效果，裸透传会让非词表值（如 "completed"）
             // 污染 OpenAI 出口（收尾帧 / aggregate / aggregate_text）
-            const KNOWN_FINISH: [&str; 5] =
-                ["stop", "length", "tool_calls", "function_call", "content_filter"];
+            const KNOWN_FINISH: [&str; 5] = [
+                "stop",
+                "length",
+                "tool_calls",
+                "function_call",
+                "content_filter",
+            ];
             let fr = obj
                 .get("finish_reason")
                 .and_then(|v| v.as_str())
@@ -275,7 +280,9 @@ fn stream_convert_src(
                                             obj.remove("function_call");
                                         }
                                     }
-                                    if let Some(fn_obj) = c.get("function").and_then(|f| f.as_object()).cloned() {
+                                    if let Some(fn_obj) =
+                                        c.get("function").and_then(|f| f.as_object()).cloned()
+                                    {
                                         let mut clean = fn_obj.clone();
                                         clean.remove("namespace");
                                         clean.remove("partial_arguments");
@@ -382,7 +389,8 @@ fn stream_convert_src(
                     // 已有数据流出：就地透传错误并结束；否则延迟给调用方决策（可重试）
                     if sent_any {
                         // 空 message 兜底（issue #71）：inline 与延迟透传同防线
-                        let msg = stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
+                        let msg =
+                            stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
                         let error_chunk = json!({
                             "error": {
                                 "message": msg,
@@ -390,10 +398,13 @@ fn stream_convert_src(
                                 "code": ev.error_code.unwrap_or(0),
                             }
                         });
-                        if sender.blocking_send(Ok(bytes::Bytes::from(format!(
-                            "data: {}\n\n",
-                            error_chunk
-                        )))).is_err() {
+                        if sender
+                            .blocking_send(Ok(bytes::Bytes::from(format!(
+                                "data: {}\n\n",
+                                error_chunk
+                            ))))
+                            .is_err()
+                        {
                             break;
                         }
                         let _ = sender.blocking_send(Ok(bytes::Bytes::from("data: [DONE]\n\n")));
@@ -568,7 +579,8 @@ fn stream_convert_text_src(
                     // 已有文本流出：就地透传错误并结束；否则延迟给调用方决策（可重试）
                     if sent_any {
                         // 空 message 兜底（issue #71）：inline 与延迟透传同防线
-                        let msg = stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
+                        let msg =
+                            stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
                         let error_chunk = json!({
                             "error": {
                                 "message": msg,
@@ -576,10 +588,13 @@ fn stream_convert_text_src(
                                 "code": ev.error_code.unwrap_or(0),
                             }
                         });
-                        if sender.blocking_send(Ok(bytes::Bytes::from(format!(
-                            "data: {}\n\n",
-                            error_chunk
-                        )))).is_err() {
+                        if sender
+                            .blocking_send(Ok(bytes::Bytes::from(format!(
+                                "data: {}\n\n",
+                                error_chunk
+                            ))))
+                            .is_err()
+                        {
                             break;
                         }
                         let _ = sender.blocking_send(Ok(bytes::Bytes::from("data: [DONE]\n\n")));
@@ -1395,7 +1410,8 @@ fn stream_convert_anthropic_src(
                         close_thinking_block!();
                         close_text_block!();
                         // 空 message 兜底（issue #71）：inline 与延迟透传同防线
-                        let msg = stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
+                        let msg =
+                            stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
                         send_event!(
                             "error",
                             json!({
@@ -1460,11 +1476,7 @@ fn stream_convert_anthropic_src(
     // 但「工具已缓冲 + 中途错误」时 error 分支已就地透传错误事件，
     // 需计入 sent_any，否则调用方会重复下发 error / 误触发重试重放
     let sent_any = message_started || (!tools.is_empty() && error_info.is_some());
-    (
-        error_info.map(|(code, msg)| (code, msg)),
-        sent_any,
-        usage,
-    )
+    (error_info.map(|(code, msg)| (code, msg)), sent_any, usage)
 }
 
 /// 流式转换：SOLO SSE → Responses SSE（/v1/responses，Codex 协议）
@@ -1637,27 +1649,33 @@ pub fn stream_convert_responses_lines(
                             message_open = true;
                             message_index = next_index;
                             next_index += 1;
-                            send_event!("response.output_item.added", json!({
-                                "type": "response.output_item.added",
-                                "output_index": message_index,
-                                "item": {
-                                    "id": format!("{}_msg_0", response_id),
-                                    "type": "message",
-                                    "status": "in_progress",
-                                    "role": "assistant",
-                                    "content": [],
-                                },
-                            }));
+                            send_event!(
+                                "response.output_item.added",
+                                json!({
+                                    "type": "response.output_item.added",
+                                    "output_index": message_index,
+                                    "item": {
+                                        "id": format!("{}_msg_0", response_id),
+                                        "type": "message",
+                                        "status": "in_progress",
+                                        "role": "assistant",
+                                        "content": [],
+                                    },
+                                })
+                            );
                         }
                         text.push_str(&ev.response);
                         has_content = true;
-                        send_event!("response.output_text.delta", json!({
-                            "type": "response.output_text.delta",
-                            "item_id": format!("{}_msg_0", response_id),
-                            "output_index": message_index,
-                            "content_index": 0,
-                            "delta": ev.response,
-                        }));
+                        send_event!(
+                            "response.output_text.delta",
+                            json!({
+                                "type": "response.output_text.delta",
+                                "item_id": format!("{}_msg_0", response_id),
+                                "output_index": message_index,
+                                "content_index": 0,
+                                "delta": ev.response,
+                            })
+                        );
                         sent_any = true;
                     }
                     if let Some(tcs) = ev.tool_calls.as_ref().and_then(|v| v.as_array()) {
@@ -1669,10 +1687,8 @@ pub fn stream_convert_responses_lines(
                                     obj.remove("function_call");
                                 }
                             }
-                            let Some(fn_obj) = c
-                                .get("function")
-                                .and_then(|f| f.as_object())
-                                .cloned()
+                            let Some(fn_obj) =
+                                c.get("function").and_then(|f| f.as_object()).cloned()
                             else {
                                 continue;
                             };
@@ -1706,7 +1722,12 @@ pub fn stream_convert_responses_lines(
                                 }
                                 existing.args.push_str(&args);
                             } else {
-                                tools.push(ToolBuf { id, name, args, slot: idx });
+                                tools.push(ToolBuf {
+                                    id,
+                                    name,
+                                    args,
+                                    slot: idx,
+                                });
                             }
                             has_content = true;
                         }
@@ -1742,21 +1763,26 @@ pub fn stream_convert_responses_lines(
                         continue;
                     }
                     if sent_any {
-                        let msg = stream_msg_or_fallback(
-                            &ev.error_message,
-                            ev.error_code.unwrap_or(0),
-                        );
+                        let msg =
+                            stream_msg_or_fallback(&ev.error_message, ev.error_code.unwrap_or(0));
                         let mut resp = super::wb_sse::responses_object(
-                            response_id, model, "failed", vec![], None,
+                            response_id,
+                            model,
+                            "failed",
+                            vec![],
+                            None,
                         );
                         resp["error"] = json!({
                             "code": ev.error_code.unwrap_or(0).to_string(),
                             "message": msg,
                         });
-                        send_event!("response.failed", json!({
-                            "type": "response.failed",
-                            "response": resp,
-                        }));
+                        send_event!(
+                            "response.failed",
+                            json!({
+                                "type": "response.failed",
+                                "response": resp,
+                            })
+                        );
                         sent_any = true;
                     } else {
                         error_info = Some((ev.error_code.unwrap_or(0), ev.error_message));
@@ -2047,7 +2073,11 @@ mod tests {
     fn solo_lines(input: &str) -> InterruptibleLines {
         let owned = input.to_string();
         InterruptibleLines::from_iterator(Box::new(
-            owned.lines().map(str::to_string).collect::<Vec<_>>().into_iter(),
+            owned
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+                .into_iter(),
         ))
     }
 
@@ -2059,7 +2089,12 @@ mod tests {
                      event: token_usage\ndata: {\"prompt_tokens\":3,\"completion_tokens\":2}\n\n\
                      event: done\ndata: {\"finish_reason\":\"stop\"}\n\n";
         let (err, sent_any, usage) = stream_convert_responses_lines(
-            solo_lines(input), tx, "resp_1", "glm-5.3", &HashSet::new(), None,
+            solo_lines(input),
+            tx,
+            "resp_1",
+            "glm-5.3",
+            &HashSet::new(),
+            None,
         );
         assert!(err.is_none(), "{err:?}");
         assert!(sent_any);
@@ -2067,10 +2102,19 @@ mod tests {
         let events = collect_events(rx);
         let joined = events.join("\n");
         assert!(joined.contains("event: response.created"), "{joined}");
-        assert!(joined.contains("event: response.output_item.added"), "{joined}");
-        assert!(joined.contains("event: response.output_text.delta"), "{joined}");
+        assert!(
+            joined.contains("event: response.output_item.added"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("event: response.output_text.delta"),
+            "{joined}"
+        );
         assert!(joined.contains("\"delta\":\"he\""), "{joined}");
-        assert!(joined.contains("event: response.output_item.done"), "{joined}");
+        assert!(
+            joined.contains("event: response.output_item.done"),
+            "{joined}"
+        );
         assert!(joined.contains("event: response.completed"), "{joined}");
         assert!(joined.contains("\"input_tokens\":3"), "{joined}");
         assert!(joined.contains("\"output_tokens\":2"), "{joined}");
@@ -2085,13 +2129,24 @@ mod tests {
         let input = "event: output\ndata: {\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"multi_agent_v1__spawn_agent\",\"arguments\":\"{\\\"a\\\":1}\"}}]}\n\n\
                      event: done\ndata: {\"finish_reason\":\"tool_calls\"}\n\n";
         let (err, sent_any, _) = stream_convert_responses_lines(
-            solo_lines(input), tx, "resp_2", "glm-5.3", &encoded, None,
+            solo_lines(input),
+            tx,
+            "resp_2",
+            "glm-5.3",
+            &encoded,
+            None,
         );
         assert!(err.is_none(), "{err:?}");
         assert!(sent_any);
         let joined = collect_events(rx).join("\n");
-        assert!(joined.contains("event: response.output_item.added"), "{joined}");
-        assert!(joined.contains("\"namespace\":\"multi_agent_v1\""), "{joined}");
+        assert!(
+            joined.contains("event: response.output_item.added"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("\"namespace\":\"multi_agent_v1\""),
+            "{joined}"
+        );
         assert!(joined.contains("\"name\":\"spawn_agent\""), "{joined}");
         assert!(joined.contains("event: response.completed"), "{joined}");
     }
@@ -2101,7 +2156,12 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let input = "event: done\ndata: {}\n\n";
         let (err, sent_any, _) = stream_convert_responses_lines(
-            solo_lines(input), tx, "resp_3", "m", &HashSet::new(), None,
+            solo_lines(input),
+            tx,
+            "resp_3",
+            "m",
+            &HashSet::new(),
+            None,
         );
         let (code, _) = err.expect("空完成必须上抛哨兵供换号重试");
         assert_eq!(code, crate::api_server::EMPTY_COMPLETION_CODE);
@@ -2136,10 +2196,16 @@ mod tests {
             .iter()
             .position(|e| e.starts_with("event: error"))
             .expect("应发 event:error");
-        assert!(stop_pos < err_pos, "content_block_stop 必须先于 event:error");
+        assert!(
+            stop_pos < err_pos,
+            "content_block_stop 必须先于 event:error"
+        );
         assert!(joined.contains("event: message_start"));
         assert!(joined.contains("event: content_block_delta"));
-        assert!(!joined.contains("message_stop"), "error 收口不重复补发 message_stop");
+        assert!(
+            !joined.contains("message_stop"),
+            "error 收口不重复补发 message_stop"
+        );
     }
 
     #[test]
@@ -2153,7 +2219,10 @@ mod tests {
             "m",
             None,
         );
-        assert_eq!(error_info, Some((4001, "model config is empty".to_string())));
+        assert_eq!(
+            error_info,
+            Some((4001, "model config is empty".to_string()))
+        );
         assert!(!sent_any, "流未开始：错误延迟给调用方决策（可重试）");
         assert!(collect_events(rx).is_empty());
     }
@@ -2163,7 +2232,8 @@ mod tests {
     #[test]
     fn anthropic_stream_reasoning_projects_to_thinking_block_before_text() {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
-        let input = "event: output\ndata: {\"reasoning_content\":\"先想一步\",\"response\":\"答案\"}\n\n\
+        let input =
+            "event: output\ndata: {\"reasoning_content\":\"先想一步\",\"response\":\"答案\"}\n\n\
                      event: done\ndata: {\"finish_reason\":\"stop\"}\n\n";
         let (error_info, sent_any, _) = stream_convert_anthropic_lines(
             InterruptibleLines::from_iterator(Box::new(input.lines().map(str::to_string))),
@@ -2177,13 +2247,21 @@ mod tests {
         let joined = collect_events(rx).join("\n");
         // thinking 块：index 0，先于文本块
         assert!(joined.contains("\"content_block\":{\"thinking\":\"\",\"type\":\"thinking\"}"));
-        assert!(joined.contains("\"delta\":{\"thinking\":\"先想一步\",\"type\":\"thinking_delta\"}"));
+        assert!(
+            joined.contains("\"delta\":{\"thinking\":\"先想一步\",\"type\":\"thinking_delta\"}")
+        );
         assert!(joined.contains("\"delta\":{\"text\":\"答案\",\"type\":\"text_delta\"}"));
-        let think_start = joined.find("\"type\":\"thinking\"").expect("应有 thinking 块");
-        let text_delta = joined.find("\"type\":\"text_delta\"").expect("应有 text_delta");
+        let think_start = joined
+            .find("\"type\":\"thinking\"")
+            .expect("应有 thinking 块");
+        let text_delta = joined
+            .find("\"type\":\"text_delta\"")
+            .expect("应有 text_delta");
         assert!(think_start < text_delta, "thinking 块必须先于文本块");
         // 收尾后无未闭合块：thinking_stop 出现在 text_delta 之前
-        let think_stop = joined.find("event: content_block_stop").expect("应收口 thinking 块");
+        let think_stop = joined
+            .find("event: content_block_stop")
+            .expect("应收口 thinking 块");
         assert!(think_stop < text_delta, "thinking 块必须在文本块开启前收口");
     }
 
@@ -2203,18 +2281,24 @@ mod tests {
         assert_eq!(error_info, None);
         assert!(sent_any);
         let joined = collect_events(rx).join("\n");
-        let think_stop = joined.find("event: content_block_stop").expect("thinking 块应收口");
+        let think_stop = joined
+            .find("event: content_block_stop")
+            .expect("thinking 块应收口");
         let tool_start = joined
             .find("\"content_block\":{\"id\":\"call_1\"")
             .or_else(|| joined.find("\"type\": \"tool_use\""))
             .or_else(|| joined.find("tool_use"))
             .expect("应有 tool_use 块");
-        assert!(think_stop < tool_start, "thinking 块必须在 tool_use 块前收口");
+        assert!(
+            think_stop < tool_start,
+            "thinking 块必须在 tool_use 块前收口"
+        );
     }
 
     #[test]
     fn anthropic_aggregate_reasoning_projects_to_thinking_block() {
-        let input = "event: output\ndata: {\"reasoning_content\":\"先想\",\"response\":\"后答\"}\n\n\
+        let input =
+            "event: output\ndata: {\"reasoning_content\":\"先想\",\"response\":\"后答\"}\n\n\
                      event: done\ndata: {\"finish_reason\":\"stop\"}\n\n";
         let (resp, err) = aggregate_anthropic(std::io::Cursor::new(input), "msg_1", "m", None);
         assert!(err.is_none());
@@ -2248,9 +2332,19 @@ mod tests {
         let joined = collect_events(rx).join("\n");
         let pos = |s: &str| joined.find(s).unwrap_or_else(|| panic!("应含 {s}"));
         assert!(pos("\"type\":\"thinking\"") < pos("答1"));
-        assert!(pos("答1") < pos("想2"), "第二个 thinking 段必须晚于第一段 text");
-        assert!(pos("想2") < pos("答2"), "第二个 text 段必须晚于第二个 thinking 段");
-        assert_eq!(joined.matches("event: content_block_start").count(), 4, "应展开为 4 个独立内容块");
+        assert!(
+            pos("答1") < pos("想2"),
+            "第二个 thinking 段必须晚于第一段 text"
+        );
+        assert!(
+            pos("想2") < pos("答2"),
+            "第二个 text 段必须晚于第二个 thinking 段"
+        );
+        assert_eq!(
+            joined.matches("event: content_block_start").count(),
+            4,
+            "应展开为 4 个独立内容块"
+        );
     }
 
     /// docker 审查 #2 回归：done 收口（message_stop 已发）后上游迟到的
@@ -2273,7 +2367,10 @@ mod tests {
         assert_eq!(error_info, None);
         assert!(sent_any);
         let joined = collect_events(rx).join("\n");
-        assert!(joined.contains("event: message_stop"), "正常收口应有 message_stop");
+        assert!(
+            joined.contains("event: message_stop"),
+            "正常收口应有 message_stop"
+        );
         let stop = joined.find("event: message_stop").unwrap();
         assert!(
             !joined[stop..].contains("content_block_start"),
@@ -2301,7 +2398,10 @@ mod tests {
         assert_eq!(error_info, None, "done 后迟到的 error 不得改写终态");
         assert!(sent_any);
         let joined = collect_events(rx).join("\n");
-        assert!(joined.contains("event: message_stop"), "正常收口应有 message_stop");
+        assert!(
+            joined.contains("event: message_stop"),
+            "正常收口应有 message_stop"
+        );
         let stop = joined.find("event: message_stop").unwrap();
         assert!(
             !joined[stop..].contains("event: error"),
@@ -2436,7 +2536,10 @@ mod tests {
         );
         assert_eq!(error_info, None);
         let usage = message_delta_usage(&collect_events(rx));
-        assert_eq!(usage["input_tokens"], 50, "原生 input_tokens 直取，不做减法");
+        assert_eq!(
+            usage["input_tokens"], 50,
+            "原生 input_tokens 直取，不做减法"
+        );
         assert_eq!(usage["cache_read_input_tokens"], 800);
     }
 
@@ -2447,10 +2550,15 @@ mod tests {
         let input = "event: output\ndata: {\"response\":\"hi\"}\n\nevent: done\ndata: {\"finish_reason\":\"stop\"}\n\n";
         // IO 逐行读形态（std::io::Cursor::lines，等价真实 reader 场景）
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
-        let cursor_lines =
-            std::io::Cursor::new(input).lines().map(|l| l.expect("读行失败"));
-        let (e1, s1, _) =
-            stream_convert_lines(InterruptibleLines::from_iterator(Box::new(cursor_lines)), tx, "c1", None);
+        let cursor_lines = std::io::Cursor::new(input)
+            .lines()
+            .map(|l| l.expect("读行失败"));
+        let (e1, s1, _) = stream_convert_lines(
+            InterruptibleLines::from_iterator(Box::new(cursor_lines)),
+            tx,
+            "c1",
+            None,
+        );
         // 内存切分形态（首字超时包装产物形态）
         let (tx2, rx2) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let lines: InterruptibleLines =
@@ -2536,7 +2644,10 @@ mod tests {
             "远程主机主动断开",
         ];
         for s in misses {
-            assert!(!crate::api_server::is_transport_cut_text(s), "不应命中: {s}");
+            assert!(
+                !crate::api_server::is_transport_cut_text(s),
+                "不应命中: {s}"
+            );
         }
     }
 
@@ -2547,7 +2658,10 @@ mod tests {
             crate::api_server::TRANSPORT_CUT_CODE,
             "anything"
         ));
-        assert!(crate::api_server::is_transport_cut(0, "transport cut: http2 ..."));
+        assert!(crate::api_server::is_transport_cut(
+            0,
+            "transport cut: http2 ..."
+        ));
         assert!(!crate::api_server::is_transport_cut(
             crate::api_server::EMPTY_COMPLETION_CODE,
             crate::api_server::EMPTY_COMPLETION_MSG
@@ -2596,7 +2710,10 @@ mod tests {
         let events = collect_events(rx);
         let joined = events.join("\n");
         assert!(joined.contains("hi"), "内容帧应已发出");
-        assert!(joined.contains("\"finish_reason\":\"stop\""), "应补发收尾帧");
+        assert!(
+            joined.contains("\"finish_reason\":\"stop\""),
+            "应补发收尾帧"
+        );
         assert!(
             events.last().map(|e| e.contains("[DONE]")).unwrap_or(false),
             "应发 [DONE]，客户端按正常结束处理"
@@ -2653,14 +2770,15 @@ mod tests {
             err: "http2 stream error RST_STREAM",
         })
         .expect("首行应正常产出");
-        let (error_info, sent_any, _) =
-            stream_convert_anthropic_lines(src, tx, "msg_t", "m", None);
+        let (error_info, sent_any, _) = stream_convert_anthropic_lines(src, tx, "msg_t", "m", None);
         let (code, msg) = error_info.expect("掐断应上抛哨兵");
         assert_eq!(code, crate::api_server::TRANSPORT_CUT_CODE);
         assert!(sent_any, "有内容被掐 sent_any 应为 true");
         assert!(!crate::api_server::is_empty_completion(code, &msg));
         assert!(
-            collect_events(rx).join("\n").contains("event: message_stop"),
+            collect_events(rx)
+                .join("\n")
+                .contains("event: message_stop"),
             "有内容被掐应就地收尾"
         );
     }
@@ -2675,8 +2793,7 @@ mod tests {
             err: "connection reset by peer",
         })
         .expect("首行应正常产出");
-        let (error_info, sent_any, _) =
-            stream_convert_anthropic_lines(src, tx, "msg_t", "m", None);
+        let (error_info, sent_any, _) = stream_convert_anthropic_lines(src, tx, "msg_t", "m", None);
         let (code, _msg) = error_info.expect("掐断应上抛哨兵");
         assert_eq!(code, crate::api_server::TRANSPORT_CUT_CODE);
         assert!(!sent_any, "零内容被掐 sent_any 应为 false");
@@ -2750,7 +2867,10 @@ mod tests {
             err: "http2 stream error RST_STREAM",
         };
         let (resp, err) = aggregate(reader, "c1", None);
-        assert!(err.is_none(), "已收到 done 后的连接收尾错误不得推翻完整响应");
+        assert!(
+            err.is_none(),
+            "已收到 done 后的连接收尾错误不得推翻完整响应"
+        );
         let resp = resp.expect("完整响应应正常返回");
         assert_eq!(resp["choices"][0]["message"]["content"], "complete");
     }
@@ -2950,7 +3070,11 @@ mod tests {
         assert!(err.is_none());
         let resp = resp.expect("聚合结果");
         assert_eq!(resp["stop_reason"], "tool_use");
-        assert!(resp["content"].as_array().expect("blocks").iter().any(|b| b["type"] == "tool_use"));
+        assert!(resp["content"]
+            .as_array()
+            .expect("blocks")
+            .iter()
+            .any(|b| b["type"] == "tool_use"));
     }
 
     #[test]
@@ -2961,7 +3085,9 @@ mod tests {
         });
         assert!(crate::api_server::aggregated_response_is_empty(&empty));
         // 缺字段同样视为空
-        assert!(crate::api_server::aggregated_response_is_empty(&serde_json::json!({"choices": [{}]})));
+        assert!(crate::api_server::aggregated_response_is_empty(
+            &serde_json::json!({"choices": [{}]})
+        ));
         // 有内容 → 非空
         let with = serde_json::json!({
             "choices": [{"message": {"content": "hi"}}]
@@ -2983,7 +3109,9 @@ mod tests {
             &serde_json::json!({"choices": [{"message": {"content": "", "function_call": null}}]})
         ));
         // Anthropic message：顶层 content 块数组为空 → 空
-        assert!(crate::api_server::aggregated_response_is_empty(&serde_json::json!({"content": []})));
+        assert!(crate::api_server::aggregated_response_is_empty(
+            &serde_json::json!({"content": []})
+        ));
         // Anthropic 有文本块 → 非空
         let blocks = serde_json::json!({"content": [{"type": "text", "text": "hi"}]});
         assert!(!crate::api_server::aggregated_response_is_empty(&blocks));
@@ -3001,7 +3129,10 @@ mod tests {
         assert_eq!(n["prompt_tokens"], serde_json::json!(100));
         assert_eq!(n["completion_tokens"], serde_json::json!(20));
         assert_eq!(n["total_tokens"], serde_json::json!(120));
-        assert_eq!(n["prompt_tokens_details"]["cached_tokens"], serde_json::json!(80));
+        assert_eq!(
+            n["prompt_tokens_details"]["cached_tokens"],
+            serde_json::json!(80)
+        );
     }
 
     #[test]
@@ -3009,7 +3140,10 @@ mod tests {
         let u = serde_json::json!({"input_tokens": 10, "output_tokens": 3});
         let n = normalize_openai_usage(&u);
         assert_eq!(n["prompt_tokens"], serde_json::json!(10));
-        assert_eq!(n["prompt_tokens_details"]["cached_tokens"], serde_json::json!(0));
+        assert_eq!(
+            n["prompt_tokens_details"]["cached_tokens"],
+            serde_json::json!(0)
+        );
     }
 
     #[test]
@@ -3059,7 +3193,11 @@ mod tests {
         assert!(err.is_none());
         let resp = resp.expect("message");
         let usage = &resp["usage"];
-        assert_eq!(usage["input_tokens"], serde_json::json!(20), "prompt_tokens 100 减 cached 80 = 未缓存基数 20");
+        assert_eq!(
+            usage["input_tokens"],
+            serde_json::json!(20),
+            "prompt_tokens 100 减 cached 80 = 未缓存基数 20"
+        );
         assert_eq!(usage["output_tokens"], serde_json::json!(20));
         // 0 值别名（cache_read_input_tokens=0）不遮蔽有效别名（cache_read_token=80）
         assert_eq!(usage["cache_read_input_tokens"], serde_json::json!(80));
@@ -3086,7 +3224,11 @@ mod tests {
         assert!(err.is_none());
         let resp = resp.expect("message");
         let usage = &resp["usage"];
-        assert_eq!(usage["input_tokens"], serde_json::json!(30), "原生 input_tokens 优先，不做减法");
+        assert_eq!(
+            usage["input_tokens"],
+            serde_json::json!(30),
+            "原生 input_tokens 优先，不做减法"
+        );
     }
 
     #[test]
@@ -3136,13 +3278,20 @@ mod tests {
             "别名不得残留（原名为其前缀，须带引号精确断言）: {joined}"
         );
         // 收尾帧 finish_reason 应为 tool_calls（issue #148 语义）
-        assert!(joined.contains("\"finish_reason\":\"tool_calls\""), "{joined}");
+        assert!(
+            joined.contains("\"finish_reason\":\"tool_calls\""),
+            "{joined}"
+        );
     }
 
     /// OpenAI 非流式聚合：合并后 tool_calls.function.name 回改原名
     #[test]
     fn tool_alias_reverse_applied_on_aggregate() {
-        let (v, err) = aggregate(std::io::Cursor::new(ALIAS_TOOL_SSE), "c1", Some(&alias_reverse()));
+        let (v, err) = aggregate(
+            std::io::Cursor::new(ALIAS_TOOL_SSE),
+            "c1",
+            Some(&alias_reverse()),
+        );
         assert!(err.is_none());
         let v = v.expect("聚合应产出消息");
         assert_eq!(
@@ -3157,7 +3306,8 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let lines: InterruptibleLines =
             InterruptibleLines::from_iterator(Box::new(ALIAS_TOOL_SSE.lines().map(str::to_string)));
-        let (e, s, _) = stream_convert_anthropic_lines(lines, tx, "msg_t", "m", Some(&alias_reverse()));
+        let (e, s, _) =
+            stream_convert_anthropic_lines(lines, tx, "msg_t", "m", Some(&alias_reverse()));
         assert_eq!(e, None);
         assert!(s);
         let joined = collect_events(rx).join("\n");

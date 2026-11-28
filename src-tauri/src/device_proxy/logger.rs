@@ -9,9 +9,9 @@
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 /// 凭证头脱敏清单（键比较不区分大小写）：命中即掩码，禁止明文落盘。
 /// x-cloudide-token / x-icube-token 与 handler::auth_header_value 嗅探的 JWT 承载头
@@ -49,7 +49,10 @@ fn body_mask_regex() -> &'static regex::Regex {
 
 /// 凭证头掩码：len>16 取前8+…+后4，否则 "***"
 pub(crate) fn mask_header_value(name: &str, value: &str) -> String {
-    if SENSITIVE_HEADERS.iter().any(|h| h.eq_ignore_ascii_case(name)) {
+    if SENSITIVE_HEADERS
+        .iter()
+        .any(|h| h.eq_ignore_ascii_case(name))
+    {
         let chars: Vec<char> = value.chars().collect();
         return if chars.len() > 16 {
             let head: String = chars[..8].iter().collect();
@@ -64,7 +67,9 @@ pub(crate) fn mask_header_value(name: &str, value: &str) -> String {
 
 /// 体级凭证键值脱敏（对齐 Python _mask_body）
 pub(crate) fn mask_body(text: &str) -> String {
-    body_mask_regex().replace_all(text, r#"$1"***""#).to_string()
+    body_mask_regex()
+        .replace_all(text, r#"$1"***""#)
+        .to_string()
 }
 
 /// 按 Content-Encoding 解压响应体用于日志展示（gzip/deflate；br/zstd 与 Python 版同样跳过）
@@ -79,15 +84,24 @@ pub(crate) fn decompress_body(body: &[u8], resp_headers: &[(String, String)]) ->
     let mut out = Vec::new();
     match encoding.as_str() {
         "gzip" => {
-            if flate2::read::MultiGzDecoder::new(body).read_to_end(&mut out).is_err() {
+            if flate2::read::MultiGzDecoder::new(body)
+                .read_to_end(&mut out)
+                .is_err()
+            {
                 return body.to_vec();
             }
         }
         "deflate" => {
             // 先按 zlib-wrapped 试，失败再按 raw deflate（对齐 Python 双尝试）
-            if flate2::read::ZlibDecoder::new(body).read_to_end(&mut out).is_err() {
+            if flate2::read::ZlibDecoder::new(body)
+                .read_to_end(&mut out)
+                .is_err()
+            {
                 out.clear();
-                if flate2::read::DeflateDecoder::new(body).read_to_end(&mut out).is_err() {
+                if flate2::read::DeflateDecoder::new(body)
+                    .read_to_end(&mut out)
+                    .is_err()
+                {
                     return body.to_vec();
                 }
             }
@@ -98,7 +112,10 @@ pub(crate) fn decompress_body(body: &[u8], resp_headers: &[(String, String)]) ->
 }
 
 /// SSE 流式响应摘要（模型/token 用量等）。仅对 Content-Type: text/event-stream 生效。
-pub(crate) fn extract_sse_summary(resp_headers: &[(String, String)], body: &[u8]) -> Option<Vec<(String, String)>> {
+pub(crate) fn extract_sse_summary(
+    resp_headers: &[(String, String)],
+    body: &[u8],
+) -> Option<Vec<(String, String)>> {
     let is_sse = resp_headers.iter().any(|(k, v)| {
         k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().contains("event-stream")
     });
@@ -130,7 +147,11 @@ pub(crate) fn extract_sse_summary(resp_headers: &[(String, String)], body: &[u8]
             };
             match current_event.as_str() {
                 "metadata" => {
-                    if let Some(m) = data.get("model").or_else(|| data.get("model_name")).and_then(|v| v.as_str()) {
+                    if let Some(m) = data
+                        .get("model")
+                        .or_else(|| data.get("model_name"))
+                        .and_then(|v| v.as_str())
+                    {
                         push("model", m.to_string());
                     }
                     if let Some(sid) = data.get("session_id").and_then(|v| v.as_str()) {
@@ -140,10 +161,16 @@ pub(crate) fn extract_sse_summary(resp_headers: &[(String, String)], body: &[u8]
                 }
                 "output" => output_count += 1,
                 "token_usage" => {
-                    if let Some(pt) = data.get("prompt_tokens").and_then(serde_json::Value::as_i64) {
+                    if let Some(pt) = data
+                        .get("prompt_tokens")
+                        .and_then(serde_json::Value::as_i64)
+                    {
                         push("prompt_tokens", pt.to_string());
                     }
-                    if let Some(ct) = data.get("completion_tokens").and_then(serde_json::Value::as_i64) {
+                    if let Some(ct) = data
+                        .get("completion_tokens")
+                        .and_then(serde_json::Value::as_i64)
+                    {
                         push("completion_tokens", ct.to_string());
                     }
                     if let Some(tt) = data.get("total_tokens").and_then(serde_json::Value::as_i64) {
@@ -226,7 +253,12 @@ impl ProxyLog {
                         if let Some(uid) = extract_uid(&raw) {
                             captured.fetch_add(1, Ordering::Relaxed);
                             // 结果型事件（前端弹 toast + 刷新账号池）：emit 失败落日志（issue #44 遗留项）
-                            crate::events::emit_logged(app, "account-captured", serde_json::Value::String(uid.clone()), None);
+                            crate::events::emit_logged(
+                                app,
+                                "account-captured",
+                                serde_json::Value::String(uid.clone()),
+                                None,
+                            );
                         }
                     }
                 }
@@ -237,7 +269,11 @@ impl ProxyLog {
 
     /// 记录一行操作日志（自动加时间戳前缀；非阻塞投递给落盘线程，顺序有保证）
     pub fn log(&self, line: &str) {
-        let stamped = format!("[{}] {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), line);
+        let stamped = format!(
+            "[{}] {}",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+            line
+        );
         let _ = self.tx.send((stamped, line.to_string()));
     }
 }
@@ -318,7 +354,11 @@ impl RequestLogger {
         }
         let base = dir.join(format!("proxy_req_{}.log", state.day));
         loop {
-            let path = if state.seq == 0 { base.clone() } else { base.with_extension(format!("log.{}", state.seq)) };
+            let path = if state.seq == 0 {
+                base.clone()
+            } else {
+                base.with_extension(format!("log.{}", state.seq))
+            };
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             if size < max_size {
                 let f = OpenOptions::new().create(true).append(true).open(&path)?;
@@ -360,7 +400,10 @@ impl RequestLogger {
         }
         if !req_body.is_empty() {
             let preview = String::from_utf8_lossy(&req_body[..req_body.len().min(4096)]);
-            out.push_str(&format!("--- Request Body ({} bytes) ---\n", req_body.len()));
+            out.push_str(&format!(
+                "--- Request Body ({} bytes) ---\n",
+                req_body.len()
+            ));
             out.push_str(&mask_body(&preview));
             out.push('\n');
         }
@@ -373,7 +416,8 @@ impl RequestLogger {
             // 预览上限 256KB：model/list / region endpoints 等配置类 JSON 解压后 ~64-128KB，
             // 旧 8KB 截断导致完整结构（模型目录/加密 payload）无法离线分析
             let preview_max: usize = 256 * 1024;
-            let preview = String::from_utf8_lossy(&decompressed[..decompressed.len().min(preview_max)]);
+            let preview =
+                String::from_utf8_lossy(&decompressed[..decompressed.len().min(preview_max)]);
             out.push_str(&format!(
                 "--- Response Body ({} bytes, decompressed {} bytes) ---\n",
                 resp_body.len(),
@@ -419,9 +463,19 @@ pub(crate) fn ws_hexdump(data: &[u8], max_bytes: usize) -> String {
         let hex_padded: String = hexs.join(" ");
         let asc: String = chunk
             .iter()
-            .map(|&b| if (0x20..=0x7e).contains(&b) { b as char } else { '.' })
+            .map(|&b| {
+                if (0x20..=0x7e).contains(&b) {
+                    b as char
+                } else {
+                    '.'
+                }
+            })
             .collect();
-        lines.push(format!("    {:04x}: {:<48}  {asc}", offset * 16, hex_padded));
+        lines.push(format!(
+            "    {:04x}: {:<48}  {asc}",
+            offset * 16,
+            hex_padded
+        ));
     }
     if data.len() > n {
         lines.push(format!("    ... (截断，完整 {} bytes)", data.len()));
@@ -461,9 +515,16 @@ mod tests {
         assert!(masked.contains(r#""refresh_token": "***""#));
         assert!(!masked.contains("abc.def"));
         // 审查修复回归：裸 token 键（handler 采信为 access_token）与 client_secret 必须掩码
-        let masked2 = mask_body(r#"{"token":"jwt-plain","client_secret":"cs-secret","note":"keep"}"#);
-        assert!(masked2.contains(r#""token":"***""#), "裸 token 键: {masked2}");
-        assert!(masked2.contains(r#""client_secret":"***""#), "client_secret: {masked2}");
+        let masked2 =
+            mask_body(r#"{"token":"jwt-plain","client_secret":"cs-secret","note":"keep"}"#);
+        assert!(
+            masked2.contains(r#""token":"***""#),
+            "裸 token 键: {masked2}"
+        );
+        assert!(
+            masked2.contains(r#""client_secret":"***""#),
+            "client_secret: {masked2}"
+        );
         assert!(masked2.contains("keep"));
         assert!(!masked2.contains("jwt-plain"));
         assert!(!masked2.contains("cs-secret"));
@@ -471,26 +532,49 @@ mod tests {
         assert!(masked3.contains(r#"token="***""#), "urlencoded: {masked3}");
         // msToken 补漏回归：\btoken\b 因词边界匹配不到 msToken 内部 Token，须显式键名
         let masked4 = mask_body(r#"{"msToken":"AbCdEf123","q":"keep"}"#);
-        assert!(masked4.contains(r#""msToken":"***""#), "json msToken: {masked4}");
+        assert!(
+            masked4.contains(r#""msToken":"***""#),
+            "json msToken: {masked4}"
+        );
         assert!(!masked4.contains("AbCdEf"));
         let masked5 = mask_body("msToken=AbCdEf123&a_bogus=x9");
-        assert!(masked5.contains(r#"msToken="***""#), "urlencoded msToken: {masked5}");
+        assert!(
+            masked5.contains(r#"msToken="***""#),
+            "urlencoded msToken: {masked5}"
+        );
         assert!(masked5.contains("a_bogus=x9"), "非凭证键不误伤: {masked5}");
         // 豆包 Cookie 变体键补漏回归（审查 #8）：sessionid_ss/ms_token/sid_tt 因下划线
         // 属 word 字符，旧正则 \bsessionid\b/\bmstoken\b/\bsid_guard\b 均命中不了
-        let masked6 = mask_body(
-            r#"{"sessionid_ss":"ss-plain","ms_token":"mt-plain","sid_tt":"st-plain"}"#,
+        let masked6 =
+            mask_body(r#"{"sessionid_ss":"ss-plain","ms_token":"mt-plain","sid_tt":"st-plain"}"#);
+        assert!(
+            masked6.contains(r#""sessionid_ss":"***""#),
+            "json sessionid_ss: {masked6}"
         );
-        assert!(masked6.contains(r#""sessionid_ss":"***""#), "json sessionid_ss: {masked6}");
-        assert!(masked6.contains(r#""ms_token":"***""#), "json ms_token: {masked6}");
-        assert!(masked6.contains(r#""sid_tt":"***""#), "json sid_tt: {masked6}");
+        assert!(
+            masked6.contains(r#""ms_token":"***""#),
+            "json ms_token: {masked6}"
+        );
+        assert!(
+            masked6.contains(r#""sid_tt":"***""#),
+            "json sid_tt: {masked6}"
+        );
         assert!(!masked6.contains("ss-plain"));
         assert!(!masked6.contains("mt-plain"));
         assert!(!masked6.contains("st-plain"));
         let masked7 = mask_body("sessionid_ss=abc&ms_token=def&sid_tt=ghi");
-        assert!(masked7.contains(r#"sessionid_ss="***""#), "urlencoded sessionid_ss: {masked7}");
-        assert!(masked7.contains(r#"ms_token="***""#), "urlencoded ms_token: {masked7}");
-        assert!(masked7.contains(r#"sid_tt="***""#), "urlencoded sid_tt: {masked7}");
+        assert!(
+            masked7.contains(r#"sessionid_ss="***""#),
+            "urlencoded sessionid_ss: {masked7}"
+        );
+        assert!(
+            masked7.contains(r#"ms_token="***""#),
+            "urlencoded ms_token: {masked7}"
+        );
+        assert!(
+            masked7.contains(r#"sid_tt="***""#),
+            "urlencoded sid_tt: {masked7}"
+        );
         // 精度：变体键的更长尾巴不是凭证键，不得误伤（裸键 \b 在尾部字母处失配）
         let masked8 = mask_body(r#"{"sessionid_ssx":"keep","sid_ttx":"keep2"}"#);
         assert!(masked8.contains("keep"), "sessionid_ssx 不误伤: {masked8}");
@@ -504,14 +588,20 @@ mod tests {
         assert!(long.ends_with(".sig"));
         assert!(long.contains('…'));
         assert_eq!(mask_header_value("Cookie", "a=b"), "***");
-        assert_eq!(mask_header_value("Content-Type", "application/json"), "application/json");
+        assert_eq!(
+            mask_header_value("Content-Type", "application/json"),
+            "application/json"
+        );
         // 审查修复回归：JWT 承载头（与 handler::auth_header_value 嗅探集合同源）必须掩码
         let ide = mask_header_value("x-cloudide-token", "eyJhbGciOiJIUzI1NiJ9.payload.sig");
         assert!(!ide.contains("payload"), "x-cloudide-token 掩码: {ide}");
         // 长值（>16）走「前8…后4」掩码（与 Authorization 用例同款设计）：
         // 断言中段载荷被隐藏，而非整值消失（尾 4 字符本就保留）
         let icube = mask_header_value("X-Icube-Token", "eyJhbGciOiJIUzI1NiJ9.p.s");
-        assert!(!icube.contains("OiJIUzI1NiJ9"), "x-icube-token 掩码: {icube}");
+        assert!(
+            !icube.contains("OiJIUzI1NiJ9"),
+            "x-icube-token 掩码: {icube}"
+        );
         assert_ne!(icube, "eyJhbGciOiJIUzI1NiJ9.p.s", "x-icube-token 必须掩码");
     }
 
@@ -551,9 +641,15 @@ mod tests {
     #[test]
     fn uid_extraction_from_log_lines() {
         // 真捕获行（handler: [JWT 自动更新/追加] user=…）触发派生事件
-        assert_eq!(extract_uid("  [JWT 自动更新] user=4487568582777872 exp=..."), Some("4487568582777872".into()));
+        assert_eq!(
+            extract_uid("  [JWT 自动更新] user=4487568582777872 exp=..."),
+            Some("4487568582777872".into())
+        );
         // 签到改写行用 uid= 记法（审查修复：user= 会每次误触发 account-captured）
-        assert_eq!(extract_uid("  [签到改写] uid=4487568582777872 -> x-device-id=1"), None);
+        assert_eq!(
+            extract_uid("  [签到改写] uid=4487568582777872 -> x-device-id=1"),
+            None
+        );
         assert_eq!(extract_uid("no user here"), None);
         assert_eq!(extract_uid("user=abc"), None);
     }

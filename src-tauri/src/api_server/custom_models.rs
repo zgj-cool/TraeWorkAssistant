@@ -118,7 +118,10 @@ pub fn save_list(data_dir: &Path, models: Vec<CustomModel>) -> Result<(), String
     }
     let r = crate::store::docs::custom_models_save(
         &crate::store::db(data_dir),
-        &CustomModelsFile { models: list, updated_at: now },
+        &CustomModelsFile {
+            models: list,
+            updated_at: now,
+        },
     );
     if r.is_ok() {
         // 写路径显式失效（批次 A）：配置改动即时生效
@@ -198,10 +201,13 @@ pub fn upsert(data_dir: &Path, mut m: CustomModel) -> Result<Vec<CustomModel>, S
         }
         None => {
             if m.id.is_empty() {
-                m.id = format!("cm-{:012x}", std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos() as u64)
-                    .unwrap_or_else(|_| rand_u64()));
+                m.id = format!(
+                    "cm-{:012x}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or_else(|_| rand_u64())
+                );
             }
             m.updated_at = now_ts();
             list.push(m);
@@ -296,12 +302,15 @@ mod tests {
     #[test]
     fn t01_upsert_find_and_dedup() {
         let f = Fixture::new();
-        let list = upsert(&f.0, CustomModel {
-            name: " My-Model ".into(),
-            base_url: "https://api.example.com/".into(),
-            api_key: "sk-test".into(),
-            ..Default::default()
-        })
+        let list = upsert(
+            &f.0,
+            CustomModel {
+                name: " My-Model ".into(),
+                base_url: "https://api.example.com/".into(),
+                api_key: "sk-test".into(),
+                ..Default::default()
+            },
+        )
         .unwrap();
         assert_eq!(list.len(), 1);
         assert!(list[0].id.starts_with("cm-"));
@@ -311,11 +320,26 @@ mod tests {
         assert!(find_enabled(&f.0, "MY-MODEL").is_some());
         assert!(find_enabled(&f.0, "other").is_none());
         // 名称 canonical 冲突拒绝（trim+lowercase 同键）——同名同上游完全重复
-        assert!(upsert(&f.0, CustomModel { name: "MY-Model".into(), base_url: "https://api.example.com".into(), api_key: "sk-test".into(), ..Default::default() })
-            .is_err());
+        assert!(upsert(
+            &f.0,
+            CustomModel {
+                name: "MY-Model".into(),
+                base_url: "https://api.example.com".into(),
+                api_key: "sk-test".into(),
+                ..Default::default()
+            }
+        )
+        .is_err());
         // 同名不同上游（不同 base_url）= 上游组成员，放行（P1）
-        let list2 = upsert(&f.0, CustomModel { name: "MY-Model".into(), base_url: "https://x.com".into(), ..Default::default() })
-            .unwrap();
+        let list2 = upsert(
+            &f.0,
+            CustomModel {
+                name: "MY-Model".into(),
+                base_url: "https://x.com".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(list2.len(), 2, "同名不同 base_url 构成上游组");
         // 编辑（同 id 覆盖）
         let mut edited = list[0].clone();
@@ -344,8 +368,24 @@ mod tests {
     #[test]
     fn t02_remove_and_roundtrip() {
         let f = Fixture::new();
-        let list = upsert(&f.0, CustomModel { name: "a".into(), base_url: "https://a.com".into(), ..Default::default() }).unwrap();
-        let _ = upsert(&f.0, CustomModel { name: "b".into(), base_url: "https://b.com".into(), ..Default::default() }).unwrap();
+        let list = upsert(
+            &f.0,
+            CustomModel {
+                name: "a".into(),
+                base_url: "https://a.com".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let _ = upsert(
+            &f.0,
+            CustomModel {
+                name: "b".into(),
+                base_url: "https://b.com".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(list.len(), 1);
         assert!(remove(&f.0, &list[0].id).unwrap());
         assert!(!remove(&f.0, &list[0].id).unwrap(), "重复删除返回 false");
@@ -356,18 +396,46 @@ mod tests {
     /// chat_url 归一：含 /v1 与不含 /v1 两种 base
     #[test]
     fn t03_chat_url_normalization() {
-        assert_eq!(chat_url("https://api.openai.com"), "https://api.openai.com/v1/chat/completions");
-        assert_eq!(chat_url("https://api.openai.com/"), "https://api.openai.com/v1/chat/completions");
-        assert_eq!(chat_url("https://api.openai.com/v1"), "https://api.openai.com/v1/chat/completions");
-        assert_eq!(chat_url("https://api.openai.com/v1/"), "https://api.openai.com/v1/chat/completions");
+        assert_eq!(
+            chat_url("https://api.openai.com"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_url("https://api.openai.com/"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_url("https://api.openai.com/v1"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_url("https://api.openai.com/v1/"),
+            "https://api.openai.com/v1/chat/completions"
+        );
     }
 
     /// 校验：空名称 / 非法 base_url 拒绝
     #[test]
     fn t04_validation() {
         let f = Fixture::new();
-        assert!(upsert(&f.0, CustomModel { name: "".to_string(), base_url: "https://a.com".into(), ..Default::default() }).is_err());
-        assert!(upsert(&f.0, CustomModel { name: "x".into(), base_url: "ftp://a.com".into(), ..Default::default() }).is_err());
+        assert!(upsert(
+            &f.0,
+            CustomModel {
+                name: "".to_string(),
+                base_url: "https://a.com".into(),
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(upsert(
+            &f.0,
+            CustomModel {
+                name: "x".into(),
+                base_url: "ftp://a.com".into(),
+                ..Default::default()
+            }
+        )
+        .is_err());
     }
 
     /// P1：同名不同 base_url 多条 upsert 成功（上游组）；find_enabled_all 全量返回；
@@ -375,27 +443,100 @@ mod tests {
     #[test]
     fn t05_same_name_multi_upstream() {
         let f = Fixture::new();
-        let _ = upsert(&f.0, CustomModel { name: "glm-5.3".into(), base_url: "https://a.com".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
-        let _ = upsert(&f.0, CustomModel { name: "GLM-5.3".into(), base_url: "https://b.com".into(), api_key: "k2".into(), ..Default::default() }).unwrap();
-        let _ = upsert(&f.0, CustomModel { name: "glm-5.3".into(), base_url: "https://a.com".into(), api_key: "k3".into(), ..Default::default() }).unwrap();
+        let _ = upsert(
+            &f.0,
+            CustomModel {
+                name: "glm-5.3".into(),
+                base_url: "https://a.com".into(),
+                api_key: "k1".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let _ = upsert(
+            &f.0,
+            CustomModel {
+                name: "GLM-5.3".into(),
+                base_url: "https://b.com".into(),
+                api_key: "k2".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let _ = upsert(
+            &f.0,
+            CustomModel {
+                name: "glm-5.3".into(),
+                base_url: "https://a.com".into(),
+                api_key: "k3".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let group = find_enabled_all(&f.0, "glm-5.3");
         assert_eq!(group.len(), 3, "同名不同上游构成 3 条上游组");
-        assert_eq!(find_enabled(&f.0, "GLM-5.3").unwrap().base_url, "https://a.com", "兼容包装返回首条");
+        assert_eq!(
+            find_enabled(&f.0, "GLM-5.3").unwrap().base_url,
+            "https://a.com",
+            "兼容包装返回首条"
+        );
         // 同上游不同 api_key（同上游多 Key 分摊）也是合法组成员
-        assert_eq!(group.iter().filter(|m| m.base_url == "https://a.com").count(), 2);
+        assert_eq!(
+            group
+                .iter()
+                .filter(|m| m.base_url == "https://a.com")
+                .count(),
+            2
+        );
     }
 
     /// P1：完全重复（同名 + 同 base_url + 同 api_key）拒绝；同名不同 api_key 放行
     #[test]
     fn t06_exact_duplicate_rejected() {
         let f = Fixture::new();
-        let _ = upsert(&f.0, CustomModel { name: "m".into(), base_url: "https://a.com".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
+        let _ = upsert(
+            &f.0,
+            CustomModel {
+                name: "m".into(),
+                base_url: "https://a.com".into(),
+                api_key: "k1".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         // 完全重复（新条目 id 为空 != 既有 id，命中查重）
-        assert!(upsert(&f.0, CustomModel { name: "M".into(), base_url: "https://a.com".into(), api_key: "k1".into(), ..Default::default() }).is_err());
+        assert!(upsert(
+            &f.0,
+            CustomModel {
+                name: "M".into(),
+                base_url: "https://a.com".into(),
+                api_key: "k1".into(),
+                ..Default::default()
+            }
+        )
+        .is_err());
         // 同 base_url 不同 api_key 放行
-        assert!(upsert(&f.0, CustomModel { name: "m".into(), base_url: "https://a.com".into(), api_key: "k2".into(), ..Default::default() }).is_ok());
+        assert!(upsert(
+            &f.0,
+            CustomModel {
+                name: "m".into(),
+                base_url: "https://a.com".into(),
+                api_key: "k2".into(),
+                ..Default::default()
+            }
+        )
+        .is_ok());
         // 同 api_key 不同 base_url 放行
-        assert!(upsert(&f.0, CustomModel { name: "m".into(), base_url: "https://b.com".into(), api_key: "k1".into(), ..Default::default() }).is_ok());
+        assert!(upsert(
+            &f.0,
+            CustomModel {
+                name: "m".into(),
+                base_url: "https://b.com".into(),
+                api_key: "k1".into(),
+                ..Default::default()
+            }
+        )
+        .is_ok());
         // 编辑自身（同 id）不命中查重
         let list = load(&f.0);
         let mut edited = list[0].clone();
@@ -412,7 +553,16 @@ mod tests {
         assert!(!m.standby);
         // weight=0 视为 1（upsert 归一）
         let f = Fixture::new();
-        let list = upsert(&f.0, CustomModel { name: "w".into(), base_url: "https://w.com".into(), weight: 0, ..Default::default() }).unwrap();
+        let list = upsert(
+            &f.0,
+            CustomModel {
+                name: "w".into(),
+                base_url: "https://w.com".into(),
+                weight: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(list[0].weight, 1);
     }
 
@@ -420,19 +570,57 @@ mod tests {
     /// 保存归一 + 查重两侧归一命中（`HTTPS://x:443` 变体不得绕过查重）
     #[test]
     fn t08_norm_base_scheme_and_port() {
-        assert_eq!(norm_base("HTTPS://api.example.com/"), "https://api.example.com", "scheme 小写化");
-        assert_eq!(norm_base("https://x:443"), "https://x", "https 默认端口剥离");
-        assert_eq!(norm_base("http://x:80/v1"), "http://x/v1", "http 默认端口剥离");
-        assert_eq!(norm_base("https://x:8443"), "https://x:8443", "非默认端口保留");
+        assert_eq!(
+            norm_base("HTTPS://api.example.com/"),
+            "https://api.example.com",
+            "scheme 小写化"
+        );
+        assert_eq!(
+            norm_base("https://x:443"),
+            "https://x",
+            "https 默认端口剥离"
+        );
+        assert_eq!(
+            norm_base("http://x:80/v1"),
+            "http://x/v1",
+            "http 默认端口剥离"
+        );
+        assert_eq!(
+            norm_base("https://x:8443"),
+            "https://x:8443",
+            "非默认端口保留"
+        );
         assert_eq!(norm_base("https://x"), "https://x", "无端口形态不变");
-        assert_eq!(norm_base("https://[::1]:443/v1"), "https://[::1]/v1", "IPv6 带默认端口剥离");
+        assert_eq!(
+            norm_base("https://[::1]:443/v1"),
+            "https://[::1]/v1",
+            "IPv6 带默认端口剥离"
+        );
         assert_eq!(norm_base("  https://x/  "), "https://x", "首尾空白");
         let f = Fixture::new();
-        let list = upsert(&f.0, CustomModel { name: "m".into(), base_url: "HTTPS://a.com:443".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
+        let list = upsert(
+            &f.0,
+            CustomModel {
+                name: "m".into(),
+                base_url: "HTTPS://a.com:443".into(),
+                api_key: "k1".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(list[0].base_url, "https://a.com", "保存即归一");
         // 查重两侧归一：HTTPS:// + :443 变体命中既有 https://a.com → 拒绝
         assert!(
-            upsert(&f.0, CustomModel { name: "m".into(), base_url: "HTTPS://a.com:443".into(), api_key: "k1".into(), ..Default::default() }).is_err(),
+            upsert(
+                &f.0,
+                CustomModel {
+                    name: "m".into(),
+                    base_url: "HTTPS://a.com:443".into(),
+                    api_key: "k1".into(),
+                    ..Default::default()
+                }
+            )
+            .is_err(),
             "大小写/默认端口变体须命中查重"
         );
     }

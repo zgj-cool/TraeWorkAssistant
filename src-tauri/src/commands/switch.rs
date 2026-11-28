@@ -7,18 +7,29 @@ use tauri::{AppHandle, State};
 
 use crate::fs_utils;
 use crate::state::AppState;
-use crate::switcher::{Action, RunArgs, TauriSink, TargetApp};
+use crate::switcher::{Action, RunArgs, TargetApp, TauriSink};
 
 use super::workbuddy::BuddyApp;
 
 /// emit 失败兜底（issue #44）：委托 events::emit_logged（失败落日志，不再静默吞掉——
 /// 前端收不到 *-done 终态事件时 switchingTo 永久非空，用户感知为「一直显示切换中」）。
-fn emit_or_log(app: &AppHandle, event: &str, payload: serde_json::Value, data_dir: &std::path::Path) {
+fn emit_or_log(
+    app: &AppHandle,
+    event: &str,
+    payload: serde_json::Value,
+    data_dir: &std::path::Path,
+) {
     crate::events::emit_logged(app, event, payload, Some(data_dir));
 }
 
 /// switch-progress 事件单行 NDJSON（与 switcher::step_line 字段序/语义一致）
-fn emit_switch_step(app: &AppHandle, data_dir: &std::path::Path, stage: &str, status: &str, message: &str) {
+fn emit_switch_step(
+    app: &AppHandle,
+    data_dir: &std::path::Path,
+    stage: &str,
+    status: &str,
+    message: &str,
+) {
     let line = serde_json::json!({
         "stage": stage,
         "status": status,
@@ -26,7 +37,12 @@ fn emit_switch_step(app: &AppHandle, data_dir: &std::path::Path, stage: &str, st
         "time": fs_utils::now_ts(),
     })
     .to_string();
-    emit_or_log(app, "switch-progress", serde_json::Value::String(line), data_dir);
+    emit_or_log(
+        app,
+        "switch-progress",
+        serde_json::Value::String(line),
+        data_dir,
+    );
 }
 
 /// 后台线程统一终态出口（issue #44）：run_action panic（如文件操作/数据库异常
@@ -133,27 +149,34 @@ fn run_in_background(
         }));
         // Qoder 系补登录身份确认（失败仅改 done 文案，不改变切换成功语义）
         let result = match result {
-            Ok(Ok(msg)) => match post_check {
-                Some(check) => {
-                    // 审查修复（P2）：post_check panic 时先向前端发一条进度文案，再降级为
-                    // None（跳过复核）——避免 panic 被静默吞掉、用户不知道复核为何被跳过
-                    let warn = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        check(&app, &data_dir)
-                    })) {
-                        Ok(warn) => warn,
-                        Err(_) => {
-                            let line = "[post-check] 登录身份确认回调异常终止（panic），跳过登录身份确认".to_string();
-                            emit_or_log(&app, event_progress, serde_json::Value::String(line), &data_dir);
-                            None
+            Ok(Ok(msg)) => {
+                match post_check {
+                    Some(check) => {
+                        // 审查修复（P2）：post_check panic 时先向前端发一条进度文案，再降级为
+                        // None（跳过复核）——避免 panic 被静默吞掉、用户不知道复核为何被跳过
+                        let warn = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                            || check(&app, &data_dir),
+                        )) {
+                            Ok(warn) => warn,
+                            Err(_) => {
+                                let line = "[post-check] 登录身份确认回调异常终止（panic），跳过登录身份确认".to_string();
+                                emit_or_log(
+                                    &app,
+                                    event_progress,
+                                    serde_json::Value::String(line),
+                                    &data_dir,
+                                );
+                                None
+                            }
+                        };
+                        match warn {
+                            Some(w) => Ok(Ok(format!("{msg}（警告：{w}）"))),
+                            None => Ok(Ok(msg)),
                         }
-                    };
-                    match warn {
-                        Some(w) => Ok(Ok(format!("{msg}（警告：{w}）"))),
-                        None => Ok(Ok(msg)),
                     }
+                    None => Ok(Ok(msg)),
                 }
-                None => Ok(Ok(msg)),
-            },
+            }
             other => other,
         };
         let ok = matches!(&result, Ok(Ok(_)));
@@ -211,14 +234,22 @@ pub fn switch_account(
         // 重新登录」正是唯一恢复手段，硬拒绝形成死结（用户反馈：签到失败的账号点切换无反应）。
         // 现改为：放行切换，把失效警示 + 恢复指引写入切换进度流（fail-open，不阻断）。
         if let Err(dead_msg) = crate::commands::accounts::probe_trae_jwt_alive(&state, &user_id) {
-            fs_utils::app_log(&state.data_dir, &format!("切换前 JWT 预检判死（已放行）: {dead_msg}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("切换前 JWT 预检判死（已放行）: {dead_msg}"),
+            );
             let warn_line = serde_json::json!({
                 "stage": "probe",
                 "status": "warn",
                 "message": dead_msg,
             })
             .to_string();
-            emit_or_log(&app, "switch-progress", serde_json::Value::String(warn_line), &state.data_dir);
+            emit_or_log(
+                &app,
+                "switch-progress",
+                serde_json::Value::String(warn_line),
+                &state.data_dir,
+            );
         }
     }
 
@@ -229,7 +260,10 @@ pub fn switch_account(
     let is_buddy = matches!(target_app.as_deref(), Some("WorkBuddy") | Some("CodeBuddy"));
     // buddy-ai 国际版（2026-10-16）：WorkBuddyAI 独立客户端档案；CodeBuddyAI 在
     // TargetApp::parse 归一为 CodeBuddy 档案（同客户端同目录），池归属由本层区分
-    let is_buddy_ai = matches!(target_app.as_deref(), Some("WorkBuddyAI") | Some("CodeBuddyAI"));
+    let is_buddy_ai = matches!(
+        target_app.as_deref(),
+        Some("WorkBuddyAI") | Some("CodeBuddyAI")
+    );
     let buddy_app = match target_app.as_deref() {
         Some("CodeBuddy") => BuddyApp::CodeBuddy,
         _ => BuddyApp::WorkBuddy,
@@ -277,25 +311,20 @@ pub fn switch_account(
         match buddy_app {
             BuddyApp::CodeBuddy => crate::commands::workbuddy::codebuddy_live_uid()
                 .map(|uid| {
-                    crate::commands::workbuddy::pool_account_id_by_uid(&state, &uid)
-                        .unwrap_or(uid)
+                    crate::commands::workbuddy::pool_account_id_by_uid(&state, &uid).unwrap_or(uid)
                 })
-                .or_else(|| {
-                    crate::commands::workbuddy::current_account_marker(&state, "CodeBuddy")
-                })
+                .or_else(|| crate::commands::workbuddy::current_account_marker(&state, "CodeBuddy"))
                 .unwrap_or_default(),
             BuddyApp::WorkBuddy => {
-                crate::switcher::authfile::auth_file_uid(
-                    &crate::switcher::authfile::wb_auth_file(),
-                )
-                .map(|uid| {
-                    crate::commands::workbuddy::pool_account_id_by_uid(&state, &uid)
-                        .unwrap_or(uid)
-                })
-                .or_else(|| {
-                    crate::commands::workbuddy::current_account_marker(&state, "WorkBuddy")
-                })
-                .unwrap_or_default()
+                crate::switcher::authfile::auth_file_uid(&crate::switcher::authfile::wb_auth_file())
+                    .map(|uid| {
+                        crate::commands::workbuddy::pool_account_id_by_uid(&state, &uid)
+                            .unwrap_or(uid)
+                    })
+                    .or_else(|| {
+                        crate::commands::workbuddy::current_account_marker(&state, "WorkBuddy")
+                    })
+                    .unwrap_or_default()
             }
         }
     } else if is_qoder {
@@ -357,8 +386,16 @@ pub fn switch_account(
                         "running",
                         &format!("正在迁移 {label} 会话到目标账号（自动备份 + 新 id 复制）"),
                     );
-                    match crate::commands::workbuddy::backup_chats(&data_dir, buddy_app, &src).map(|(n, _)| n) {
-                        Ok(n) => emit_switch_step(app, &data_dir, "migrate", "ok", &format!("当前账号会话已备份（{n} 个文件）")),
+                    match crate::commands::workbuddy::backup_chats(&data_dir, buddy_app, &src)
+                        .map(|(n, _)| n)
+                    {
+                        Ok(n) => emit_switch_step(
+                            app,
+                            &data_dir,
+                            "migrate",
+                            "ok",
+                            &format!("当前账号会话已备份（{n} 个文件）"),
+                        ),
                         Err(e) => {
                             emit_switch_step(
                                 app,
@@ -371,24 +408,28 @@ pub fn switch_account(
                         }
                     }
                     match crate::commands::workbuddy::copy_chats(&data_dir, buddy_app, &src, &uid) {
-                        Ok(v) => emit_switch_step(
-                            app,
-                            &data_dir,
-                            "migrate",
-                            "ok",
-                            &format!(
+                        Ok(v) => {
+                            emit_switch_step(
+                                app,
+                                &data_dir,
+                                "migrate",
+                                "ok",
+                                &format!(
                                 "会话已迁移到目标账号（会话 {}、sessions 克隆 {}、云端映射 {}）",
                                 v.get("copied").and_then(|x| x.as_i64()).unwrap_or(0),
                                 v.get("sessions_cloned").and_then(|x| x.as_i64()).unwrap_or(0),
                                 v.get("mappings_registered").and_then(|x| x.as_i64()).unwrap_or(0),
                             ),
-                        ),
+                            )
+                        }
                         Err(e) => emit_switch_step(
                             app,
                             &data_dir,
                             "migrate",
                             "warn",
-                            &format!("会话迁移失败（不影响登录态切换，可稍后手动「复制会话」）: {e}"),
+                            &format!(
+                                "会话迁移失败（不影响登录态切换，可稍后手动「复制会话」）: {e}"
+                            ),
                         ),
                     }
                 }))
@@ -503,14 +544,22 @@ pub fn switch_account(
     } else {
         None
     };
-    run_in_background(app2, "switch-progress", "switch-done", args, migrate_job, qd_post_check, Some(Box::new(move |_app, dc_dir| {
-        // 切换成功后补充该账号的账户中心（icube-dc）id 预留记录（只记录不展示）
-        // 仅 icube 布局（Trae）有意义；豆包快照无 storage.json，跳过；
-        // Qoder/QoderWork 无 icube-dc 通道（qoder_uid 另行回填），同样跳过
-        if !is_doubao2 && !is_qoder2 && !is_qoder_work2 {
-            let _ = crate::commands::trae_apps::backfill_dc_id_for(dc_dir, &uid_for_dc);
-        }
-    })));
+    run_in_background(
+        app2,
+        "switch-progress",
+        "switch-done",
+        args,
+        migrate_job,
+        qd_post_check,
+        Some(Box::new(move |_app, dc_dir| {
+            // 切换成功后补充该账号的账户中心（icube-dc）id 预留记录（只记录不展示）
+            // 仅 icube 布局（Trae）有意义；豆包快照无 storage.json，跳过；
+            // Qoder/QoderWork 无 icube-dc 通道（qoder_uid 另行回填），同样跳过
+            if !is_doubao2 && !is_qoder2 && !is_qoder_work2 {
+                let _ = crate::commands::trae_apps::backfill_dc_id_for(dc_dir, &uid_for_dc);
+            }
+        })),
+    );
 
     Ok(())
 }
@@ -548,12 +597,16 @@ pub fn save_current_login(
     // buddy-ai 国际版保存守卫（F2-5 同型）：WorkBuddy AI = 国际 auth 文件 uid →
     // buddy-ai 池反查；CodeBuddy AI = live genie.uid → buddy-ai 池反查。
     // 检测不可用 → fail-open 放行（备份流程既有兜底）
-    if matches!(target_app.as_deref(), Some("WorkBuddyAI") | Some("CodeBuddyAI")) {
+    if matches!(
+        target_app.as_deref(),
+        Some("WorkBuddyAI") | Some("CodeBuddyAI")
+    ) {
         let live_id = match target_app.as_deref() {
-            Some("CodeBuddyAI") => crate::commands::workbuddy::codebuddy_ai_live_uid()
-                .and_then(|uid| {
+            Some("CodeBuddyAI") => {
+                crate::commands::workbuddy::codebuddy_ai_live_uid().and_then(|uid| {
                     crate::commands::workbuddy::buddy_ai_pool_account_id_by_uid(&state, &uid)
-                }),
+                })
+            }
             _ => crate::switcher::authfile::auth_file_uid(
                 &crate::switcher::authfile::wb_ai_auth_file(),
             )
@@ -568,7 +621,8 @@ pub fn save_current_login(
                     &state.data_dir,
                 )
                 .profiles_dir;
-                let msg = crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
+                let msg =
+                    crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
                 fs_utils::app_log(&state.data_dir, &format!("保存登录态被守卫拦截: {msg}"));
                 return Err(msg);
             }
@@ -591,7 +645,8 @@ pub fn save_current_login(
                     &state.data_dir,
                 )
                 .profiles_dir;
-                let msg = crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
+                let msg =
+                    crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
                 fs_utils::app_log(&state.data_dir, &format!("保存登录态被守卫拦截: {msg}"));
                 return Err(msg);
             }
@@ -610,23 +665,25 @@ pub fn save_current_login(
         if let Some(live) = crate::commands::trae_apps::live_cloud_uid(kind, &state.data_dir) {
             if !live.is_empty() && live != user_id.trim() {
                 // issue #55 审查修复：拒绝文案按槽位状态分流（首存/污染/通用）
-                let profiles_dir = crate::switcher::profile::profile_for(
-                    TargetApp::parse(kind)?,
-                    &state.data_dir,
-                )
-                .profiles_dir;
-                let msg = crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
+                let profiles_dir =
+                    crate::switcher::profile::profile_for(TargetApp::parse(kind)?, &state.data_dir)
+                        .profiles_dir;
+                let msg =
+                    crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
                 fs_utils::app_log(&state.data_dir, &format!("保存登录态被守卫拦截: {msg}"));
                 return Err(msg);
             }
         }
     }
 
-    fs_utils::app_log(&state.data_dir, &format!("开始保存当前登录态: user_id={user_id}"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("开始保存当前登录态: user_id={user_id}"),
+    );
 
     // C4：豆包快照可选纳入 IndexedDB
-    let include_idb = target_app.as_deref() == Some("Doubao")
-        && state.settings().doubao_snapshot_include_idb;
+    let include_idb =
+        target_app.as_deref() == Some("Doubao") && state.settings().doubao_snapshot_include_idb;
 
     let args = build_args(
         Action::SaveCurrentLogin,
@@ -643,14 +700,22 @@ pub fn save_current_login(
     let is_qoder_work = target_app.as_deref() == Some("QoderWork");
     let app2 = app.clone();
     let uid_for_dc = user_id.clone();
-    run_in_background(app2, "save-login-progress", "save-login-done", args, None, None, Some(Box::new(move |_app, dc_dir| {
-        // 保存登录态成功后同样补充 dc id 预留记录（快照刚生成，来源最可靠）
-        // 仅 icube 布局（Trae）有意义；豆包快照无 storage.json，跳过；
-        // Qoder/QoderWork 无 icube-dc 通道，同样跳过
-        if !is_doubao && !is_qoder && !is_qoder_work {
-            let _ = crate::commands::trae_apps::backfill_dc_id_for(dc_dir, &uid_for_dc);
-        }
-    })));
+    run_in_background(
+        app2,
+        "save-login-progress",
+        "save-login-done",
+        args,
+        None,
+        None,
+        Some(Box::new(move |_app, dc_dir| {
+            // 保存登录态成功后同样补充 dc id 预留记录（快照刚生成，来源最可靠）
+            // 仅 icube 布局（Trae）有意义；豆包快照无 storage.json，跳过；
+            // Qoder/QoderWork 无 icube-dc 通道，同样跳过
+            if !is_doubao && !is_qoder && !is_qoder_work {
+                let _ = crate::commands::trae_apps::backfill_dc_id_for(dc_dir, &uid_for_dc);
+            }
+        })),
+    );
 
     Ok(())
 }
@@ -677,6 +742,14 @@ pub fn reset_device_ids(
         None,
         state.data_dir.clone(),
     )?;
-    run_in_background(app, "device-reset-progress", "device-reset-done", args, None, None, None);
+    run_in_background(
+        app,
+        "device-reset-progress",
+        "device-reset-done",
+        args,
+        None,
+        None,
+        None,
+    );
     Ok(())
 }

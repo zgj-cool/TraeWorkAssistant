@@ -97,7 +97,8 @@ async fn handle_authorize(AxumState(st): AxumState<Arc<LoopbackState>>, uri: Uri
     let url = callback_url.clone();
     let result = tokio::task::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let runtime = app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
+        let runtime =
+            app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
         oauth_login(state, runtime, url, account_name, group_id, expect_uid)
     })
     .await;
@@ -109,7 +110,9 @@ async fn handle_authorize(AxumState(st): AxumState<Arc<LoopbackState>>, uri: Uri
                 let actual = r.existing_name.clone().unwrap_or_else(|| r.name.clone());
                 (
                     true,
-                    format!("账号 [{actual}] 登录成功（与本次登录同 uid，已更新其凭证，未新增账号）"),
+                    format!(
+                        "账号 [{actual}] 登录成功（与本次登录同 uid，已更新其凭证，未新增账号）"
+                    ),
                     Some(actual),
                     Some(r.user_id),
                     Some(true),
@@ -228,7 +231,10 @@ pub async fn oauth_start_loopback(
     // 代理豁免（批次 2）：MITM 代理运行时把 OAuth 域名加入系统代理直连白名单，
     // 避免 OAuth 登录页被自签 CA 解密报证书错误；失败不阻断登录（可能未开代理）
     if let Err(e) = crate::device_proxy::bypass::enable_oauth_bypass(&state.data_dir) {
-        fs_utils::app_log(&state.data_dir, &format!("[OAuth] 设置代理直连豁免失败（不阻断登录）: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("[OAuth] 设置代理直连豁免失败（不阻断登录）: {e}"),
+        );
     }
 
     let addr = format!("127.0.0.1:{}", OAUTH_LOOPBACK_PORT);
@@ -277,9 +283,8 @@ pub async fn oauth_start_loopback(
         }
     });
 
-    *loopback_handle()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(LoopbackHandle { shutdown_tx, join });
+    *loopback_handle().lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(LoopbackHandle { shutdown_tx, join });
 
     fs_utils::app_log(
         &state.data_dir,
@@ -296,7 +301,10 @@ pub async fn oauth_start_loopback(
 pub async fn oauth_stop_loopback(state: State<'_, AppState>) -> Result<(), String> {
     stop_loopback().await;
     if let Err(e) = crate::device_proxy::bypass::disable_oauth_bypass(&state.data_dir) {
-        fs_utils::app_log(&state.data_dir, &format!("[OAuth] 还原代理直连配置失败: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("[OAuth] 还原代理直连配置失败: {e}"),
+        );
     }
     Ok(())
 }

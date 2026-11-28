@@ -87,7 +87,10 @@ pub fn running_exe_of(prof: &AppProfile) -> Option<std::path::PathBuf> {
             let name = p.name().to_string_lossy();
             // M5/W5：glob 命中后仍须经映像归属仲裁（"CodeBuddy.exe" glob 在老单
             // 布局下会命中国内同名映像，国际档案不得取其 exe）
-            prof.proc_patterns.iter().any(|pat| super::glob_match_ci(pat, &name)) && ark_allows(prof, &name)
+            prof.proc_patterns
+                .iter()
+                .any(|pat| super::glob_match_ci(pat, &name))
+                && ark_allows(prof, &name)
         })
         .find_map(|(_, p)| p.exe().map(|e| e.to_path_buf()))
 }
@@ -157,7 +160,11 @@ pub fn running_exe_exact(names: &[&str]) -> Option<std::path::PathBuf> {
 pub fn stop_app(sess: &mut Session, sink: &dyn ProgressSink) -> Result<(), String> {
     let procs = list_procs(&sess.prof);
     if procs.is_empty() {
-        sink.step("stop", super::StepStatus::Skip, &format!("{} 未运行", sess.prof.app_name));
+        sink.step(
+            "stop",
+            super::StepStatus::Skip,
+            &format!("{} 未运行", sess.prof.app_name),
+        );
         // 进程未运行时也尝试查找 exe 路径并缓存（PS 450-457）
         if sess.exe_cache.is_none() {
             sess.exe_cache = super::locate::find_exe(sess);
@@ -173,10 +180,11 @@ pub fn stop_app(sess: &mut Session, sink: &dyn ProgressSink) -> Result<(), Strin
     // 在关闭前缓存 exe 路径，供 Start 复用（进程退出后第 5 级发现失效）。
     // sysinfo exe() 可能返回短名/大小写形态不同的同一路径——经 path_eq 规范化比对
     // 防重复覆盖缓存（规则 R4）
-    if let Some((_, Some(exe))) = procs
-        .iter()
-        .find(|(_, e)| e.as_ref().map(|p| profile::exe_matches(p, &sess.prof)).unwrap_or(false))
-    {
+    if let Some((_, Some(exe))) = procs.iter().find(|(_, e)| {
+        e.as_ref()
+            .map(|p| profile::exe_matches(p, &sess.prof))
+            .unwrap_or(false)
+    }) {
         let same = sess
             .exe_cache
             .as_ref()
@@ -204,9 +212,17 @@ pub fn stop_app(sess: &mut Session, sink: &dyn ProgressSink) -> Result<(), Strin
     // 期间用户新启的实例不属本次关闭目标，不应被映像名全量匹配连带关闭
     //（对齐 stop_spawned 的 PID 精确语义，含 PID 复用防护）
     let pids: Vec<u32> = procs.iter().map(|(pid, _)| *pid).collect();
-    if !wait_gone_pids(&pids, &sess.prof, Duration::from_secs(sess.prof.graceful_wait_secs)) {
+    if !wait_gone_pids(
+        &pids,
+        &sess.prof,
+        Duration::from_secs(sess.prof.graceful_wait_secs),
+    ) {
         // 二级：仍有存活进程 → 强杀（仅限捕获的 PID）
-        sink.step("stop", super::StepStatus::Warn, "优雅关闭超时，强制结束进程");
+        sink.step(
+            "stop",
+            super::StepStatus::Warn,
+            "优雅关闭超时，强制结束进程",
+        );
         kill_pids(&pids, &sess.prof);
     }
     // 三级：等待完全退出 ≤5 秒（强杀后 handle 释放）
@@ -226,7 +242,11 @@ pub fn stop_app(sess: &mut Session, sink: &dyn ProgressSink) -> Result<(), Strin
 ///（PID 存在但映像名不匹配 → 视为原进程已退出，跳过）。
 /// 三级关闭策略与 stop_app 一致：WM_CLOSE 优雅关闭 → 按 PID 强杀 → 等待退出。
 /// Electron 主进程收到 WM_CLOSE 后其子进程随之正常退出（避免 leveldb 文件锁）。
-pub fn stop_spawned(sess: &mut Session, sink: &dyn ProgressSink, pids: &[u32]) -> Result<(), String> {
+pub fn stop_spawned(
+    sess: &mut Session,
+    sink: &dyn ProgressSink,
+    pids: &[u32],
+) -> Result<(), String> {
     // stop 前重检（重执行一次 is_running 语义）：比对启动时刻记录的 PID 集合，
     // 只保留「仍存活且映像名匹配」的 PID——spawn 实例已自行退出则无需关闭
     let sys = snapshot();
@@ -252,7 +272,10 @@ pub fn stop_spawned(sess: &mut Session, sink: &dyn ProgressSink, pids: &[u32]) -
     sink.step(
         "stop",
         super::StepStatus::Running,
-        &format!("正在关闭本次启动的 {}（PID {}）", sess.prof.app_name, pid_list),
+        &format!(
+            "正在关闭本次启动的 {}（PID {}）",
+            sess.prof.app_name, pid_list
+        ),
     );
 
     // 一级：优雅关闭（仅投递 spawn PID 的窗口，不波及其他实例）
@@ -267,9 +290,17 @@ pub fn stop_spawned(sess: &mut Session, sink: &dyn ProgressSink, pids: &[u32]) -
             sess.prof.graceful_wait_secs
         ),
     );
-    if !wait_gone_pids(&alive, &sess.prof, Duration::from_secs(sess.prof.graceful_wait_secs)) {
+    if !wait_gone_pids(
+        &alive,
+        &sess.prof,
+        Duration::from_secs(sess.prof.graceful_wait_secs),
+    ) {
         // 二级：仍有存活 PID → 按 PID 强杀（不使用映像名 kill_all，防误伤）
-        sink.step("stop", super::StepStatus::Warn, "优雅关闭超时，按 PID 强制结束");
+        sink.step(
+            "stop",
+            super::StepStatus::Warn,
+            "优雅关闭超时，按 PID 强制结束",
+        );
         kill_pids(&alive, &sess.prof);
     }
     // 三级：等待完全退出 ≤5 秒
@@ -384,9 +415,7 @@ pub fn start_app_pid(sess: &mut Session, sink: &dyn ProgressSink) -> Result<u32,
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| {
-        super::thrown(sink, &format!("启动 {} 失败: {e}", sess.prof.app_name))
-    })?;
+        .map_err(|e| super::thrown(sink, &format!("启动 {} 失败: {e}", sess.prof.app_name)))?;
     let pid = child.id();
     Ok(pid)
 }
@@ -530,15 +559,18 @@ mod tests {
     }
     impl MemSink {
         fn new() -> MemSink {
-            MemSink { steps: std::sync::Mutex::new(Vec::new()) }
+            MemSink {
+                steps: std::sync::Mutex::new(Vec::new()),
+            }
         }
     }
     impl ProgressSink for MemSink {
         fn step(&self, stage: &str, status: StepStatus, message: &str) {
-            self.steps
-                .lock()
-                .unwrap()
-                .push((stage.to_string(), status.as_str().to_string(), message.to_string()));
+            self.steps.lock().unwrap().push((
+                stage.to_string(),
+                status.as_str().to_string(),
+                message.to_string(),
+            ));
         }
     }
 
@@ -560,7 +592,11 @@ mod tests {
     fn pid_alive_matching_不存在pid返回false() {
         // u32::MAX - 1 实际不存在：sys.process 返回 None → false
         let sys = snapshot();
-        assert!(!pid_alive_matching(&sys, u32::MAX - 1, &prof(TargetApp::Doubao)));
+        assert!(!pid_alive_matching(
+            &sys,
+            u32::MAX - 1,
+            &prof(TargetApp::Doubao)
+        ));
     }
 
     #[test]
@@ -568,7 +604,11 @@ mod tests {
         // 本测试进程 PID 真实存在，但映像名不在豆包白名单内：
         // 复现「PID 复用 → 原实例已退出」防护路径，必须判 false（防误杀）
         let sys = snapshot();
-        assert!(!pid_alive_matching(&sys, std::process::id(), &prof(TargetApp::Doubao)));
+        assert!(!pid_alive_matching(
+            &sys,
+            std::process::id(),
+            &prof(TargetApp::Doubao)
+        ));
     }
 
     #[test]
@@ -611,7 +651,11 @@ mod tests {
         let whitelist: &'static [&'static str] = Box::leak(vec![leaked].into_boxed_slice());
         let mut p = prof(TargetApp::Doubao);
         p.proc_names = whitelist;
-        assert!(!wait_gone_pids(&[std::process::id()], &p, Duration::from_millis(100)));
+        assert!(!wait_gone_pids(
+            &[std::process::id()],
+            &p,
+            Duration::from_millis(100)
+        ));
     }
 
     #[test]
@@ -625,6 +669,10 @@ mod tests {
         assert_eq!(steps.len(), 1, "空 alive 集合只应有一条 Skip 步骤");
         assert_eq!(steps[0].0, "stop");
         assert_eq!(steps[0].1, "skip");
-        assert!(steps[0].2.contains("已自行退出"), "实际消息: {}", steps[0].2);
+        assert!(
+            steps[0].2.contains("已自行退出"),
+            "实际消息: {}",
+            steps[0].2
+        );
     }
 }

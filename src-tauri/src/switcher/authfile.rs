@@ -36,8 +36,12 @@ pub(crate) fn wb_auth_dir() -> PathBuf {
         // 随进程 CWD 漂移的相对路径——改从 USERPROFILE 推导绝对路径兜底，
         // 两者皆缺失才保留相对路径作最后回退
         .or_else(|_| {
-            std::env::var("USERPROFILE")
-                .map(|u| PathBuf::from(u).join("AppData").join("Local").join(WB_AUTH_DIR_REL))
+            std::env::var("USERPROFILE").map(|u| {
+                PathBuf::from(u)
+                    .join("AppData")
+                    .join("Local")
+                    .join(WB_AUTH_DIR_REL)
+            })
         })
         .unwrap_or_else(|_| PathBuf::from(WB_AUTH_DIR_REL))
 }
@@ -78,7 +82,9 @@ fn slot_auth_name(sess: &Session) -> String {
 /// **调用点仅 backup_authfile 开头（PS 968）**——Restore 路径不等待（PS 1062 起
 /// 无此调用，保持一致勿在恢复侧新增，否则恢复多出最长 10s）。
 fn wait_auth_file_quiet(auth_file: &Path, sink: &dyn ProgressSink) {
-    let Ok(meta) = std::fs::metadata(auth_file) else { return };
+    let Ok(meta) = std::fs::metadata(auth_file) else {
+        return;
+    };
     let Ok(last) = meta.modified() else { return };
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -105,8 +111,7 @@ pub fn auth_file_uid(path: &Path) -> Option<String> {
         return None;
     }
     let raw = std::fs::read_to_string(path).ok()?;
-    let j: serde_json::Value =
-        serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    let j: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
     auth_file_uid_value(&j)
 }
 
@@ -115,7 +120,9 @@ fn auth_file_uid_value(j: &serde_json::Value) -> Option<String> {
     for v in [
         j.get("account").and_then(|a| a.get("uid")),
         j.get("uid"),
-        j.get("auth").and_then(|a| a.get("account")).and_then(|a| a.get("uid")),
+        j.get("auth")
+            .and_then(|a| a.get("account"))
+            .and_then(|a| a.get("uid")),
         j.get("auth").and_then(|a| a.get("uid")),
     ] {
         if let Some(v) = v {
@@ -163,17 +170,13 @@ pub(crate) fn read_slot_uid(dir: &Path, id: &str) -> Option<String> {
 /// 守卫误拦；skeleton primary.uid 随每次登录/切换重写，是更可信的 live 信号。
 pub(crate) fn live_login_uid(sess: &Session) -> Option<String> {
     if matches!(sess.prof.app_name, "CodeBuddy" | "CodeBuddy AI") {
-        sess.prof
-            .cb_global_storage_dir
-            .as_ref()
-            .and_then(|gs_dir| {
-                let raw =
-                    crate::fs_utils::read_json::<serde_json::Value>(&gs_dir.join("storage.json"));
-                crate::fs_utils::dig(&raw, &["genie.userId"])
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
+        sess.prof.cb_global_storage_dir.as_ref().and_then(|gs_dir| {
+            let raw = crate::fs_utils::read_json::<serde_json::Value>(&gs_dir.join("storage.json"));
+            crate::fs_utils::dig(&raw, &["genie.userId"])
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
     } else {
         skeleton_snapshot_uid(sess).or_else(|| auth_file_uid(&sess.auth_file))
     }
@@ -286,7 +289,11 @@ pub fn backup_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
             );
         }
         Err(e) => {
-            sink.step("backup", StepStatus::Error, &format!("auth 文件备份失败: {e}"));
+            sink.step(
+                "backup",
+                StepStatus::Error,
+                &format!("auth 文件备份失败: {e}"),
+            );
             return Err(super::thrown(sink, "auth 文件备份失败"));
         }
     }
@@ -315,7 +322,11 @@ pub fn backup_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
                     .unwrap_or_default();
                 user_dirs.sort();
                 for d in &user_dirs {
-                    let name = d.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let name = d
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
                     let target = dest.join("storage").join(&name);
                     let _ = std::fs::remove_dir_all(&target);
                     if copy::copy_snapshot_item(d, &target) {
@@ -372,7 +383,11 @@ pub fn backup_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
                 .unwrap_or_default();
             root_dirs.sort();
             for d in &root_dirs {
-                let name = d.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let name = d
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 let target = dest.join("root_user").join(&name);
                 let _ = std::fs::remove_dir_all(&target);
                 if copy::copy_snapshot_item(d, &target) {
@@ -453,9 +468,10 @@ pub fn backup_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
         "savedAt": crate::fs_utils::now_ts(),
         "savedAtMs": chrono::Utc::now().timestamp_millis(),
     });
-    if let Err(e) =
-        std::fs::write(dest.join("meta.json"), serde_json::to_string(&meta).unwrap_or_default())
-    {
+    if let Err(e) = std::fs::write(
+        dest.join("meta.json"),
+        serde_json::to_string(&meta).unwrap_or_default(),
+    ) {
         sink.step(
             "backup",
             StepStatus::Warn,
@@ -471,11 +487,7 @@ pub fn backup_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
 }
 
 /// 恢复（PS Restore-AuthFileProfile 1062-1145 对译）
-pub fn restore_authfile(
-    sess: &Session,
-    slot: &str,
-    sink: &dyn ProgressSink,
-) -> Result<(), String> {
+pub fn restore_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> Result<(), String> {
     let auth_dir = &sess.auth_dir;
     let auth_file = &sess.auth_file;
     let (src, _slot_label) = copy::resolve_slot(sess, slot, sink)?;
@@ -490,7 +502,10 @@ pub fn restore_authfile(
             StepStatus::Error,
             "快照缺少 auth 文件，疑似不完整快照，已中止恢复",
         );
-        return Err(super::thrown(sink, &format!("快照缺少 auth 文件（槽位 {slot}）")));
+        return Err(super::thrown(
+            sink,
+            &format!("快照缺少 auth 文件（槽位 {slot}）"),
+        ));
     }
     let mut restored = 0usize;
 
@@ -511,7 +526,11 @@ pub fn restore_authfile(
             let _ = std::fs::create_dir_all(&auth_dir);
             std::fs::copy(&auth_src, &auth_file)
         } {
-            sink.step("restore", StepStatus::Error, &format!("auth 文件恢复失败: {e}"));
+            sink.step(
+                "restore",
+                StepStatus::Error,
+                &format!("auth 文件恢复失败: {e}"),
+            );
             return Err(super::thrown(sink, "auth 文件恢复失败"));
         }
         // 回写权限收敛（审查 #7）：备份源文件权限不受本工具控制，恢复后的 live auth 同样不得外放
@@ -736,8 +755,12 @@ fn replace_identity_key(
         && creds.expires_at_ms.is_some()
         && matches!(
             lk.as_str(),
-            "expiresatms" | "expires_at_ms" | "accesstokenexpiresatms" | "expires_in_ms"
-                | "expiresat" | "expires_at"
+            "expiresatms"
+                | "expires_at_ms"
+                | "accesstokenexpiresatms"
+                | "expires_in_ms"
+                | "expiresat"
+                | "expires_at"
         )
     {
         *v = expires_value(Some(v), creds.expires_at_ms.unwrap_or_default());
@@ -854,14 +877,22 @@ pub fn synthesize_auth_snapshot(
     sink: &dyn ProgressSink,
 ) -> Option<String> {
     if creds.uid.is_empty() || creds.access_token.is_empty() {
-        sink.step("bootstrap", StepStatus::Warn, "凭证缺失（uid 或 access_token 为空），无法合成");
+        sink.step(
+            "bootstrap",
+            StepStatus::Warn,
+            "凭证缺失（uid 或 access_token 为空），无法合成",
+        );
         return None;
     }
     let dest = sess.prof.profiles_dir.join(slot);
     if dest.exists() {
         // 合成只发生在「该账号从无快照」场景；槽位已在 = 历史快照存在（可能污染），
         // 绝不覆盖，交由正常切换/守卫链路处理
-        sink.step("bootstrap", StepStatus::Warn, &format!("槽位 {slot} 已存在快照，跳过合成"));
+        sink.step(
+            "bootstrap",
+            StepStatus::Warn,
+            &format!("槽位 {slot} 已存在快照，跳过合成"),
+        );
         return None;
     }
     // 壳模板：live auth 文件优先（解析失败/非对象回退默认壳）
@@ -931,7 +962,11 @@ pub fn synthesize_auth_snapshot(
     let body = match serde_json::to_string(&shell) {
         Ok(s) => s,
         Err(e) => {
-            sink.step("bootstrap", StepStatus::Warn, &format!("合成快照序列化失败: {e}"));
+            sink.step(
+                "bootstrap",
+                StepStatus::Warn,
+                &format!("合成快照序列化失败: {e}"),
+            );
             return None;
         }
     };
@@ -947,7 +982,11 @@ pub fn synthesize_auth_snapshot(
             .map_err(|e| e.to_string())
         })
     {
-        sink.step("bootstrap", StepStatus::Warn, &format!("合成快照写入失败: {e}"));
+        sink.step(
+            "bootstrap",
+            StepStatus::Warn,
+            &format!("合成快照写入失败: {e}"),
+        );
         return None;
     }
     let meta = json!({
@@ -959,12 +998,17 @@ pub fn synthesize_auth_snapshot(
         "savedAtMs": chrono::Utc::now().timestamp_millis(),
         "bootstrap": true,
     });
-    if let Err(e) =
-        std::fs::write(dest.join("meta.json"), serde_json::to_string(&meta).unwrap_or_default())
-    {
+    if let Err(e) = std::fs::write(
+        dest.join("meta.json"),
+        serde_json::to_string(&meta).unwrap_or_default(),
+    ) {
         // meta 缺失不阻塞合成结果：confirm 期望 uid 回退会话暂存 bootstrap_uid
         //（与 meta 的 uid 同源），后续完整备份会重写 meta
-        sink.step("bootstrap", StepStatus::Warn, &format!("meta.json 写入失败: {e}"));
+        sink.step(
+            "bootstrap",
+            StepStatus::Warn,
+            &format!("meta.json 写入失败: {e}"),
+        );
     }
     sink.step(
         "bootstrap",
@@ -1054,18 +1098,16 @@ pub(crate) fn read_slot_snapshot_meta(
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return (None, None, None);
     };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    else {
         return (None, None, None);
     };
-    let saved_ms = v
-        .get("savedAtMs")
-        .and_then(|x| x.as_i64())
-        .or_else(|| {
-            v.get("savedAt")
-                .and_then(|x| x.as_str())
-                .and_then(crate::fs_utils::parse_ts_loose)
-                .map(|s| s * 1000)
-        });
+    let saved_ms = v.get("savedAtMs").and_then(|x| x.as_i64()).or_else(|| {
+        v.get("savedAt")
+            .and_then(|x| x.as_str())
+            .and_then(crate::fs_utils::parse_ts_loose)
+            .map(|s| s * 1000)
+    });
     (
         saved_ms,
         v.get("verifyFailedAtMs").and_then(|x| x.as_i64()),
@@ -1090,7 +1132,8 @@ fn mark_slot_key(profiles_dir: &std::path::Path, slot: &str, key: &str) {
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return;
     };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    else {
         return;
     };
     let Some(obj) = v.as_object_mut() else {
@@ -1120,8 +1163,7 @@ fn heal_slot_meta_uid(profiles_dir: &std::path::Path, slot: &str, uid: &str) {
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return;
     };
-    let Ok(mut v) =
-        serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
     else {
         return;
     };
@@ -1141,14 +1183,15 @@ pub(crate) fn clear_snapshot_verify_failed(profiles_dir: &std::path::Path, slot:
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return;
     };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+    else {
         return;
     };
     let Some(obj) = v.as_object_mut() else {
         return;
     };
-    let removed = obj.remove("verifyFailedAtMs").is_some()
-        | obj.remove("verifyTimeoutAtMs").is_some();
+    let removed =
+        obj.remove("verifyFailedAtMs").is_some() | obj.remove("verifyTimeoutAtMs").is_some();
     if removed {
         let _ = crate::fs_utils::write_text_atomic(&path, &v.to_string());
     }
@@ -1212,11 +1255,7 @@ fn snapshot_uid_of(j: &serde_json::Value) -> Option<String> {
 /// 登录快照字段取值（`primary` 优先，旧平铺键兜底）。
 /// `pub(crate)`：账号列表/环境检测（commands/workbuddy/accounts.rs）复用同一份解析，
 /// 避免两处各写一套键序而漂移。
-pub(crate) fn snapshot_field(
-    j: &serde_json::Value,
-    key: &str,
-    legacy: &[&str],
-) -> Option<String> {
+pub(crate) fn snapshot_field(j: &serde_json::Value, key: &str, legacy: &[&str]) -> Option<String> {
     j.get("primary")
         .and_then(|p| p.get(key))
         .and_then(serde_json::Value::as_str)
@@ -1256,7 +1295,12 @@ fn confirm_switch_inner(
     launched_at: std::time::SystemTime,
 ) -> VerifyResult {
     let auth_file = &sess.auth_file;
-    let snap_file = sess.prof.data_dir.join("storage").join("skeleton").join("account-snapshot.json");
+    let snap_file = sess
+        .prof
+        .data_dir
+        .join("storage")
+        .join("skeleton")
+        .join("account-snapshot.json");
     let meta_file = sess.prof.profiles_dir.join(slot).join("meta.json");
     // 期望 uid 回退链：CodeBuddy 系优先取**槽内** vscdb/storage.json 的 genie.userId
     //（恢复会把它原样拷进 live，是「恢复后应当登录谁」的权威答案；历史槽位 meta.uid
@@ -1267,7 +1311,12 @@ fn confirm_switch_inner(
     let mut expect_uid: Option<String> =
         if matches!(sess.prof.app_name, "CodeBuddy" | "CodeBuddy AI") {
             let raw = crate::fs_utils::read_json::<serde_json::Value>(
-                &sess.prof.profiles_dir.join(slot).join("vscdb").join("storage.json"),
+                &sess
+                    .prof
+                    .profiles_dir
+                    .join(slot)
+                    .join("vscdb")
+                    .join("storage.json"),
             );
             crate::fs_utils::dig(&raw, &["genie.userId"])
                 .and_then(|v| v.as_str())
@@ -1279,7 +1328,9 @@ fn confirm_switch_inner(
     if expect_uid.is_none() {
         expect_uid = std::fs::read_to_string(&meta_file)
             .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok())
+            .and_then(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok()
+            })
             .and_then(|m| m.get("uid").and_then(|v| v.as_str()).map(|s| s.to_string()));
     }
     if expect_uid.is_none() {
@@ -1295,7 +1346,9 @@ fn confirm_switch_inner(
     let check_auth = !matches!(sess.prof.app_name, "CodeBuddy" | "CodeBuddy AI");
 
     // F1-2 因果信号锚点：记录"恢复落盘后"的 auth 文件 mtime
-    let restore_mtime = std::fs::metadata(&auth_file).and_then(|m| m.modified()).ok();
+    let restore_mtime = std::fs::metadata(&auth_file)
+        .and_then(|m| m.modified())
+        .ok();
     // 信号③锚点（仅 CodeBuddy）：恢复落盘后的 vscdb mtime。仅在快照确实包含 vscdb
     // 登录真源（本次恢复覆盖了它）时启用——旧版快照（无 vscdb 槽）只恢复了 auth 文件，
     // 登录真源未变，客户端启动正常写 vscdb 也会翻动 mtime，贸然启用会假阳性确认。
@@ -1345,7 +1398,8 @@ fn confirm_switch_inner(
         // 日志跨启动累积（同一文件），启动初期尾部可能仍是上一次运行的内容，提前判
         // 有误报风险——WorkBuddy 仍由 `.logged-out` 标记（早判）+ 超时归因（晚判）覆盖。
         let check_dead_early = matches!(sess.prof.app_name, "CodeBuddy" | "CodeBuddy AI");
-        if check_dead_early && client_log_says_session_dead(&sess.prof.data_dir, Some(launched_at)) {
+        if check_dead_early && client_log_says_session_dead(&sess.prof.data_dir, Some(launched_at))
+        {
             sink.step(
                 "verify",
                 StepStatus::Warn,
@@ -1358,7 +1412,11 @@ fn confirm_switch_inner(
             return VerifyResult::Reverted;
         }
         // 信号②：共享 auth 文件 uid（仅 WorkBuddy；连续两次命中才确认）
-        let auth_uid = if check_auth { auth_file_uid(&auth_file) } else { None };
+        let auth_uid = if check_auth {
+            auth_file_uid(&auth_file)
+        } else {
+            None
+        };
         let mut auth_rewritten = true;
         if !has_snap_dir || check_auth {
             // 2026-10-30 实测修正：auth 文件就是我们刚复制进去的副本，uid 必然等于目标，
@@ -1405,9 +1463,7 @@ fn confirm_switch_inner(
             auth_hits = 0;
             // 只在「uid 确实与目标不同」时告警：uid 相同但客户端尚未重写文件属于
             // 等待期（信号①会先确认），此前无条件告警会打出「与目标不一致」的假消息
-            if check_auth
-                && auth_uid.as_deref().is_some_and(|u| u != expect_uid)
-                && !revert_warned
+            if check_auth && auth_uid.as_deref().is_some_and(|u| u != expect_uid) && !revert_warned
             {
                 revert_warned = true;
                 let short: String = auth_uid
@@ -1429,9 +1485,9 @@ fn confirm_switch_inner(
         // 信号①：skeleton 登录快照（数据目录存在才检查）
         if has_snap_dir && snap_file.exists() {
             if let Ok(raw) = std::fs::read_to_string(&snap_file) {
-                if let Ok(j) = serde_json::from_str::<serde_json::Value>(
-                    raw.trim_start_matches('\u{feff}'),
-                ) {
+                if let Ok(j) =
+                    serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}'))
+                {
                     if snapshot_uid_of(&j).as_deref() == Some(expect_uid.as_str()) {
                         return confirm_ok(sess, slot, &expect_uid, sink);
                     }
@@ -1519,12 +1575,18 @@ fn newest_log_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
         if depth > 4 {
             return;
         }
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out, depth + 1);
-            } else if p.extension().map(|x| x.eq_ignore_ascii_case("log")).unwrap_or(false) {
+            } else if p
+                .extension()
+                .map(|x| x.eq_ignore_ascii_case("log"))
+                .unwrap_or(false)
+            {
                 if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                     out.push((m, p));
                 }
@@ -1545,7 +1607,9 @@ fn launch_log_files(logs_root: &Path, not_before: Option<std::time::SystemTime>)
     let mut out: Vec<PathBuf> = Vec::new();
     let mut wb_best: Option<(std::time::SystemTime, PathBuf)> = None;
     let mut cb_best: Option<(std::time::SystemTime, PathBuf)> = None;
-    let Ok(entries) = std::fs::read_dir(logs_root) else { return out };
+    let Ok(entries) = std::fs::read_dir(logs_root) else {
+        return out;
+    };
     for e in entries.flatten() {
         let p = e.path();
         if !p.is_dir() {
@@ -1555,7 +1619,11 @@ fn launch_log_files(logs_root: &Path, not_before: Option<std::time::SystemTime>)
         let name = e.file_name().to_string_lossy().to_string();
         let is_cb_session = name.len() >= 9
             && name.contains('T')
-            && name.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false);
+            && name
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false);
         if is_cb_session {
             if let Ok(m) = std::fs::metadata(&p).and_then(|m| m.modified()) {
                 if fresh(m) && cb_best.as_ref().map(|(t, _)| m > *t).unwrap_or(true) {
@@ -1563,13 +1631,17 @@ fn launch_log_files(logs_root: &Path, not_before: Option<std::time::SystemTime>)
                 }
             }
         }
-        let Ok(files) = std::fs::read_dir(&p) else { continue };
+        let Ok(files) = std::fs::read_dir(&p) else {
+            continue;
+        };
         for f in files.flatten() {
             let fname = f.file_name().to_string_lossy().to_string();
             if !fname.starts_with("workbuddyMainThread") {
                 continue;
             }
-            let Ok(m) = f.metadata().and_then(|m| m.modified()) else { continue };
+            let Ok(m) = f.metadata().and_then(|m| m.modified()) else {
+                continue;
+            };
             if fresh(m) && wb_best.as_ref().map(|(t, _)| m > *t).unwrap_or(true) {
                 wb_best = Some((m, f.path()));
             }
@@ -1616,7 +1688,12 @@ pub(crate) fn client_log_says_session_dead(
 /// 槽位缺该文件时 live storage.json 是切换前旧账号残留，读到非目标 uid 只是
 /// 「客户端尚未回写」，判 Reverted 即假阳性。
 /// WorkBuddy 信号②本就是内容级校验，直接确认（零额外延迟）。
-fn confirm_ok(sess: &Session, slot: &str, expect_uid: &str, sink: &dyn ProgressSink) -> VerifyResult {
+fn confirm_ok(
+    sess: &Session,
+    slot: &str,
+    expect_uid: &str,
+    sink: &dyn ProgressSink,
+) -> VerifyResult {
     let result = confirm_ok_inner(sess, slot, expect_uid, sink);
     if result == VerifyResult::Ok {
         // **meta 自愈（2026-11-10 加固）**：确认成功 = live 身份已权威确认等于
@@ -1646,7 +1723,14 @@ fn confirm_ok_inner(
         sink.step("verify", StepStatus::Ok, "登录身份已确认为目标账号");
         return VerifyResult::Ok;
     };
-    if !sess.prof.profiles_dir.join(slot).join("vscdb").join("storage.json").exists() {
+    if !sess
+        .prof
+        .profiles_dir
+        .join(slot)
+        .join("vscdb")
+        .join("storage.json")
+        .exists()
+    {
         sink.step("verify", StepStatus::Ok, "登录身份已确认为目标账号");
         return VerifyResult::Ok;
     }
@@ -1870,7 +1954,11 @@ mod tests {
         // 槽位：meta.uid 被污染为 WorkBuddy 侧 uid，但槽内登录态本体身份正确
         let slot_dir = sess.prof.profiles_dir.join("100");
         std::fs::create_dir_all(slot_dir.join("vscdb")).unwrap();
-        std::fs::write(slot_dir.join("meta.json"), r#"{"uid":"uid-polluted","savedAt":"2026-11-10 10:00:00"}"#).unwrap();
+        std::fs::write(
+            slot_dir.join("meta.json"),
+            r#"{"uid":"uid-polluted","savedAt":"2026-11-10 10:00:00"}"#,
+        )
+        .unwrap();
         std::fs::write(
             slot_dir.join("vscdb").join("storage.json"),
             r#"{"genie.userId":"uid-live"}"#,
@@ -1895,7 +1983,10 @@ mod tests {
         .unwrap();
         backup_authfile(&sess, "200", &sink).expect("身份不符应跳过并返回 Ok");
         let meta2 = std::fs::read_to_string(slot2_dir.join("meta.json")).unwrap();
-        assert!(meta2.contains("uid-x"), "内容身份不一致时 meta 不得被改写：{meta2}");
+        assert!(
+            meta2.contains("uid-x"),
+            "内容身份不一致时 meta 不得被改写：{meta2}"
+        );
         let _ = std::fs::remove_dir_all(&sess.data_dir);
     }
 
@@ -1910,7 +2001,10 @@ mod tests {
 
         // meta 缺失 → 不创建
         heal_slot_meta_uid(&sess.prof.profiles_dir, "100", "uid-t");
-        assert!(!slot_dir.join("meta.json").exists(), "meta 缺失时不得凭空创建");
+        assert!(
+            !slot_dir.join("meta.json").exists(),
+            "meta 缺失时不得凭空创建"
+        );
 
         // 污染 → 重写 uid 且保留其他字段
         std::fs::write(
@@ -1919,20 +2013,18 @@ mod tests {
         )
         .unwrap();
         heal_slot_meta_uid(&sess.prof.profiles_dir, "100", "uid-t");
-        let v: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(slot_dir.join("meta.json")).unwrap(),
-        )
-        .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(slot_dir.join("meta.json")).unwrap())
+                .unwrap();
         assert_eq!(v["uid"], "uid-t");
         assert_eq!(v["savedAt"], "2026-11-10 10:00:00", "其余字段必须保留");
         assert_eq!(v["savedAtMs"], 1);
 
         // 已一致 → 内容不变（重写无意义）
         heal_slot_meta_uid(&sess.prof.profiles_dir, "100", "uid-t");
-        let v2: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(slot_dir.join("meta.json")).unwrap(),
-        )
-        .unwrap();
+        let v2: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(slot_dir.join("meta.json")).unwrap())
+                .unwrap();
         assert_eq!(v2, v, "uid 已一致时不得改写");
         let _ = std::fs::remove_dir_all(&sess.data_dir);
     }
@@ -1956,8 +2048,14 @@ mod tests {
         let result = confirm_ok(&sess, "100", "uid-target", &sink);
         assert!(matches!(result, VerifyResult::Ok));
         let meta = std::fs::read_to_string(slot_dir.join("meta.json")).unwrap();
-        assert!(meta.contains("\"uid\":\"uid-target\""), "确认成功应修正 meta.uid：{meta}");
-        assert!(meta.contains("2026-11-10 10:00:00"), "其余字段必须保留：{meta}");
+        assert!(
+            meta.contains("\"uid\":\"uid-target\""),
+            "确认成功应修正 meta.uid：{meta}"
+        );
+        assert!(
+            meta.contains("2026-11-10 10:00:00"),
+            "其余字段必须保留：{meta}"
+        );
 
         // expect_uid == 槽名（兜底链走到底）→ 不是真实身份，不得写 meta
         let r2 = confirm_ok(&sess, "100", "100", &sink);
@@ -2029,8 +2127,15 @@ mod tests {
         std::fs::create_dir_all(&sess.auth_dir).unwrap();
         std::fs::write(&sess.auth_file, r#"{"uid":"100"}"#).unwrap();
         std::fs::create_dir_all(sess.prof.data_dir.join("storage").join("user-100")).unwrap();
-        std::fs::write(sess.prof.data_dir.join("storage").join("user-100").join("kv"), "v")
-            .unwrap();
+        std::fs::write(
+            sess.prof
+                .data_dir
+                .join("storage")
+                .join("user-100")
+                .join("kv"),
+            "v",
+        )
+        .unwrap();
 
         backup_authfile(&sess, "100", &sink).unwrap();
         let slot = sess.prof.profiles_dir.join("100");
@@ -2095,7 +2200,12 @@ mod tests {
             synthesize_auth_snapshot(&sess, slot, &test_creds(), &sink).as_deref(),
             Some("new-uid")
         );
-        let f = sess.prof.profiles_dir.join(slot).join("auth").join(WB_AUTH_FILE_NAME);
+        let f = sess
+            .prof
+            .profiles_dir
+            .join(slot)
+            .join("auth")
+            .join(WB_AUTH_FILE_NAME);
         let j: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(j["account"]["uid"], "new-uid");
@@ -2132,7 +2242,12 @@ mod tests {
             synthesize_auth_snapshot(&sess, slot, &test_creds(), &sink).as_deref(),
             Some("new-uid")
         );
-        let f = sess.prof.profiles_dir.join(slot).join("auth").join(WB_AUTH_FILE_NAME);
+        let f = sess
+            .prof
+            .profiles_dir
+            .join(slot)
+            .join("auth")
+            .join(WB_AUTH_FILE_NAME);
         assert_eq!(auth_file_uid(&f).as_deref(), Some("new-uid"));
         let j: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
@@ -2157,10 +2272,19 @@ mod tests {
         std::fs::create_dir_all(&slot_dir).unwrap();
         std::fs::write(slot_dir.join("keep.txt"), "origin").unwrap();
         assert!(synthesize_auth_snapshot(&sess, "wb-xyz", &test_creds(), &sink).is_none());
-        assert_eq!(std::fs::read_to_string(slot_dir.join("keep.txt")).unwrap(), "origin");
-        let no_uid = Creds { uid: String::new(), ..test_creds() };
+        assert_eq!(
+            std::fs::read_to_string(slot_dir.join("keep.txt")).unwrap(),
+            "origin"
+        );
+        let no_uid = Creds {
+            uid: String::new(),
+            ..test_creds()
+        };
         assert!(synthesize_auth_snapshot(&sess, "wb-new", &no_uid, &sink).is_none());
-        let no_tok = Creds { access_token: String::new(), ..test_creds() };
+        let no_tok = Creds {
+            access_token: String::new(),
+            ..test_creds()
+        };
         assert!(synthesize_auth_snapshot(&sess, "wb-new", &no_tok, &sink).is_none());
         assert!(!sess.prof.profiles_dir.join("wb-new").exists());
         let _ = std::fs::remove_dir_all(&sess.data_dir);
@@ -2186,7 +2310,10 @@ mod tests {
             "primary.uid 必须能读到（本次修复的核心）"
         );
         // 旧平铺结构保持兼容
-        assert_eq!(snapshot_uid_of(&serde_json::json!({"uid": "u1"})).as_deref(), Some("u1"));
+        assert_eq!(
+            snapshot_uid_of(&serde_json::json!({"uid": "u1"})).as_deref(),
+            Some("u1")
+        );
         assert_eq!(
             snapshot_uid_of(&serde_json::json!({"account": {"uid": "u2"}})).as_deref(),
             Some("u2")
@@ -2196,7 +2323,10 @@ mod tests {
             Some("u3")
         );
         // 空串 / 缺失不得产生假命中
-        assert_eq!(snapshot_uid_of(&serde_json::json!({"primary": {"uid": ""}})), None);
+        assert_eq!(
+            snapshot_uid_of(&serde_json::json!({"primary": {"uid": ""}})),
+            None
+        );
         assert_eq!(snapshot_uid_of(&serde_json::json!({})), None);
     }
 
@@ -2222,7 +2352,10 @@ mod tests {
         let _guard = test_io_lock();
         let dir = tmp_log_dir("cb-dead");
         let sess = dir.join("logs").join("20261030T042344");
-        let ext = sess.join("window1").join("exthost").join("Tencent-Cloud.coding-copilot");
+        let ext = sess
+            .join("window1")
+            .join("exthost")
+            .join("Tencent-Cloud.coding-copilot");
         std::fs::create_dir_all(&ext).unwrap();
         std::fs::write(
             sess.join("main.log"),
@@ -2240,7 +2373,10 @@ mod tests {
              2026-10-30 04:23:48.925 [AuthenticationManager] session expired logout triggered\n",
         )
         .unwrap();
-        assert!(client_log_says_session_dead(&dir, None), "401 刷新失败 + 主动登出 = 会话已死");
+        assert!(
+            client_log_says_session_dead(&dir, None),
+            "401 刷新失败 + 主动登出 = 会话已死"
+        );
         // 启动锚点晚于日志写入 → 属于上一次运行的残留，不判死
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         assert!(!client_log_says_session_dead(&dir, Some(later)));
@@ -2286,7 +2422,11 @@ mod tests {
         let slot = "wb-target";
         let slot_dir = sess.prof.profiles_dir.join(slot);
         std::fs::create_dir_all(&slot_dir).unwrap();
-        std::fs::write(slot_dir.join("meta.json"), format!(r#"{{"uid":"{target}"}}"#)).unwrap();
+        std::fs::write(
+            slot_dir.join("meta.json"),
+            format!(r#"{{"uid":"{target}"}}"#),
+        )
+        .unwrap();
         // 恢复落盘的 auth 文件（uid 已是目标；客户端不会再写它 → mtime 不变）
         std::fs::create_dir_all(&sess.auth_dir).unwrap();
         std::fs::write(

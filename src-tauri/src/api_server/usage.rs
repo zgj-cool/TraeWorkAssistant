@@ -9,7 +9,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-
 /// 用量数据文件名（位于 data/ 目录）
 /// 历史数据保留天数（超出部分启动时裁剪）
 pub const RETENTION_DAYS: i64 = 90;
@@ -225,7 +224,13 @@ impl DayStats {
     /// 任一值缺失（上游未下发 usage）则不入账——与「上游未下发 usage 不得伪造」口径一致；
     /// 负值防御性截断为 0；有值时按模型/账号累加（T2.4 模型粒度排行 + 总览逐账号明细数据源）。
     /// 截断后为 0 的值不入模型/账号榜（负值防御 + 上游真实 0 消耗都不产生 0 值假条目）。
-    pub fn record_credits(&mut self, uid: &str, model: &str, credits: Option<f64>, original: Option<f64>) {
+    pub fn record_credits(
+        &mut self,
+        uid: &str,
+        model: &str,
+        credits: Option<f64>,
+        original: Option<f64>,
+    ) {
         let model_key = bucket_key(model);
         if let Some(c) = credits {
             let c = c.max(0.0);
@@ -326,8 +331,16 @@ impl UsageFile {
         completion_tokens: u64,
     ) {
         self.record_ttfb(
-            is_wb, model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, None,
+            is_wb,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            None,
         );
     }
 
@@ -347,9 +360,20 @@ impl UsageFile {
         ttfb_ms: Option<u64>,
     ) {
         self.record_in_ttfb(
-            if is_wb { UsageBucket::Wb } else { UsageBucket::Trae },
-            model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, ttfb_ms,
+            if is_wb {
+                UsageBucket::Wb
+            } else {
+                UsageBucket::Trae
+            },
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            ttfb_ms,
         );
     }
 
@@ -368,8 +392,16 @@ impl UsageFile {
         completion_tokens: u64,
     ) {
         self.record_in_ttfb(
-            bucket, model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, None,
+            bucket,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            None,
         );
     }
 
@@ -388,7 +420,19 @@ impl UsageFile {
         completion_tokens: u64,
         ttfb_ms: Option<u64>,
     ) {
-        self.record_in_ttfb_on(bucket, &today_key(), model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens, completion_tokens, ttfb_ms);
+        self.record_in_ttfb_on(
+            bucket,
+            &today_key(),
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            ttfb_ms,
+        );
     }
 
     /// 指定日期入账版（审查修复清单 v1.4.9 G3）：`day` 由调用方取定——
@@ -411,8 +455,15 @@ impl UsageFile {
     ) {
         let day = self.bucket_mut(bucket).entry(day.to_string()).or_default();
         day.record(
-            model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, ttfb_ms,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            ttfb_ms,
         );
     }
 
@@ -449,7 +500,13 @@ impl UsageFile {
     pub fn trim(&mut self, keep_days: i64) {
         let cutoff = chrono::Local::now().date_naive() - chrono::Duration::days(keep_days);
         let cutoff_str = cutoff.format("%Y-%m-%d").to_string();
-        for bucket in [&mut self.days, &mut self.wb_days, &mut self.custom_days, &mut self.qoder_days, &mut self.buddy_ai_days] {
+        for bucket in [
+            &mut self.days,
+            &mut self.wb_days,
+            &mut self.custom_days,
+            &mut self.qoder_days,
+            &mut self.buddy_ai_days,
+        ] {
             bucket.retain(|d, _| d.as_str() >= cutoff_str.as_str());
         }
     }
@@ -469,8 +526,8 @@ impl UsageFile {
         // 窗口含今日：days=7 → 今日与此前 6 个日历天（字符串比较口径对齐 trim）
         let cutoff = (chrono::Local::now().date_naive()
             - chrono::Duration::days(days.saturating_sub(1) as i64))
-            .format("%Y-%m-%d")
-            .to_string();
+        .format("%Y-%m-%d")
+        .to_string();
         let mut sorted: Vec<(&String, &DayStats)> = b
             .iter()
             .filter(|(d, _)| d.as_str() >= cutoff.as_str())
@@ -683,21 +740,13 @@ impl UsageDayView {
             });
         }
         models.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.name.cmp(&b.name)));
-        let mut accounts: Vec<CounterView> =
-            d.accounts
-                .iter()
-                .map(|(k, c)| {
-                    view(
-                        k,
-                        c,
-                        d.account_credits.get(k).copied().unwrap_or(0.0),
-                        0.0,
-                    )
-                })
-                .collect();
+        let mut accounts: Vec<CounterView> = d
+            .accounts
+            .iter()
+            .map(|(k, c)| view(k, c, d.account_credits.get(k).copied().unwrap_or(0.0), 0.0))
+            .collect();
         accounts.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.name.cmp(&b.name)));
-        let mut keys: Vec<CounterView> =
-            d.keys.iter().map(|(k, c)| view(k, c, 0.0, 0.0)).collect();
+        let mut keys: Vec<CounterView> = d.keys.iter().map(|(k, c)| view(k, c, 0.0, 0.0)).collect();
         keys.sort_by(|a, b| b.requests.cmp(&a.requests).then(a.name.cmp(&b.name)));
         let mut key_tokens: Vec<KeyTokenView> = d
             .key_tokens
@@ -787,7 +836,11 @@ pub fn query_recent(data_dir: &Path, days: u32, is_wb: bool) -> Vec<UsageDayView
     query_recent_in(
         data_dir,
         days,
-        if is_wb { UsageBucket::Wb } else { UsageBucket::Trae },
+        if is_wb {
+            UsageBucket::Wb
+        } else {
+            UsageBucket::Trae
+        },
     )
 }
 
@@ -858,8 +911,14 @@ mod tests {
         // 未取到号的失败行（"none"）即使有测量值也不进账号榜
         f.record_credits_qoder("none", "m2", &day, Some(7.0), None);
         let d = f.qoder_days.get(&day).expect("当日统计应存在");
-        assert!((d.credits - 15.0).abs() < 1e-9, "credits 日合计 = 2.5+1.5+4.0+7.0");
-        assert!((d.original_credits - 8.0).abs() < 1e-9, "original_credits = 3.0+5.0（None/负值不入账）");
+        assert!(
+            (d.credits - 15.0).abs() < 1e-9,
+            "credits 日合计 = 2.5+1.5+4.0+7.0"
+        );
+        assert!(
+            (d.original_credits - 8.0).abs() < 1e-9,
+            "original_credits = 3.0+5.0（None/负值不入账）"
+        );
         assert!((d.model_credits.get("m1").copied().unwrap_or(0.0) - 4.0).abs() < 1e-9);
         assert!((d.model_credits.get("m2").copied().unwrap_or(0.0) - 11.0).abs() < 1e-9);
         // 逐账号积分：u1=4.0、u2=4.0（负值截断后 0 不入榜）、"none" 被排除
@@ -871,10 +930,21 @@ mod tests {
         assert!((d.model_original_credits.get("m2").copied().unwrap_or(0.0) - 5.0).abs() < 1e-9);
         // 视图层：models[].credits / original_credits 透出模型粒度双口径
         let v = UsageDayView::from_day(&day, d);
-        let m1 = v.models.iter().find(|m| m.name == "m1").expect("m1 应在视图");
+        let m1 = v
+            .models
+            .iter()
+            .find(|m| m.name == "m1")
+            .expect("m1 应在视图");
         assert!((m1.credits - 4.0).abs() < 1e-9);
-        assert!((m1.original_credits - 3.0).abs() < 1e-9, "折前原价同模型透出");
-        let m2 = v.models.iter().find(|m| m.name == "m2").expect("m2 应在视图");
+        assert!(
+            (m1.original_credits - 3.0).abs() < 1e-9,
+            "折前原价同模型透出"
+        );
+        let m2 = v
+            .models
+            .iter()
+            .find(|m| m.name == "m2")
+            .expect("m2 应在视图");
         // 4.0（u2）+ 7.0（"none" 行的测量值仍计入模型/总计，仅不进账号榜）
         assert!((m2.credits - 11.0).abs() < 1e-9);
         assert!((m2.original_credits - 5.0).abs() < 1e-9);
@@ -956,7 +1026,15 @@ mod tests {
         f.record(false, "glm-5.3", "u1", "k", true, true, 100, 10, 20);
         f.record(true, "hy4", "wb-1", "k", true, true, 90, 7, 8);
         f.record_in(
-            UsageBucket::Custom, "my-model", "custom", "k", true, true, 80, 5, 6,
+            UsageBucket::Custom,
+            "my-model",
+            "custom",
+            "k",
+            true,
+            true,
+            80,
+            5,
+            6,
         );
         let today = today_key();
         // 三桶各记各的：custom 请求不串入 Trae/WB 桶
@@ -1054,9 +1132,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("twa_usage_prune_{}", std::process::id()));
         let _ = std::fs::create_dir_all(dir.join("data"));
         // 种一条 91 天前的旧行 + 当日行
-        let old_day = (chrono::Local::now().date_naive() - chrono::Duration::days(RETENTION_DAYS + 1))
-            .format("%Y-%m-%d")
-            .to_string();
+        let old_day = (chrono::Local::now().date_naive()
+            - chrono::Duration::days(RETENTION_DAYS + 1))
+        .format("%Y-%m-%d")
+        .to_string();
         let today = today_key();
         save_day(&dir, UsageBucket::Trae, &old_day, &DayStats::default());
         save_day(&dir, UsageBucket::Trae, &today, &DayStats::default());

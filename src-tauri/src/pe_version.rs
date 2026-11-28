@@ -38,7 +38,10 @@ mod win {
 
     /// UTF-16 编码 + 结尾 NUL（Win32 宽字符 API 入参）
     fn wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     /// 载入版本资源原始字节块；文件无版本资源 / 读取失败返回 None
@@ -136,7 +139,12 @@ mod win {
     /// 子块名语言 ID 在前：`\StringFileInfo\{lang:04x}{cp:04x}\{key}`
     pub(super) fn string_file_info(block: &[u8], key: &str) -> Option<String> {
         for t in translations(block) {
-            let sub = format!("\\StringFileInfo\\{:04x}{:04x}\\{}", t & 0xFFFF, t >> 16, key);
+            let sub = format!(
+                "\\StringFileInfo\\{:04x}{:04x}\\{}",
+                t & 0xFFFF,
+                t >> 16,
+                key
+            );
             if let Some(v) = query_string(block, &sub) {
                 return Some(v);
             }
@@ -151,14 +159,25 @@ mod win {
             return None;
         }
         let dword = |i: usize| {
-            u32::from_le_bytes([block[off + i], block[off + i + 1], block[off + i + 2], block[off + i + 3]])
+            u32::from_le_bytes([
+                block[off + i],
+                block[off + i + 1],
+                block[off + i + 2],
+                block[off + i + 3],
+            ])
         };
         if dword(0) != 0xFEEF_04BD {
             return None;
         }
         let ms = dword(8);
         let ls = dword(12);
-        Some(format!("{}.{}.{}.{}", ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF))
+        Some(format!(
+            "{}.{}.{}.{}",
+            ms >> 16,
+            ms & 0xFFFF,
+            ls >> 16,
+            ls & 0xFFFF
+        ))
     }
 
     /// 见模块级文档：产品版本 → 文件版本 → 固定信息版本
@@ -183,7 +202,10 @@ mod tests {
         std::fs::write(&f, b"plain text, not a PE").unwrap();
         assert_eq!(product_or_file_version(&f.to_string_lossy()), None);
         // 路径不存在同样返回 None（找不到文件 / 不是 PE 的语义一致）
-        assert_eq!(product_or_file_version(&dir.join("missing.exe").to_string_lossy()), None);
+        assert_eq!(
+            product_or_file_version(&dir.join("missing.exe").to_string_lossy()),
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -192,7 +214,9 @@ mod tests {
     #[test]
     fn 系统exe可读到版本() {
         let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        let exe = std::path::Path::new(&sysroot).join("System32").join("notepad.exe");
+        let exe = std::path::Path::new(&sysroot)
+            .join("System32")
+            .join("notepad.exe");
         if !exe.is_file() {
             return; // 环境缺该文件时跳过（不引入环境依赖）
         }

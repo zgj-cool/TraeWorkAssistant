@@ -141,7 +141,9 @@ mod tests {
         std::fs::create_dir_all(dir.join("data")).unwrap();
         if let Some(v) = app_settings {
             // SQLite 化（P2）：旧字段来源 = kv `app_settings`
-            crate::store::db(&dir).kv_set_raw("app_settings", &v.to_string()).unwrap();
+            crate::store::db(&dir)
+                .kv_set_raw("app_settings", &v.to_string())
+                .unwrap();
         }
         Fixture { dir }
     }
@@ -149,19 +151,25 @@ mod tests {
     /// 缺失迁移：app_settings 旧字段 → kv `api_gateway_settings`；旧键保留不删
     #[test]
     fn t01_migrates_from_app_settings_once() {
-        let f = fixture(Some(json!({"api_port": 9000, "api_default_model": "glm-5.3"})));
+        let f = fixture(Some(
+            json!({"api_port": 9000, "api_default_model": "glm-5.3"}),
+        ));
         let s = load(&f.dir);
         assert_eq!(s.port, 9000);
         assert_eq!(s.default_model, "glm-5.3");
         // 迁移即落盘（kv）
-        assert!(crate::store::db(&f.dir).kv_get_raw("api_gateway_settings").is_some());
+        assert!(crate::store::db(&f.dir)
+            .kv_get_raw("api_gateway_settings")
+            .is_some());
         // 旧字段保留不删
         let legacy = crate::store::db(&f.dir).kv_get_raw("app_settings").unwrap();
         assert!(legacy.contains("9000"));
         // 二次读取走新键（且改旧键不再生效）
         let mut legacy: serde_json::Value = serde_json::from_str(&legacy).unwrap();
         legacy["api_port"] = json!(7777);
-        crate::store::db(&f.dir).kv_set_raw("app_settings", &legacy.to_string()).unwrap();
+        crate::store::db(&f.dir)
+            .kv_set_raw("app_settings", &legacy.to_string())
+            .unwrap();
         assert_eq!(load(&f.dir).port, 9000);
     }
 
@@ -172,7 +180,9 @@ mod tests {
         let s = load(&f.dir);
         assert_eq!(s.port, 7864);
         assert_eq!(s.default_model, "deepseek-v4-flash");
-        assert!(crate::store::db(&f.dir).kv_get_raw("api_gateway_settings").is_some());
+        assert!(crate::store::db(&f.dir)
+            .kv_get_raw("api_gateway_settings")
+            .is_some());
     }
 
     /// 已有配置 → 直接读 kv；save 往返 + updated_at

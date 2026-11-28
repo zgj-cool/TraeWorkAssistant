@@ -33,7 +33,9 @@ impl Drop for OAuthGuard {
 /// 层，& / % 等保留字无需转义）
 #[cfg(windows)]
 fn open_in_browser(url: &str) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(['"', '\'', ' ']) {
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.contains(['"', '\'', ' '])
+    {
         return Err(format!("拒绝打开非法 URL：{url}"));
     }
     let url_wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
@@ -52,7 +54,10 @@ fn open_in_browser(url: &str) -> Result<(), String> {
     if result as usize > 32 {
         Ok(())
     } else {
-        Err(format!("打开浏览器失败（ShellExecuteW 错误码 {}）", result as usize))
+        Err(format!(
+            "打开浏览器失败（ShellExecuteW 错误码 {}）",
+            result as usize
+        ))
     }
 }
 
@@ -92,7 +97,11 @@ fn emit_done(app: &AppHandle, data_dir: &Path, ok: bool, id: &str, nickname: &st
 /// 验证可用）。官方常量被 Qoder 轮换导致授权页「参数无效」时，前端在授权超时后
 /// 自动改用本模式重试。
 #[tauri::command(async)]
-pub fn qoder_oauth_login(app: AppHandle, state: State<AppState>, compat: Option<bool>) -> Result<(), String> {
+pub fn qoder_oauth_login(
+    app: AppHandle,
+    state: State<AppState>,
+    compat: Option<bool>,
+) -> Result<(), String> {
     if OAUTH_RUNNING.swap(true, Ordering::SeqCst) {
         return Err("已有 OAuth 登录在执行中，请等待完成".into());
     }
@@ -108,11 +117,23 @@ pub fn qoder_oauth_login(app: AppHandle, state: State<AppState>, compat: Option<
     if let Err(e) = open_in_browser(&auth_url) {
         // 打开失败必须发终态事件（issue #153 修复 4）：仅复位 OAUTH_RUNNING 时
         // 前端 oauthRunning 弹窗永挂（对齐 emit_done 注释里 issue #44 约定）
-        emit_done(&app, &state.data_dir, false, "", "", &format!("打开登录页失败: {e}"));
+        emit_done(
+            &app,
+            &state.data_dir,
+            false,
+            "",
+            "",
+            &format!("打开登录页失败: {e}"),
+        );
         OAUTH_RUNNING.store(false, Ordering::SeqCst);
         return Err(e);
     }
-    emit_progress(&app, "browser", "请在浏览器中完成 Qoder 账号授权（登录并确认）", Some(&auth_url));
+    emit_progress(
+        &app,
+        "browser",
+        "请在浏览器中完成 Qoder 账号授权（登录并确认）",
+        Some(&auth_url),
+    );
 
     let app2 = app.clone();
     let state2 = state.inner().clone();
@@ -243,7 +264,9 @@ fn import_device_creds(
         ..Default::default()
     };
     let (info_uid, nickname) = qoder_common::fetch_userinfo(&agent, &probe);
-    let tier = qoder_common::fetch_plan(&agent, &probe).0.unwrap_or_default();
+    let tier = qoder_common::fetch_plan(&agent, &probe)
+        .0
+        .unwrap_or_default();
     let uid = match info_uid.filter(|u| !u.is_empty()) {
         Some(u) => u,
         None => uid.to_string(),

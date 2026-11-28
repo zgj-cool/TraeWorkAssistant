@@ -90,7 +90,9 @@ fn is_asym_wrapper(obj: &serde_json::Map<String, Value>) -> bool {
 
 /// 值是否为任意 `$wbEncrypted` 包裹（供报错分支识别，区别于「结构变更」）
 pub fn is_encrypted_wrapper(v: &Value) -> bool {
-    v.as_object().map(|o| is_standard_wrapper(o) || is_asym_wrapper(o)).unwrap_or(false)
+    v.as_object()
+        .map(|o| is_standard_wrapper(o) || is_asym_wrapper(o))
+        .unwrap_or(false)
 }
 
 // ── AAD 构造（sym-v1 整段值上下文，逐字节对齐 buildAuthenticatedContextAad）──
@@ -153,29 +155,53 @@ fn parse_envelope(envelope_b64: &str) -> Result<FieldEnvelope, String> {
     let raw = b64_decode(envelope_b64)?;
     let v: Value = serde_json::from_slice(&raw).map_err(|e| format!("信封非合法 JSON: {e}"))?;
     let obj = v.as_object().ok_or("信封 JSON 非对象")?;
-    let suite = obj.get("suite").and_then(Value::as_i64).ok_or("信封缺 suite")?;
+    let suite = obj
+        .get("suite")
+        .and_then(Value::as_i64)
+        .ok_or("信封缺 suite")?;
     if suite != SUITE_AES_256_GCM_V1 {
         return Err(format!("不支持的加密套件 suite={suite}"));
     }
-    let key_id = obj.get("keyId").and_then(Value::as_str).ok_or("信封缺 keyId")?;
+    let key_id = obj
+        .get("keyId")
+        .and_then(Value::as_str)
+        .ok_or("信封缺 keyId")?;
     if key_id.len() != KEY_ID_LEN || !key_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("keyId 形态非法（预期 {KEY_ID_LEN} 位十六进制）"));
     }
-    let nonce = b64_decode(obj.get("nonce").and_then(Value::as_str).ok_or("信封缺 nonce")?)?;
+    let nonce = b64_decode(
+        obj.get("nonce")
+            .and_then(Value::as_str)
+            .ok_or("信封缺 nonce")?,
+    )?;
     if nonce.len() != NONCE_LEN {
         return Err(format!("nonce 长度 {0} 非 {NONCE_LEN} 字节", nonce.len()));
     }
-    let auth_tag =
-        b64_decode(obj.get("authTag").and_then(Value::as_str).ok_or("信封缺 authTag")?)?;
+    let auth_tag = b64_decode(
+        obj.get("authTag")
+            .and_then(Value::as_str)
+            .ok_or("信封缺 authTag")?,
+    )?;
     if auth_tag.len() != TAG_LEN {
-        return Err(format!("authTag 长度 {0} 非 {TAG_LEN} 字节", auth_tag.len()));
+        return Err(format!(
+            "authTag 长度 {0} 非 {TAG_LEN} 字节",
+            auth_tag.len()
+        ));
     }
-    let ciphertext =
-        b64_decode(obj.get("ciphertext").and_then(Value::as_str).ok_or("信封缺 ciphertext")?)?;
+    let ciphertext = b64_decode(
+        obj.get("ciphertext")
+            .and_then(Value::as_str)
+            .ok_or("信封缺 ciphertext")?,
+    )?;
     if ciphertext.is_empty() {
         return Err("ciphertext 为空".into());
     }
-    Ok(FieldEnvelope { key_id: key_id.to_ascii_lowercase(), nonce, auth_tag, ciphertext })
+    Ok(FieldEnvelope {
+        key_id: key_id.to_ascii_lowercase(),
+        nonce,
+        auth_tag,
+        ciphertext,
+    })
 }
 
 // ── 解密 ────────────────────────────────────────────────────────────────────
@@ -190,7 +216,10 @@ fn derive_key_id(key: &[u8]) -> String {
 fn open_envelope(key: &[u8], env: &FieldEnvelope) -> Result<Value, String> {
     let actual = derive_key_id(key);
     if actual != env.key_id {
-        return Err(format!("密钥不匹配（信封 keyId={}，密钥派生 {}）", env.key_id, actual));
+        return Err(format!(
+            "密钥不匹配（信封 keyId={}，密钥派生 {}）",
+            env.key_id, actual
+        ));
     }
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| format!("AES 初始化失败: {e}"))?;
     let mut sealed = env.ciphertext.clone();
@@ -199,7 +228,10 @@ fn open_envelope(key: &[u8], env: &FieldEnvelope) -> Result<Value, String> {
     let plain = cipher
         .decrypt(
             Nonce::from_slice(&env.nonce),
-            Payload { msg: &sealed, aad: &aad },
+            Payload {
+                msg: &sealed,
+                aad: &aad,
+            },
         )
         .map_err(|_| "GCM 认证失败（密钥错误或载荷被篡改）".to_string())?;
     let s = String::from_utf8(plain).map_err(|_| "明文非合法 UTF-8".to_string())?;
@@ -231,8 +263,8 @@ const DEFAULT_BINDING_NAME: &str = "electron_browser_workbuddy_storage";
 /// `} | Node.js vX`）。必须以 .cjs/.mjs 落盘——上层 package.json 带 "type":"module"
 /// 时 .js 会被按 ESM 解析（require 未定义、顶层行为漂移）。
 fn build_probe_script(esm: bool, names: &[String]) -> String {
-    let names_json = serde_json::to_string(names)
-        .unwrap_or_else(|_| format!("[\"{DEFAULT_BINDING_NAME}\"]"));
+    let names_json =
+        serde_json::to_string(names).unwrap_or_else(|_| format!("[\"{DEFAULT_BINDING_NAME}\"]"));
     let body = r#"function w(s){try{fs.writeSync(1,s)}catch(e){}}
 const names=%NAMES%;
 const meta={v:1,node:process.versions.node,electron:process.versions.electron||null,linked:typeof process._linkedBinding,cands:[]};
@@ -353,7 +385,10 @@ fn registry_family_exes() -> Vec<PathBuf> {
     let uninstall_sub = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
     let mut found: Vec<PathBuf> = Vec::new();
     for root in [CURRENT_USER, LOCAL_MACHINE] {
-        for view in [uninstall_sub, "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"] {
+        for view in [
+            uninstall_sub,
+            "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        ] {
             let Ok(uninstall) = root.open(view) else {
                 continue;
             };
@@ -562,7 +597,9 @@ fn run_probe_script(exe: &std::path::Path, script: &std::path::Path) -> Result<S
     // stdout 严格（缺数据无法判定魔数，报错）；stderr 仅供诊断，尽力而为
     let stdout = out_rx
         .recv_timeout(std::time::Duration::from_secs(3))
-        .map_err(|_| "探针 stdout 收集超时（孙进程可能继承管道持有句柄），已放弃收集".to_string())?;
+        .map_err(|_| {
+            "探针 stdout 收集超时（孙进程可能继承管道持有句柄），已放弃收集".to_string()
+        })?;
     let stderr = err_rx
         .recv_timeout(std::time::Duration::from_secs(3))
         .unwrap_or_default();
@@ -572,7 +609,10 @@ fn run_probe_script(exe: &std::path::Path, script: &std::path::Path) -> Result<S
     let ok = status.expect("checked").success();
     let s = String::from_utf8_lossy(&stdout).to_string();
     if !ok && !s.contains(PROBE_MAGIC) {
-        let mut msg = format!("客户端探针退出码异常（stderr: {}）", summarize_stderr(&stderr));
+        let mut msg = format!(
+            "客户端探针退出码异常（stderr: {}）",
+            summarize_stderr(&stderr)
+        );
         // 脚本可能在崩溃前已写出自诊断 meta（stdout）——附入便于定位
         if let Some(meta) = extract_probe_meta(&s) {
             msg.push_str(&format!("（自诊断: {meta}）"));
@@ -586,17 +626,22 @@ fn run_probe_script(exe: &std::path::Path, script: &std::path::Path) -> Result<S
 /// 错误行在 stderr 中部，原「尾 3 行 / 200 字符」恰好截掉它（issue #203 日志只剩
 /// `} | Node.js vX` 无信息量）；改为优先提取首个含 Error/ERR_ 的行 + 尾 3 行上下文。
 fn summarize_stderr(stderr: &str) -> String {
-    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     if lines.is_empty() {
         return "无输出".into();
     }
     let mut parts: Vec<String> = Vec::new();
     // 优先 `Error: <消息>` 行（含完整错误描述），回退任意 Error/ERR_ 行
     // （如 `throw new ERR_…` 调用点，同样含 binding 名等信息）
-    let err_line = lines
-        .iter()
-        .find(|l| l.contains("Error:"))
-        .or_else(|| lines.iter().find(|l| l.contains("Error") || l.contains("ERR_")));
+    let err_line = lines.iter().find(|l| l.contains("Error:")).or_else(|| {
+        lines
+            .iter()
+            .find(|l| l.contains("Error") || l.contains("ERR_"))
+    });
     if let Some(err_line) = err_line {
         parts.push(err_line.chars().take(240).collect());
     }
@@ -647,7 +692,13 @@ fn discover_binding_names(exe: &std::path::Path) -> Vec<String> {
             0,
         );
         // VS Code fork 形态（CodeBuddy CN）：散文件主进程代码
-        collect_scan_files(&resources.join("app").join("out"), &["js"], &mut files, 400, 0);
+        collect_scan_files(
+            &resources.join("app").join("out"),
+            &["js"],
+            &mut files,
+            400,
+            0,
+        );
         for f in &files {
             scan_file_for_bindings(f, &mut names);
         }
@@ -663,7 +714,10 @@ fn discover_binding_names(exe: &std::path::Path) -> Vec<String> {
         }
     }
     if let Ok(mut cache) = BINDING_NAMES_CACHE.lock() {
-        cache.insert(exe.to_path_buf(), (std::time::Instant::now(), names.clone()));
+        cache.insert(
+            exe.to_path_buf(),
+            (std::time::Instant::now(), names.clone()),
+        );
     }
     names
 }
@@ -691,7 +745,9 @@ fn collect_scan_files(
             .and_then(|e| e.to_str())
             .map(|e| exts.contains(&e))
             .unwrap_or(false)
-            && std::fs::metadata(&path).map(|m| m.len() <= 64 * 1024 * 1024).unwrap_or(false)
+            && std::fs::metadata(&path)
+                .map(|m| m.len() <= 64 * 1024 * 1024)
+                .unwrap_or(false)
         {
             out.push(path);
             if out.len() >= cap {
@@ -782,9 +838,11 @@ fn scan_bytes_for_bindings(bytes: &[u8]) -> Vec<String> {
         let raw = &bytes[i + 1..i + 1 + end_rel];
         if raw.len() <= 128
             && raw.iter().all(|b| b.is_ascii_graphic())
-            && BRANDS
-                .iter()
-                .any(|brand| raw.to_ascii_lowercase().windows(brand.len()).any(|w| w == *brand))
+            && BRANDS.iter().any(|brand| {
+                raw.to_ascii_lowercase()
+                    .windows(brand.len())
+                    .any(|w| w == *brand)
+            })
         {
             let name = String::from_utf8_lossy(raw).to_string();
             if !found.contains(&name) {
@@ -801,7 +859,11 @@ fn scan_bytes_for_bindings(bytes: &[u8]) -> Vec<String> {
 
 /// 取指定 keyId 的主密钥：进程内缓存 → 客户端运行时探针。
 fn key_for(key_id: &str) -> Result<Vec<u8>, String> {
-    if let Some(k) = KEY_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(key_id) {
+    if let Some(k) = KEY_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key_id)
+    {
         return Ok(k.clone());
     }
     match probe_master_key(key_id) {
@@ -838,7 +900,10 @@ pub fn decrypt_auth_file_fields(raw: &mut Value) -> DecryptStats {
 /// 测试缝隙：预置 keyId→密钥 表（优先于缓存/探针），单测无需拉起真实客户端。
 #[cfg(test)]
 #[doc(hidden)]
-pub fn decrypt_with_keys_for_test(raw: &mut Value, keys: &HashMap<String, Vec<u8>>) -> DecryptStats {
+pub fn decrypt_with_keys_for_test(
+    raw: &mut Value,
+    keys: &HashMap<String, Vec<u8>>,
+) -> DecryptStats {
     let mut stats = DecryptStats::default();
     let mut resolved: HashMap<String, Vec<u8>> = keys.clone();
     walk(raw, &mut stats, &mut resolved);
@@ -849,7 +914,10 @@ fn walk(v: &mut Value, stats: &mut DecryptStats, resolved: &mut HashMap<String, 
     match v {
         Value::Object(obj) => {
             if is_standard_wrapper(obj) {
-                let envelope = obj.get("envelope").and_then(Value::as_str).unwrap_or_default();
+                let envelope = obj
+                    .get("envelope")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 match (|| -> Result<Value, String> {
                     let env = parse_envelope(envelope)?;
                     let key = if let Some(k) = resolved.get(&env.key_id) {
@@ -902,7 +970,13 @@ pub fn seal_wrapper_export_for_test(key: &[u8], key_id: &str, plaintext: &str) -
     let nonce = [0x11u8; NONCE_LEN];
     let aad = aad_sym_v1(key_id, FIELD_MAGIC, FIELD_FRAMING_CODE);
     let sealed = cipher
-        .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext.as_bytes(), aad: &aad })
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: plaintext.as_bytes(),
+                aad: &aad,
+            },
+        )
         .unwrap();
     let (ct, tag) = sealed.split_at(sealed.len() - TAG_LEN);
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
@@ -926,14 +1000,26 @@ mod tests {
     use serde_json::json;
 
     /// 测试用 seal：复用模块级 cfg(test) 导出实现
-    fn seal_for_test(key: &[u8], key_id: &str, plaintext: &str, framing_magic: &str, framing_code: u8) -> Value {
+    fn seal_for_test(
+        key: &[u8],
+        key_id: &str,
+        plaintext: &str,
+        framing_magic: &str,
+        framing_code: u8,
+    ) -> Value {
         // 直接内联实现（framing 可变，与导出的 field 固定版区分）
         use aes_gcm::KeyInit;
         let cipher = Aes256Gcm::new_from_slice(key).unwrap();
         let nonce = [0x11u8; NONCE_LEN];
         let aad = aad_sym_v1(key_id, framing_magic, framing_code);
         let sealed = cipher
-            .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext.as_bytes(), aad: &aad })
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext.as_bytes(),
+                    aad: &aad,
+                },
+            )
             .unwrap();
         let (ct, tag) = sealed.split_at(sealed.len() - TAG_LEN);
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
@@ -1025,14 +1111,18 @@ mod tests {
         let mut inner_json: Value = serde_json::from_slice(&inner).unwrap();
         let mut ct = b64_decode(inner_json["ciphertext"].as_str().unwrap()).unwrap();
         ct[0] ^= 0x01;
-        inner_json["ciphertext"] = Value::String(base64::engine::general_purpose::STANDARD.encode(&ct));
-        w["envelope"] = Value::String(
-            base64::engine::general_purpose::STANDARD.encode(inner_json.to_string()),
-        );
+        inner_json["ciphertext"] =
+            Value::String(base64::engine::general_purpose::STANDARD.encode(&ct));
+        w["envelope"] =
+            Value::String(base64::engine::general_purpose::STANDARD.encode(inner_json.to_string()));
         let mut raw = json!({ "auth": { "accessToken": w } });
         let stats = decrypt_with_keys_for_test(&mut raw, &test_keys(key));
         assert_eq!(stats.failed, 1);
-        assert!(stats.last_error.as_deref().unwrap_or_default().contains("GCM 认证失败"));
+        assert!(stats
+            .last_error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("GCM 认证失败"));
     }
 
     #[test]
@@ -1054,9 +1144,12 @@ mod tests {
     #[test]
     fn 信封解析_形态校验() {
         // 非 JSON
-        assert!(parse_envelope(&base64::engine::general_purpose::STANDARD.encode("not-json")).is_err());
+        assert!(
+            parse_envelope(&base64::engine::general_purpose::STANDARD.encode("not-json")).is_err()
+        );
         // 缺 suite
-        let bad = base64::engine::general_purpose::STANDARD.encode(json!({"keyId": "x"}).to_string());
+        let bad =
+            base64::engine::general_purpose::STANDARD.encode(json!({"keyId": "x"}).to_string());
         assert!(parse_envelope(&bad).is_err());
         // suite 不支持
         let bad2 = base64::engine::general_purpose::STANDARD.encode(
@@ -1066,7 +1159,8 @@ mod tests {
         assert!(err.contains("suite"), "{err}");
         // keyId 形态非法
         let bad3 = base64::engine::general_purpose::STANDARD.encode(
-            json!({"suite": 1, "keyId": "zz", "nonce": "", "authTag": "", "ciphertext": ""}).to_string(),
+            json!({"suite": 1, "keyId": "zz", "nonce": "", "authTag": "", "ciphertext": ""})
+                .to_string(),
         );
         assert!(parse_envelope(&bad3).unwrap_err().contains("keyId"));
     }
@@ -1081,7 +1175,10 @@ mod tests {
         let sealed = cipher
             .encrypt(
                 Nonce::from_slice(&nonce),
-                Payload { msg: b"abc", aad: &aad_sym_v1(&kid, "WBEF1", 1) },
+                Payload {
+                    msg: b"abc",
+                    aad: &aad_sym_v1(&kid, "WBEF1", 1),
+                },
             )
             .unwrap();
         let (ct, tag) = sealed.split_at(sealed.len() - TAG_LEN);
@@ -1126,8 +1223,14 @@ mod tests {
         let body = build_probe_script(false, &[DEFAULT_BINDING_NAME.to_string()]);
         // 仅测 JS 逻辑形态关键要素，不真跑 Node
         assert!(body.contains("loggerGet"), "脚本应调用 loggerGet");
-        assert!(body.contains(PROBE_META_TAG.trim_end_matches(':')), "脚本应含 meta 标记");
-        assert!(body.contains("process.exit(0)"), "失败路径必须干净退出（替代崩溃页脚）");
+        assert!(
+            body.contains(PROBE_META_TAG.trim_end_matches(':')),
+            "脚本应含 meta 标记"
+        );
+        assert!(
+            body.contains("process.exit(0)"),
+            "失败路径必须干净退出（替代崩溃页脚）"
+        );
         assert!(body.contains(DEFAULT_BINDING_NAME), "候选名应注入脚本");
     }
 
@@ -1151,8 +1254,14 @@ mod tests {
             \n\
             Node.js v22.20.0\n";
         let brief = summarize_stderr(stderr);
-        assert!(brief.contains("No such built-in module"), "应提取真实错误行: {brief}");
-        assert!(brief.contains("Node.js v22.20.0"), "保留尾部上下文: {brief}");
+        assert!(
+            brief.contains("No such built-in module"),
+            "应提取真实错误行: {brief}"
+        );
+        assert!(
+            brief.contains("Node.js v22.20.0"),
+            "保留尾部上下文: {brief}"
+        );
         // 空输出
         assert_eq!(summarize_stderr(""), "无输出");
         assert_eq!(summarize_stderr("  \n  \n"), "无输出");
@@ -1187,20 +1296,25 @@ const e = process._linkedBinding(`template_${x}`);
     fn binding扫描_重复名去重_cap16() {
         let mut js = Vec::new();
         for _ in 0..40 {
-            js.extend_from_slice(b"process._linkedBinding('electron_browser_workbuddy_storage');\n");
+            js.extend_from_slice(
+                b"process._linkedBinding('electron_browser_workbuddy_storage');\n",
+            );
         }
         let found = scan_bytes_for_bindings(&js);
         assert_eq!(found.len(), 1, "同名字段去重");
         // 多名 cap
         let mut js2 = Vec::new();
         for i in 0..20 {
-            js2.extend_from_slice(format!("process._linkedBinding('wb_binding_x{i}');\n").as_bytes());
+            js2.extend_from_slice(
+                format!("process._linkedBinding('wb_binding_x{i}');\n").as_bytes(),
+            );
         }
         // 这些名不含 workbuddy，应被过滤——构造含 workbuddy 的多名场景
         let mut js3 = Vec::new();
         for i in 0..20 {
             js3.extend_from_slice(
-                format!("process._linkedBinding('electron_browser_workbuddy_storage_v{i}');\n").as_bytes(),
+                format!("process._linkedBinding('electron_browser_workbuddy_storage_v{i}');\n")
+                    .as_bytes(),
             );
         }
         let found3 = scan_bytes_for_bindings(&js3);
@@ -1226,7 +1340,10 @@ const a = process._linkedBinding('electron_browser_codebuddy_storage');
 const b = process._linkedBinding('electron_browser_native_bindings');
 "#;
         let found = scan_bytes_for_bindings(js);
-        assert_eq!(found, vec!["electron_browser_codebuddy_storage".to_string()]);
+        assert_eq!(
+            found,
+            vec!["electron_browser_codebuddy_storage".to_string()]
+        );
     }
 
     #[test]
@@ -1247,7 +1364,10 @@ const b = process._linkedBinding('electron_browser_native_bindings');
         let cases: &[(&str, bool)] = &[
             (&format!("{wb},0"), true),
             (&format!("{}\\WorkBuddyAI.exe", dir.to_string_lossy()), true),
-            (&format!("{}\\RepairApp.exe,0", dir.to_string_lossy()), false),
+            (
+                &format!("{}\\RepairApp.exe,0", dir.to_string_lossy()),
+                false,
+            ),
             (&format!("{}\\unins000.exe", dir.to_string_lossy()), false),
         ];
         for (icon, expect) in cases {
@@ -1258,20 +1378,24 @@ const b = process._linkedBinding('electron_browser_native_bindings');
         }
         // InstallLocation 分支：拼白名单名，已存在文件全部收录
         let mut dedup = Vec::new();
-        let found =
-            registry_value_to_exe_paths(None, Some(&dir.to_string_lossy()), &mut dedup);
+        let found = registry_value_to_exe_paths(None, Some(&dir.to_string_lossy()), &mut dedup);
         let names: Vec<String> = found
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().to_lowercase())
             .collect();
         assert!(names.contains(&"workbuddy.exe".into()), "{names:?}");
         assert!(names.contains(&"workbuddyai.exe".into()), "{names:?}");
-        assert!(!names.contains(&"unins000.exe".into()), "非白名单名不收: {names:?}");
+        assert!(
+            !names.contains(&"unins000.exe".into()),
+            "非白名单名不收: {names:?}"
+        );
         // dedup 兜底：模拟上层 registry_family_exes 累积已返回项后，重复调用不再收录
         dedup.extend(found.iter().cloned());
-        let found2 =
-            registry_value_to_exe_paths(None, Some(&dir.to_string_lossy()), &mut dedup);
-        assert!(found2.is_empty(), "dedup 已含全部命中，二次调用应为空: {found2:?}");
+        let found2 = registry_value_to_exe_paths(None, Some(&dir.to_string_lossy()), &mut dedup);
+        assert!(
+            found2.is_empty(),
+            "dedup 已含全部命中，二次调用应为空: {found2:?}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1292,10 +1416,16 @@ const b = process._linkedBinding('electron_browser_native_bindings');
         std::fs::remove_file(&path).ok();
         std::fs::remove_dir(&dir).ok();
         assert!(
-            names.iter().any(|n| n == "electron_browser_workbuddy_storage"),
+            names
+                .iter()
+                .any(|n| n == "electron_browser_workbuddy_storage"),
             "跨块调用点不应漏检: {names:?}"
         );
-        assert_eq!(names.len(), 1, "默认名 + 扫描发现去重后应恰 1 项: {names:?}");
+        assert_eq!(
+            names.len(),
+            1,
+            "默认名 + 扫描发现去重后应恰 1 项: {names:?}"
+        );
     }
 
     /// 真机端到端（#[ignore]，手工运行）：读取本机真实 auth 文件走完整解密链
@@ -1317,8 +1447,7 @@ const b = process._linkedBinding('electron_browser_native_bindings');
                 return;
             }
         };
-        let mut raw: Value =
-            serde_json::from_str(raw_text.trim_start_matches('\u{feff}')).unwrap();
+        let mut raw: Value = serde_json::from_str(raw_text.trim_start_matches('\u{feff}')).unwrap();
         let stats = decrypt_auth_file_fields(&mut raw);
         println!(
             "stats: decrypted={} failed={} asym={} last_error={:?}",
@@ -1330,9 +1459,19 @@ const b = process._linkedBinding('electron_browser_native_bindings');
             access.len(),
             access.starts_with("eyJ") && access.split('.').count() == 3
         );
-        let uid = raw["account"]["uid"].as_str().or(raw["uid"].as_str()).unwrap_or_default();
-        println!("uid 掩码: {}…（{} 位）", &uid[..uid.len().min(8)], uid.len());
+        let uid = raw["account"]["uid"]
+            .as_str()
+            .or(raw["uid"].as_str())
+            .unwrap_or_default();
+        println!(
+            "uid 掩码: {}…（{} 位）",
+            &uid[..uid.len().min(8)],
+            uid.len()
+        );
         assert!(stats.failed == 0, "解密存在失败: {:?}", stats.last_error);
-        assert!(access.starts_with("eyJ"), "accessToken 未还原为 JWT 字符串形态");
+        assert!(
+            access.starts_with("eyJ"),
+            "accessToken 未还原为 JWT 字符串形态"
+        );
     }
 }

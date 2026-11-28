@@ -80,7 +80,12 @@ pub fn custom_sessions_query(
             // credits 槽位恒 0.0（custom 无积分语义）
             rows.push((rid, sid, uid, date, ts, model, 0.0, pt, ct, preview));
         }
-        Ok(aggregate_session_rows(rows, &name_of, uid_filter, model_filter))
+        Ok(aggregate_session_rows(
+            rows,
+            &name_of,
+            uid_filter,
+            model_filter,
+        ))
     })?;
 
     let (mut rows, models) = raw;

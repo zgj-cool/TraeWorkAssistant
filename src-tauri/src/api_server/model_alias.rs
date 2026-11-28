@@ -148,7 +148,11 @@ pub fn validate(file: &AliasFile) -> Result<(), String> {
                 return Err(format!("{}：{} 池成员模型名不能为空", g.id.trim(), pool));
             }
             if !pools.insert(pool) {
-                return Err(format!("{}：{} 池重复配置（每池至多一个成员）", g.id.trim(), pool));
+                return Err(format!(
+                    "{}：{} 池重复配置（每池至多一个成员）",
+                    g.id.trim(),
+                    pool
+                ));
             }
         }
     }
@@ -164,7 +168,10 @@ mod tests {
             id: id.to_string(),
             members: members
                 .iter()
-                .map(|(p, m)| AliasMember { pool: p.to_string(), model: m.to_string() })
+                .map(|(p, m)| AliasMember {
+                    pool: p.to_string(),
+                    model: m.to_string(),
+                })
                 .collect(),
             note: String::new(),
             enabled: true,
@@ -175,7 +182,10 @@ mod tests {
         AliasFile {
             groups: vec![group(
                 "deepseek-v4-pro",
-                &[("trae", "DeepSeek-V4-Pro-Official"), ("buddy", "deepseek-v4-pro")],
+                &[
+                    ("trae", "DeepSeek-V4-Pro-Official"),
+                    ("buddy", "deepseek-v4-pro"),
+                ],
             )],
             updated_at: None,
         }
@@ -185,7 +195,11 @@ mod tests {
     fn resolve_only_public_id() {
         let f = sample();
         assert_eq!(f.resolve("deepseek-v4-pro").unwrap().id, "deepseek-v4-pro");
-        assert_eq!(f.resolve("DEEPSEEK-V4-PRO").unwrap().id, "deepseek-v4-pro", "对外 id 大小写不敏感");
+        assert_eq!(
+            f.resolve("DEEPSEEK-V4-PRO").unwrap().id,
+            "deepseek-v4-pro",
+            "对外 id 大小写不敏感"
+        );
         // 成员 id 不触发映射（自身请求保持原路由，零行为差异）
         assert!(
             f.resolve("DeepSeek-V4-Pro-Official").is_none(),
@@ -214,7 +228,11 @@ mod tests {
         })
         .is_err());
         // 成员为空
-        assert!(validate(&AliasFile { groups: vec![group("x", &[])], updated_at: None }).is_err());
+        assert!(validate(&AliasFile {
+            groups: vec![group("x", &[])],
+            updated_at: None
+        })
+        .is_err());
         // 池非法
         assert!(validate(&AliasFile {
             groups: vec![group("x", &[("foo", "a")])],

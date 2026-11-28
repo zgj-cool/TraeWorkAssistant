@@ -18,14 +18,21 @@ pub fn qoder_groups_list(state: State<AppState>) -> Vec<crate::commands::account
     let mut uids_by_gid: std::collections::HashMap<String, Vec<String>> = Default::default();
     for a in pool.iter() {
         if !a.group_id.is_empty() {
-            uids_by_gid.entry(a.group_id.clone()).or_default().push(a.id.clone());
+            uids_by_gid
+                .entry(a.group_id.clone())
+                .or_default()
+                .push(a.id.clone());
         }
     }
     super::super::shared_groups::list_for_pool(&state, uids_by_gid)
 }
 
 #[tauri::command]
-pub fn qoder_groups_create(state: State<AppState>, name: String, color: String) -> Result<String, String> {
+pub fn qoder_groups_create(
+    state: State<AppState>,
+    name: String,
+    color: String,
+) -> Result<String, String> {
     // 转发统一创建（全局重名校验 + shg_ 新 ID；原 qoder_pool_lock 互斥由
     // defs 读改写的单连接串行化覆盖，对齐共享命令语义）
     super::super::shared_groups::create_inner(&state, name, color)
@@ -72,7 +79,10 @@ pub fn qoder_account_move(
                 .group_defs_lock
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if !super::super::shared_groups::defs_load(&state).iter().any(|g| g.id == gid) {
+            if !super::super::shared_groups::defs_load(&state)
+                .iter()
+                .any(|g| g.id == gid)
+            {
                 return Err(format!("目标分组不存在: {gid}"));
             }
         }

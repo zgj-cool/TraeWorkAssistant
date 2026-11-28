@@ -15,8 +15,8 @@
 //! 6. `live_*`（#[ignore]，需真实网络）：完整 MITM 链路模拟豆包客户端打真实站点，
 //!    覆盖 CONNECT → 叶子证书 TLS → 解密转发 → 响应回传全链路
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -29,11 +29,15 @@ use crate::device_proxy::upstream::UpstreamProxy;
 
 /// 静态后端：读到请求头后固定回 `200 OK + e2e-ok + Connection: close` 并关闭
 async fn spawn_static_backend() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind backend");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind backend");
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else { break };
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 8192];
                 let mut got = 0;
@@ -74,14 +78,18 @@ struct FakeUpstream {
 }
 
 async fn spawn_fake_upstream(backend_port: u16) -> FakeUpstream {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind upstream");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
     let port = listener.local_addr().unwrap().port();
     let seen = Arc::new(AtomicU16::new(0));
     let dead = Arc::new(AtomicBool::new(false));
     let (s2, d2) = (seen.clone(), dead.clone());
     tokio::spawn(async move {
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else { break };
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
             if d2.load(Ordering::SeqCst) {
                 // 模拟宕机：立即关闭，代理侧写 CONNECT 后读响应将得到 EOF/重置
                 continue;
@@ -111,7 +119,9 @@ async fn spawn_fake_upstream(backend_port: u16) -> FakeUpstream {
                     .map(|l| l.starts_with("CONNECT"))
                     .unwrap_or(false);
                 if is_connect {
-                    let _ = sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        .await;
                 }
                 // 目标一律映射本地后端（桩替代 DNS），随后双向透传
                 let Ok(mut backend) = TcpStream::connect(("127.0.0.1", bport)).await else {
@@ -143,7 +153,11 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-async fn start_proxy(tag: &str, targets: Vec<String>, upstream: Option<UpstreamProxy>) -> ProxyServer {
+async fn start_proxy(
+    tag: &str,
+    targets: Vec<String>,
+    upstream: Option<UpstreamProxy>,
+) -> ProxyServer {
     let dir = temp_dir(tag);
     let cfg = ProxyConfig {
         port: free_port(),
@@ -216,10 +230,13 @@ async fn target_plain_http_routes_via_upstream() {
     )
     .await;
 
-    let mut c = TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
+    let mut c = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
     // 绝对形式请求打到目标域 api.e2e.test（真实 DNS 不存在——能拿到响应即证明走了
     // 上游桩的目标映射，而非直连解析）
-    let req = format!("GET http://api.e2e.test:{backend}/ping HTTP/1.1\r\nHost: api.e2e.test\r\n\r\n");
+    let req =
+        format!("GET http://api.e2e.test:{backend}/ping HTTP/1.1\r\nHost: api.e2e.test\r\n\r\n");
     c.write_all(req.as_bytes()).await.unwrap();
     let resp = read_head_and_body(&mut c, b"e2e-ok").await;
     let resp = String::from_utf8_lossy(&resp);
@@ -240,8 +257,12 @@ async fn nontarget_plain_http_routes_via_upstream() {
     )
     .await;
 
-    let mut c = TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
-    let req = format!("GET http://other.example.com:{backend}/ping HTTP/1.1\r\nHost: other.example.com\r\n\r\n");
+    let mut c = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
+    let req = format!(
+        "GET http://other.example.com:{backend}/ping HTTP/1.1\r\nHost: other.example.com\r\n\r\n"
+    );
     c.write_all(req.as_bytes()).await.unwrap();
     let raw = read_head(&mut c).await;
     let head = String::from_utf8_lossy(&raw);
@@ -263,7 +284,9 @@ async fn connect_tunnel_routes_via_upstream() {
 
     // 注意用非目标域：*.e2e.test 会命中解密白名单走 MITM 路径，
     // 只有白名单外的 CONNECT 才进入透明隧道（tunnel_raw）
-    let mut c = TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
+    let mut c = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
     c.write_all(format!("CONNECT tunnel.example.com:{backend} HTTP/1.1\r\nHost: tunnel.example.com:{backend}\r\n\r\n").as_bytes())
         .await
         .unwrap();
@@ -277,7 +300,10 @@ async fn connect_tunnel_routes_via_upstream() {
         .unwrap();
     let resp = read_head_and_body(&mut c, b"e2e-ok").await;
     let resp = String::from_utf8_lossy(&resp);
-    assert!(resp.contains("200") && resp.contains("e2e-ok"), "隧道内应拿到后端响应: {resp}");
+    assert!(
+        resp.contains("200") && resp.contains("e2e-ok"),
+        "隧道内应拿到后端响应: {resp}"
+    );
     assert_eq!(up.seen.load(Ordering::SeqCst), 1, "CONNECT 隧道必须经上游");
 }
 
@@ -294,8 +320,11 @@ async fn upstream_down_plain_returns_502() {
     .await;
     up.dead.store(true, Ordering::SeqCst);
 
-    let mut c = TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
-    let req = format!("GET http://api.e2e.test:{backend}/ping HTTP/1.1\r\nHost: api.e2e.test\r\n\r\n");
+    let mut c = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
+    let req =
+        format!("GET http://api.e2e.test:{backend}/ping HTTP/1.1\r\nHost: api.e2e.test\r\n\r\n");
     c.write_all(req.as_bytes()).await.unwrap();
     let raw = read_head(&mut c).await;
     let head = String::from_utf8_lossy(&raw);
@@ -318,7 +347,9 @@ async fn upstream_down_connect_tunnel_returns_502() {
     .await;
     up.dead.store(true, Ordering::SeqCst);
 
-    let mut c = TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
+    let mut c = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
     // 直连回退目标用本地必拒端口（127.0.0.1:1）：不依赖 DNS 行为（Clash fake-ip
     // 可能对任意域名返回假 IP 并代为建连，导致「直连失败」前提失效）
     c.write_all(b"CONNECT 127.0.0.1:1 HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n")
@@ -326,7 +357,10 @@ async fn upstream_down_connect_tunnel_returns_502() {
         .unwrap();
     let raw = read_head(&mut c).await;
     let head = String::from_utf8_lossy(&raw);
-    assert!(head.contains("502"), "上游宕机+直连不可达应 502，实际: {head}");
+    assert!(
+        head.contains("502"),
+        "上游宕机+直连不可达应 502，实际: {head}"
+    );
 }
 
 // ---------------- 实网端到端用例（#[ignore]：cargo test -- --ignored） ----------------
@@ -337,7 +371,11 @@ async fn upstream_down_connect_tunnel_returns_502() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "需真实网络与本机 7890 上游代理"]
 async fn live_mitm_doubao_via_upstream() {
-    live_mitm_case("live_up", Some(UpstreamProxy::Http("127.0.0.1:7890".into()))).await;
+    live_mitm_case(
+        "live_up",
+        Some(UpstreamProxy::Http("127.0.0.1:7890".into())),
+    )
+    .await;
 }
 
 /// 同上但直连（无上游）。行为依环境而定（诊断用例）：Clash TUN 等接管路由的
@@ -370,7 +408,9 @@ async fn live_mitm_case(tag: &str, upstream: Option<UpstreamProxy>) {
     let ca_der = std::fs::read(dir.join("certs").join("ca.cer")).expect("ca.cer");
     let mut roots = tokio_rustls::rustls::RootCertStore::empty();
     roots
-        .add(tokio_rustls::rustls::pki_types::CertificateDer::from(ca_der))
+        .add(tokio_rustls::rustls::pki_types::CertificateDer::from(
+            ca_der,
+        ))
         .expect("导入代理 CA");
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     let tls_cfg = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
@@ -381,7 +421,9 @@ async fn live_mitm_case(tag: &str, upstream: Option<UpstreamProxy>) {
     let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_cfg));
 
     // 1) CONNECT www.doubao.com:443
-    let mut tcp = TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
+    let mut tcp = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
     tcp.write_all(b"CONNECT www.doubao.com:443 HTTP/1.1\r\nHost: www.doubao.com:443\r\n\r\n")
         .await
         .unwrap();
@@ -419,8 +461,14 @@ async fn live_mitm_case(tag: &str, upstream: Option<UpstreamProxy>) {
     .await
     .expect("等待上游响应超时（链路黑洞）");
     let head = String::from_utf8_lossy(&resp_head);
-    let status_ok = ["HTTP/1.1 200", "HTTP/1.1 301", "HTTP/1.1 302", "HTTP/1.1 307", "HTTP/1.1 308"]
-        .iter()
-        .any(|s| head.starts_with(s));
+    let status_ok = [
+        "HTTP/1.1 200",
+        "HTTP/1.1 301",
+        "HTTP/1.1 302",
+        "HTTP/1.1 307",
+        "HTTP/1.1 308",
+    ]
+    .iter()
+    .any(|s| head.starts_with(s));
     assert!(status_ok, "应拿到真实 HTTP 响应，实际: {head}");
 }

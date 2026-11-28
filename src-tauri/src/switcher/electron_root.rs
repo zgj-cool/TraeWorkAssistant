@@ -39,7 +39,11 @@ const ROOT_ITEMS: [&str; 9] = [
 
 /// 登录凭据域三件套（restore 侧对称清理用：快照缺失而数据目录现存 → 删除，
 /// 防旧版快照恢复后残留上一账号凭据——Work 启动读 auth.v1.dat 优先于 Cookies）
-const AUTH_FILES: [&str; 3] = ["auth.v1.dat", "auth.machine-id", "auth-profile-overlays.v1.dat"];
+const AUTH_FILES: [&str; 3] = [
+    "auth.v1.dat",
+    "auth.machine-id",
+    "auth-profile-overlays.v1.dat",
+];
 
 fn write_meta(slot_dir: &std::path::Path, detected_uid: Option<&str>) -> Result<(), String> {
     let meta = json!({
@@ -71,19 +75,13 @@ pub(crate) fn read_snapshot_meta(
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
         return (None, None);
     };
-    let saved_ms = v
-        .get("savedAtMs")
-        .and_then(|x| x.as_i64())
-        .or_else(|| {
-            v.get("created_at")
-                .and_then(|x| x.as_str())
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|d| d.timestamp_millis())
-        });
-    (
-        saved_ms,
-        v.get("verifyFailedAtMs").and_then(|x| x.as_i64()),
-    )
+    let saved_ms = v.get("savedAtMs").and_then(|x| x.as_i64()).or_else(|| {
+        v.get("created_at")
+            .and_then(|x| x.as_str())
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.timestamp_millis())
+    });
+    (saved_ms, v.get("verifyFailedAtMs").and_then(|x| x.as_i64()))
 }
 
 /// meta 写入目标（M-C2 修复）：主槽 snapshot_meta.json 优先，缺失时回退 .bak 槽
@@ -148,7 +146,11 @@ pub(crate) fn clear_snapshot_verify_failed(profiles_dir: &std::path::Path, slot:
 /// 之前——否则失败路径已把上一代好快照轮转出主槽（resolve_slot 虽有 .bak 回退，
 /// 连续两次失败会推到 .bak2，找回链路变长）；拷贝后二次校验保留为防御（文件
 /// 拷贝中途消失等罕见态）。
-pub fn backup_electron_root(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> Result<(), String> {
+pub fn backup_electron_root(
+    sess: &Session,
+    slot: &str,
+    sink: &dyn ProgressSink,
+) -> Result<(), String> {
     let src = sess.prof.data_dir.clone();
     if !src.exists() {
         return Err(format!(
@@ -193,7 +195,11 @@ pub fn backup_electron_root(sess: &Session, slot: &str, sink: &dyn ProgressSink)
 
 /// 恢复前完整性校验：leveldb CURRENT → MANIFEST 指向校验 + Cookies 存在性警告
 ///（对齐 chromium 布局 C3，单会话无 Profile 指针修复需求）
-fn test_snapshot_integrity(src: &std::path::Path, app: &str, sink: &dyn ProgressSink) -> Result<(), String> {
+fn test_snapshot_integrity(
+    src: &std::path::Path,
+    app: &str,
+    sink: &dyn ProgressSink,
+) -> Result<(), String> {
     let ls_current = src.join("Local Storage").join("leveldb").join("CURRENT");
     if ls_current.exists() {
         let pointee = std::fs::read_to_string(&ls_current)
@@ -249,7 +255,11 @@ fn warn_if_slot_identity_mismatch(
     };
     let Some(saved) = serde_json::from_str::<serde_json::Value>(&text)
         .ok()
-        .and_then(|v| v.get("detectedUid").and_then(|x| x.as_str()).map(String::from))
+        .and_then(|v| {
+            v.get("detectedUid")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+        })
     else {
         return;
     };
@@ -327,8 +337,22 @@ mod tests {
         std::fs::create_dir_all(data_dir.join("Local Storage").join("leveldb")).unwrap();
         std::fs::write(data_dir.join("Local State"), "{}").unwrap();
         std::fs::write(data_dir.join("Network").join("Cookies"), "cookie").unwrap();
-        std::fs::write(data_dir.join("Local Storage").join("leveldb").join("CURRENT"), "MANIFEST-000001").unwrap();
-        std::fs::write(data_dir.join("Local Storage").join("leveldb").join("MANIFEST-000001"), "m").unwrap();
+        std::fs::write(
+            data_dir
+                .join("Local Storage")
+                .join("leveldb")
+                .join("CURRENT"),
+            "MANIFEST-000001",
+        )
+        .unwrap();
+        std::fs::write(
+            data_dir
+                .join("Local Storage")
+                .join("leveldb")
+                .join("MANIFEST-000001"),
+            "m",
+        )
+        .unwrap();
         // 登录凭据三件套（2026-10-04 白名单修复：备份必须纳入登录真源 auth.v1.dat）
         std::fs::write(data_dir.join("auth.v1.dat"), "v10-cred").unwrap();
         std::fs::write(data_dir.join("auth.machine-id"), "mid").unwrap();
@@ -354,7 +378,10 @@ mod tests {
             let slot = profiles.join("qd-test");
             assert!(slot.join("Local State").exists());
             assert!(slot.join("Network").join("Cookies").exists());
-            assert!(slot.join("auth.v1.dat").exists(), "登录真源 auth.v1.dat 必须入快照");
+            assert!(
+                slot.join("auth.v1.dat").exists(),
+                "登录真源 auth.v1.dat 必须入快照"
+            );
             assert!(slot.join("auth.machine-id").exists());
             assert!(slot.join("auth-profile-overlays.v1.dat").exists());
             assert!(slot.join("snapshot_meta.json").exists());
@@ -364,7 +391,11 @@ mod tests {
             restore_electron_root(&mut sess, "qd-test", &QuietSink).unwrap();
             assert!(data_dir.join("Local State").exists());
             assert!(data_dir.join("Network").join("Cookies").exists());
-            assert!(data_dir.join("Local Storage").join("leveldb").join("MANIFEST-000001").exists());
+            assert!(data_dir
+                .join("Local Storage")
+                .join("leveldb")
+                .join("MANIFEST-000001")
+                .exists());
             assert_eq!(
                 std::fs::read_to_string(data_dir.join("auth.v1.dat")).unwrap(),
                 "v10-cred",
@@ -380,7 +411,8 @@ mod tests {
     #[test]
     fn restore_legacy_snapshot_cleans_stale_auth_files() {
         let _guard = test_io_lock();
-        let base = std::env::temp_dir().join(format!("sw-electron-root-legacy-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("sw-electron-root-legacy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let data_dir = base.join("appdata");
         let profiles = base.join("profiles");
@@ -418,7 +450,10 @@ mod tests {
         assert!(!data_dir.join("auth.machine-id").exists());
         assert!(!data_dir.join("auth-profile-overlays.v1.dat").exists());
         // 快照域内条目照常回写
-        assert_eq!(std::fs::read_to_string(data_dir.join("Network").join("Cookies")).unwrap(), "cookie-old");
+        assert_eq!(
+            std::fs::read_to_string(data_dir.join("Network").join("Cookies")).unwrap(),
+            "cookie-old"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -426,7 +461,8 @@ mod tests {
     #[test]
     fn backup_rejects_when_never_logged_in() {
         let _guard = test_io_lock();
-        let base = std::env::temp_dir().join(format!("sw-electron-root-empty-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("sw-electron-root-empty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let data_dir = base.join("appdata");
         let profiles = base.join("profiles");
@@ -455,7 +491,8 @@ mod tests {
     #[test]
     fn second_backup_rotates_previous_slot() {
         let _guard = test_io_lock();
-        let base = std::env::temp_dir().join(format!("sw-electron-root-rot-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("sw-electron-root-rot-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let data_dir = base.join("appdata");
         let profiles = base.join("profiles");
@@ -498,7 +535,8 @@ mod tests {
     #[test]
     fn backup_precheck_preserves_existing_slots_on_failure() {
         let _guard = test_io_lock();
-        let base = std::env::temp_dir().join(format!("sw-electron-root-pre-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("sw-electron-root-pre-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let data_dir = base.join("appdata");
         let profiles = base.join("profiles");
@@ -507,7 +545,11 @@ mod tests {
         // 预置既有好快照：主槽 + .bak
         std::fs::create_dir_all(profiles.join("qd-test").join("Network")).unwrap();
         std::fs::write(profiles.join("qd-test").join("Local State"), "good").unwrap();
-        std::fs::write(profiles.join("qd-test").join("Network").join("Cookies"), "c-good").unwrap();
+        std::fs::write(
+            profiles.join("qd-test").join("Network").join("Cookies"),
+            "c-good",
+        )
+        .unwrap();
         std::fs::create_dir_all(profiles.join("qd-test.bak")).unwrap();
         std::fs::write(profiles.join("qd-test.bak").join("Local State"), "old").unwrap();
 

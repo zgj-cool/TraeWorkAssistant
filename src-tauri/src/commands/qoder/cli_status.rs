@@ -18,7 +18,11 @@ fn cli_status_path() -> Option<std::path::PathBuf> {
     if home.is_empty() {
         return None;
     }
-    Some(std::path::PathBuf::from(home).join(".qoder-cn").join(".qoder-app-status.json"))
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".qoder-cn")
+            .join(".qoder-app-status.json"),
+    )
 }
 
 /// status 原文 → 脱敏视图（白名单字段透传；schema_version 等非展示字段丢弃）

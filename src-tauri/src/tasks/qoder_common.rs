@@ -108,7 +108,8 @@ fn s_of(v: Option<&Value>) -> String {
 
 fn i_of(v: Option<&Value>) -> Option<i64> {
     let v = v?;
-    v.as_i64().or_else(|| v.as_str()?.trim().parse::<i64>().ok())
+    v.as_i64()
+        .or_else(|| v.as_str()?.trim().parse::<i64>().ok())
 }
 
 /// expires_at 域钳制（审查 L-溢出）：畸形大值（秒/毫秒单位错、服务端脏数据）会导致
@@ -125,13 +126,19 @@ pub fn clamp_expires_at(ms: i64) -> Option<i64> {
 
 /// 从 token store 记录提取凭证（宽容解析；兼容 accessToken/access_token/token 键名）
 pub fn creds_of(source: &Value) -> QoderCreds {
-    let auth = source.get("auth").filter(|v| v.is_object()).unwrap_or(source);
+    let auth = source
+        .get("auth")
+        .filter(|v| v.is_object())
+        .unwrap_or(source);
     let account = source
         .get("account")
         .filter(|v| v.is_object())
         .unwrap_or(source);
     QoderCreds {
-        access_token: s_of(fs_utils::dig(auth, &["accessToken", "access_token", "token", "pat"])),
+        access_token: s_of(fs_utils::dig(
+            auth,
+            &["accessToken", "access_token", "token", "pat"],
+        )),
         refresh_token: s_of(fs_utils::dig(auth, &["refreshToken", "refresh_token"])),
         expires_at_ms: i_of(fs_utils::dig(
             auth,
@@ -140,15 +147,29 @@ pub fn creds_of(source: &Value) -> QoderCreds {
         .and_then(clamp_expires_at),
         uid: s_of(fs_utils::dig(account, &["uid", "userId", "user_id", "id"])),
         nickname: s_of(fs_utils::dig(account, &["nickname", "name", "displayName"])),
-        kind: s_of(fs_utils::dig(auth, &["kind", "token_kind", "credential_source"])),
+        kind: s_of(fs_utils::dig(
+            auth,
+            &["kind", "token_kind", "credential_source"],
+        )),
         pat: s_of(fs_utils::dig(source, &["pat"])),
         refresh_expires_at_ms: i_of(fs_utils::dig(
             source,
-            &["refresh_expires_at_ms", "refreshExpiresAtMs", "refresh_expires_at", "refreshExpiresAt"],
+            &[
+                "refresh_expires_at_ms",
+                "refreshExpiresAtMs",
+                "refresh_expires_at",
+                "refreshExpiresAt",
+            ],
         ))
         .and_then(clamp_expires_at),
-        machine_id: s_of(fs_utils::dig(source, &["machine_id", "machineId", "cosy_machine_id"])),
-        machine_token: s_of(fs_utils::dig(source, &["machine_token", "machineToken", "cosy_machine_token"])),
+        machine_id: s_of(fs_utils::dig(
+            source,
+            &["machine_id", "machineId", "cosy_machine_id"],
+        )),
+        machine_token: s_of(fs_utils::dig(
+            source,
+            &["machine_token", "machineToken", "cosy_machine_token"],
+        )),
     }
 }
 
@@ -196,12 +217,7 @@ pub(crate) fn refresh_lock_remove(acct_id: &str) {
 /// 敏感字段键名（审查 P0-1 凭证收敛）：rec 中这些字段一律占位（空串）存 DB，
 /// 明文进 vault（Stronghold + DPAPI，与 Trae/WB 同一 vault，ns="qoder"）。
 /// machine_id 是设备标识符（非凭证），保留在 DB 供排障。
-const TOKEN_SENSITIVE_KEYS: [&str; 4] = [
-    "access_token",
-    "refresh_token",
-    "pat",
-    "machine_token",
-];
+const TOKEN_SENSITIVE_KEYS: [&str; 4] = ["access_token", "refresh_token", "pat", "machine_token"];
 
 /// DB 读取 + vault 回填（仅内存）：敏感字段为占位空串时从 vault 回填。
 /// vault 不可用 / 无记录 → 保持空串（上层按 no_credential 处理，fail-secure）。
@@ -211,15 +227,25 @@ pub fn token_store_load_secure(data_dir: &std::path::Path) -> Value {
         return store;
     };
     for (id, rec) in tokens.iter_mut() {
-        let Some(rm) = rec.as_object_mut() else { continue };
-        let Some(sec) = crate::vault::ns_get(data_dir, "qoder", id) else { continue };
+        let Some(rm) = rec.as_object_mut() else {
+            continue;
+        };
+        let Some(sec) = crate::vault::ns_get(data_dir, "qoder", id) else {
+            continue;
+        };
         for k in TOKEN_SENSITIVE_KEYS {
-            let Some(val) = sec.get(k).and_then(Value::as_str) else { continue };
+            let Some(val) = sec.get(k).and_then(Value::as_str) else {
+                continue;
+            };
             if val.is_empty() {
                 continue;
             }
             // 仅填空值：DB 明文优先（更新鲜，如迁移残留，待下次写入收敛）
-            if rm.get(k).and_then(Value::as_str).map_or(true, |s| s.is_empty()) {
+            if rm
+                .get(k)
+                .and_then(Value::as_str)
+                .map_or(true, |s| s.is_empty())
+            {
                 rm.insert(k.to_string(), serde_json::json!(val));
             }
         }
@@ -229,19 +255,18 @@ pub fn token_store_load_secure(data_dir: &std::path::Path) -> Value {
 
 /// 整库敏感字段收敛：每个 rec 的非空敏感值字段级合并写入 vault，随后整库占位
 ///（明文只留 vault）。返回写入 vault 的账号数。
-fn secure_store_for_save(
-    data_dir: &std::path::Path,
-    store: &mut Value,
-) -> Result<usize, String> {
+fn secure_store_for_save(data_dir: &std::path::Path, store: &mut Value) -> Result<usize, String> {
     let Some(tokens) = store.get_mut("tokens").and_then(Value::as_object_mut) else {
         return Ok(0);
     };
     let ids: Vec<String> = tokens.keys().cloned().collect();
     let mut wrote = 0usize;
     for id in &ids {
-        let Some(rec) = tokens.get(id.as_str()) else { continue };
-        let mut entry = crate::vault::ns_get(data_dir, "qoder", id)
-            .unwrap_or_else(|| serde_json::json!({}));
+        let Some(rec) = tokens.get(id.as_str()) else {
+            continue;
+        };
+        let mut entry =
+            crate::vault::ns_get(data_dir, "qoder", id).unwrap_or_else(|| serde_json::json!({}));
         let mut dirty = false;
         for k in TOKEN_SENSITIVE_KEYS {
             if let Some(v) = rec.get(k).and_then(Value::as_str) {
@@ -313,7 +338,10 @@ pub fn effective_creds(state: &AppState, acct_id: &str) -> QoderCreds {
 }
 
 /// 从账号池读取账号绑定指纹（§5.10；缺失返回 None → 不注入）
-fn load_device_profile(state: &AppState, acct_id: &str) -> Option<super::qoder_device::QoderDeviceProfile> {
+fn load_device_profile(
+    state: &AppState,
+    acct_id: &str,
+) -> Option<super::qoder_device::QoderDeviceProfile> {
     let pool = crate::store::docs::qoder_pool_load(&crate::store::db(&state.data_dir));
     pool.get("accounts")
         .and_then(Value::as_array)
@@ -396,7 +424,9 @@ pub fn save_token_store(state: &AppState, id: &str, creds: &QoderCreds) -> Resul
             &state.data_dir,
             &format!("[qoder] vault 写入失败，token store 未落库（id={id}，凭据未持久化）: {e}"),
         );
-        return Err(format!("Qoder 凭据加密存储失败（数据库未改动，凭据未持久化，重新登录可恢复）: {e}"));
+        return Err(format!(
+            "Qoder 凭据加密存储失败（数据库未改动，凭据未持久化，重新登录可恢复）: {e}"
+        ));
     }
     let mut fresh = crate::store::docs::qoder_token_store_load(&crate::store::db(&state.data_dir));
     if !fresh.is_object() {
@@ -411,7 +441,11 @@ pub fn save_token_store(state: &AppState, id: &str, creds: &QoderCreds) -> Resul
             _ => {}
         }
         obj.insert("version".into(), serde_json::json!(1));
-        if let Some(t) = obj.entry("tokens").or_insert_with(|| serde_json::json!({})).as_object_mut() {
+        if let Some(t) = obj
+            .entry("tokens")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+        {
             // 凭证红线（审查 P0 修复）：target 是 secure_store_for_save 占位化**之前**
             // 克隆的明文行，直接落库会把明文凭证写进 SQLite（直到下次启动迁移才收敛，
             // 且 token_store_load_secure「DB 明文优先」会持续旁路 vault 回填）。
@@ -439,8 +473,7 @@ pub fn remove_token(state: &AppState, id: &str) -> Result<(), String> {
     // 凭证红线（审查 P0 修复）：此处只需摘行，必须读 DB 原始表（占位形态）——
     // 不可走 load_token_store（vault 回填后的明文整表写回，会把其余账号的
     // 明文凭证重新落库）
-    let mut store =
-        crate::store::docs::qoder_token_store_load(&crate::store::db(&state.data_dir));
+    let mut store = crate::store::docs::qoder_token_store_load(&crate::store::db(&state.data_dir));
     if let Some(t) = store.get_mut("tokens").and_then(Value::as_object_mut) {
         t.remove(id);
     }
@@ -469,8 +502,7 @@ pub fn clear_device_flow_creds(state: &AppState, id: &str) -> Result<(), String>
         }
     }
     // DB 行：与 remove_token 同口径读原始占位表（防明文整表写回），目标行移除字段
-    let mut store =
-        crate::store::docs::qoder_token_store_load(&crate::store::db(&state.data_dir));
+    let mut store = crate::store::docs::qoder_token_store_load(&crate::store::db(&state.data_dir));
     if let Some(rec) = store
         .get_mut("tokens")
         .and_then(Value::as_object_mut)
@@ -561,7 +593,9 @@ pub fn resolve_native_risk_identity() -> Option<&'static NativeRiskIdentity> {
                 cmd.creation_flags(0x0800_0000);
             }
             let Ok(out) = cmd.output() else {
-                crate::fs_utils::app_log_default(&format!("{FALLBACK_NOTE}: runtime_info 执行失败"));
+                crate::fs_utils::app_log_default(&format!(
+                    "{FALLBACK_NOTE}: runtime_info 执行失败"
+                ));
                 return None;
             };
             if !out.status.success() {
@@ -627,9 +661,7 @@ fn extend_device_headers_with(
     creds: &QoderCreds,
     native: Option<&NativeRiskIdentity>,
 ) {
-    let has = |h: &[(String, String)], k: &str| {
-        h.iter().any(|(a, _)| a.eq_ignore_ascii_case(k))
-    };
+    let has = |h: &[(String, String)], k: &str| h.iter().any(|(a, _)| a.eq_ignore_ascii_case(k));
     // issue #116：计算机名真值经 ASCII 净化后再入头
     let hostname =
         sanitize_header_ascii(&std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".to_string()));
@@ -773,7 +805,10 @@ pub fn refresh_token_once_ex(
     // 刷新端点不带 Authorization（下方 retain 移除；鉴权完全靠 body 中的 refresh_token）+ Cosy 头
     let mut h = build_auth_headers(creds);
     h.retain(|(k, _)| k != "Authorization");
-    let url = format!("{OPEN_API_BASE}{}", refresh_endpoint_for(&creds.refresh_token));
+    let url = format!(
+        "{OPEN_API_BASE}{}",
+        refresh_endpoint_for(&creds.refresh_token)
+    );
     let (status, body) = post_json(
         agent,
         &url,
@@ -866,13 +901,20 @@ fn apply_refresh_response(out: &mut QoderCreds, body: &serde_json::Value, now_ms
 /// 端点真实方法未实测，若后续发现 404/405 再切 get_json。）
 pub fn fetch_userinfo(agent: &ureq::Agent, creds: &QoderCreds) -> (Option<String>, Option<String>) {
     let url = format!("{OPEN_API_BASE}/api/v1/userinfo");
-    let (status, body) = post_json(agent, &url, &build_auth_headers(creds), &serde_json::json!({}));
+    let (status, body) = post_json(
+        agent,
+        &url,
+        &build_auth_headers(creds),
+        &serde_json::json!({}),
+    );
     if status != 200 {
         return (None, None);
     }
     let Some(b) = body else { return (None, None) };
     // 信封穿透：{data:{uid,nickname}} 或平铺
-    let uid = fs_utils::dig(&b, &["uid", "userId", "user_id", "id"]).and_then(Value::as_str).map(String::from);
+    let uid = fs_utils::dig(&b, &["uid", "userId", "user_id", "id"])
+        .and_then(Value::as_str)
+        .map(String::from);
     let nickname = fs_utils::dig(&b, &["nickname", "nickName", "name", "displayName"])
         .and_then(Value::as_str)
         .map(String::from);
@@ -901,7 +943,11 @@ pub fn plan_display_name(raw: &str) -> String {
     if l.contains("ultra") || l.contains("ultimate") {
         return "旗舰版".into();
     }
-    if l.contains("pro plus") || l.contains("pro+") || l.contains("premium") || l.contains("advanced") {
+    if l.contains("pro plus")
+        || l.contains("pro+")
+        || l.contains("premium")
+        || l.contains("advanced")
+    {
         return "高级版".into();
     }
     if l.contains("pro") || l.contains("professional") {
@@ -921,13 +967,18 @@ pub fn need_plan_fetch(row_ok: bool, stored_plan: &str) -> bool {
 /// GET /api/v2/user/plan → (plan_tier 展示名, user_type, end_date_ms)；失败全 None。
 /// 实测响应：{"user_type":"personal_professional_trial","plan_tier_name":"Pro Trial",
 ///           "is_personal_version":true,"is_paid_plan":false,...,"end_date":1791673619906}
-pub fn fetch_plan(agent: &ureq::Agent, creds: &QoderCreds) -> (Option<String>, Option<String>, Option<i64>) {
+pub fn fetch_plan(
+    agent: &ureq::Agent,
+    creds: &QoderCreds,
+) -> (Option<String>, Option<String>, Option<i64>) {
     let url = format!("{OPEN_API_BASE}/api/v2/user/plan");
     let (status, body, _raw) = get_json(agent, &url, &build_auth_headers(creds));
     if status != 200 {
         return (None, None, None);
     }
-    let Some(b) = body else { return (None, None, None) };
+    let Some(b) = body else {
+        return (None, None, None);
+    };
     // 宽容解析：tier 可能落 plan_tier_name/planTierName/plan_tier/planTier（枚举）等键
     let tier = fs_utils::dig(
         &b,
@@ -939,7 +990,8 @@ pub fn fetch_plan(agent: &ureq::Agent, creds: &QoderCreds) -> (Option<String>, O
         .and_then(Value::as_str)
         .map(String::from);
     let end_date = fs_utils::dig(&b, &["end_date", "endDate"]).and_then(|v| {
-        v.as_i64().or_else(|| v.as_str()?.trim().parse::<i64>().ok())
+        v.as_i64()
+            .or_else(|| v.as_str()?.trim().parse::<i64>().ok())
     });
     (tier, user_type, end_date)
 }
@@ -1011,7 +1063,11 @@ fn job_token_attempts(pat: &str) -> [(&'static str, Value, &'static str); 3] {
             serde_json::json!({ "pat": pat }),
             "exchange+pat",
         ),
-        ("/api/v1/jobToken/exchange", serde_json::json!({}), "exchange"),
+        (
+            "/api/v1/jobToken/exchange",
+            serde_json::json!({}),
+            "exchange",
+        ),
     ]
 }
 
@@ -1040,7 +1096,10 @@ pub fn exchange_job_token(
         }
         if status == 200 {
             if let Some(b) = resp {
-                let token = s_of(fs_utils::dig(&b, &["token", "accessToken", "access_token", "job_token"]));
+                let token = s_of(fs_utils::dig(
+                    &b,
+                    &["token", "accessToken", "access_token", "job_token"],
+                ));
                 if !token.is_empty() {
                     let now_ms = chrono::Utc::now().timestamp_millis();
                     let expires_at_ms = i_of(fs_utils::dig(&b, &["expires_in", "expiresIn"]))
@@ -1062,9 +1121,15 @@ pub fn exchange_job_token(
                 }
             }
             // 200 但无令牌字段：视为该形态不匹配，继续下一通道
-            fs_utils::app_log(data_dir, &format!("qoder jobToken 通道 {tag} 返回 200 但缺少令牌字段"));
+            fs_utils::app_log(
+                data_dir,
+                &format!("qoder jobToken 通道 {tag} 返回 200 但缺少令牌字段"),
+            );
         } else if status != 0 {
-            fs_utils::app_log(data_dir, &format!("qoder jobToken 通道 {tag} → HTTP {status}"));
+            fs_utils::app_log(
+                data_dir,
+                &format!("qoder jobToken 通道 {tag} → HTTP {status}"),
+            );
         } else {
             fs_utils::app_log(data_dir, &format!("qoder jobToken 通道 {tag} 网络不可达"));
         }
@@ -1180,7 +1245,10 @@ pub fn ensure_fresh(
             Ok(new) => {
                 // 落库失败不能静默：否则新作业令牌只存活本轮，下轮仍走 PAT 重换
                 if let Err(e) = save_token_store(state, acct_id, &new) {
-                    fs_utils::app_log(&state.data_dir, &format!("[qoder] token 落库失败(id={acct_id}, PAT通道): {e}"));
+                    fs_utils::app_log(
+                        &state.data_dir,
+                        &format!("[qoder] token 落库失败(id={acct_id}, PAT通道): {e}"),
+                    );
                 }
                 // §5.10：换取产物为全新 Creds 不含指纹，返回前在内存层补注入账号绑定
                 // 指纹（effective_creds 同款合并语义）——否则本轮后续请求丢
@@ -1198,7 +1266,11 @@ pub fn ensure_fresh(
             Err(JobExchangeFail::Rejected) => {
                 // PAT 被拒同样重试无解：回写池 needs_relogin 徽标即时生效
                 //（重导 PAT 并续期成功后由 sync_pool_expiry 复位）
-                mark_needs_relogin(state, acct_id, "PAT 已被服务端拒绝（无效或已吊销），请重新导入 PAT");
+                mark_needs_relogin(
+                    state,
+                    acct_id,
+                    "PAT 已被服务端拒绝（无效或已吊销），请重新导入 PAT",
+                );
                 (creds, false, "pat_rejected")
             }
         };
@@ -1313,8 +1385,7 @@ pub fn ensure_fresh(
 /// CrossProcLock 注释块）。抢锁失败落日志并返回 None——对齐 wb_common
 /// cross_refresh_lock 口径「本轮沿用现有凭证」，调用方报 refresh_busy
 fn cross_refresh_guard(state: &AppState, acct_id: &str) -> Option<CrossProcLock> {
-    let (guard, fail) =
-        CrossProcLock::try_acquire_ns(&state.data_dir, "qrefresh", acct_id, 5_000);
+    let (guard, fail) = CrossProcLock::try_acquire_ns(&state.data_dir, "qrefresh", acct_id, 5_000);
     if guard.is_none() {
         let reason = fail.as_ref().map(|f| f.describe()).unwrap_or_default();
         fs_utils::app_log(
@@ -1352,7 +1423,8 @@ pub fn sync_pool_expiry(state: &AppState, aid: &str, creds: &QoderCreds) {
     if let Some(accounts) = pool.get_mut("accounts").and_then(Value::as_array_mut) {
         for a in accounts.iter_mut() {
             if a.get("id").and_then(Value::as_str) == Some(aid) {
-                a["token_expires_at"] = serde_json::json!(creds.expires_at_ms.map(|ms| ms.div_euclid(1000)));
+                a["token_expires_at"] =
+                    serde_json::json!(creds.expires_at_ms.map(|ms| ms.div_euclid(1000)));
                 a["needs_relogin"] = serde_json::json!(false);
                 a["relogin_reason"] = serde_json::json!("");
                 changed = true;
@@ -1631,10 +1703,16 @@ mod tests {
     #[test]
     fn need_plan_fetch_门控矩阵() {
         assert!(need_plan_fetch(true, ""), "无套餐必查");
-        assert!(need_plan_fetch(true, "Pro Trial"), "openapi 原始展示名待归一");
+        assert!(
+            need_plan_fetch(true, "Pro Trial"),
+            "openapi 原始展示名待归一"
+        );
         assert!(need_plan_fetch(true, "PLAN_TIER_PRO"), "Web 枚举形态待归一");
         assert!(!need_plan_fetch(true, "体验版"), "已归一展示名不再查");
-        assert!(!need_plan_fetch(true, "Teams"), "未知档位映射为自身，不重复查");
+        assert!(
+            !need_plan_fetch(true, "Teams"),
+            "未知档位映射为自身，不重复查"
+        );
         assert!(!need_plan_fetch(false, ""), "行失败（401 自愈未果等）不查");
         assert!(!need_plan_fetch(false, "Pro Trial"));
     }
@@ -1665,11 +1743,17 @@ mod tests {
 
     #[test]
     fn build_auth_headers_carries_cosy_and_device_passthrough() {
-        let mut c = QoderCreds { access_token: "pt-x".into(), ..Default::default() };
+        let mut c = QoderCreds {
+            access_token: "pt-x".into(),
+            ..Default::default()
+        };
         let h = build_auth_headers(&c);
         assert!(h.iter().any(|(k, v)| k == "Cosy-ClientType" && v == "10"));
         // Cosy-MachineId 只来自 creds 透传/注入，原生真值不伪造它
-        assert!(!h.iter().any(|(k, _)| k == "Cosy-MachineId"), "设备头缺失时不得伪造");
+        assert!(
+            !h.iter().any(|(k, _)| k == "Cosy-MachineId"),
+            "设备头缺失时不得伪造"
+        );
         c.machine_id = "mid".into();
         c.machine_token = "mtk".into();
         let h = build_auth_headers(&c);
@@ -1678,7 +1762,9 @@ mod tests {
         // 行为），未装时透传 creds 值——两态均合法，存在性必成立、值条件细分
         assert!(h.iter().any(|(k, _)| k == "Cosy-MachineToken"));
         if resolve_native_risk_identity().is_none() {
-            assert!(h.iter().any(|(k, v)| k == "Cosy-MachineToken" && v == "mtk"));
+            assert!(h
+                .iter()
+                .any(|(k, v)| k == "Cosy-MachineToken" && v == "mtk"));
         }
     }
 
@@ -1700,13 +1786,23 @@ mod tests {
         let mut h = build_auth_headers(&c);
         extend_device_headers_with(&mut h, &c, Some(&n));
         assert!(
-            h.iter().any(|(k, v)| k == "Cosy-MachineToken" && v == "P1gA_true"),
+            h.iter()
+                .any(|(k, v)| k == "Cosy-MachineToken" && v == "P1gA_true"),
             "原生 machineToken 必须替换 dt- 透传值"
         );
-        assert!(!h.iter().any(|(k, v)| k == "Cosy-MachineToken" && v == "dt-stale"));
-        assert!(h.iter().any(|(k, v)| k == "Cosy-MachineCode" && v == "665e041c763d3adcb9"));
-        assert!(h.iter().any(|(k, v)| k == "Cosy-MachineType" && v == "5b91d742146eefbe61"));
-        assert!(h.iter().any(|(k, v)| k == "Cosy-MachineId" && v == "mid"), "MachineId 语义不变");
+        assert!(!h
+            .iter()
+            .any(|(k, v)| k == "Cosy-MachineToken" && v == "dt-stale"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| k == "Cosy-MachineCode" && v == "665e041c763d3adcb9"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| k == "Cosy-MachineType" && v == "5b91d742146eefbe61"));
+        assert!(
+            h.iter().any(|(k, v)| k == "Cosy-MachineId" && v == "mid"),
+            "MachineId 语义不变"
+        );
     }
 
     /// 派生 fallback（客户端未装路径）：machine_id 截断 18/17 hex，幂等不覆盖
@@ -1719,12 +1815,18 @@ mod tests {
         };
         let mut h = Vec::new();
         extend_device_headers_with(&mut h, &c, None);
-        assert!(h.iter().any(|(k, v)| k == "Cosy-MachineCode" && v == "0123456789abcdef01"));
-        assert!(h.iter().any(|(k, v)| k == "Cosy-MachineType" && v == "0123456789abcdef0"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| k == "Cosy-MachineCode" && v == "0123456789abcdef01"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| k == "Cosy-MachineType" && v == "0123456789abcdef0"));
         // 幂等：既有键不覆盖
         let mut h2 = vec![("Cosy-MachineCode".to_string(), "keep".to_string())];
         extend_device_headers_with(&mut h2, &c, None);
-        assert!(h2.iter().any(|(k, v)| k == "Cosy-MachineCode" && v == "keep"));
+        assert!(h2
+            .iter()
+            .any(|(k, v)| k == "Cosy-MachineCode" && v == "keep"));
     }
 
     /// issue #116：计算机名含中文等非 ASCII 时头值必须净化为可见 ASCII
@@ -1733,7 +1835,11 @@ mod tests {
     fn sanitize_header_ascii_filters_non_ascii_and_falls_back() {
         assert_eq!(sanitize_header_ascii("DESKTOP-ABC123"), "DESKTOP-ABC123");
         assert_eq!(sanitize_header_ascii("我的PC-01"), "PC-01");
-        assert_eq!(sanitize_header_ascii("中文机器名"), "PC", "全非 ASCII 回退默认值");
+        assert_eq!(
+            sanitize_header_ascii("中文机器名"),
+            "PC",
+            "全非 ASCII 回退默认值"
+        );
         assert_eq!(sanitize_header_ascii(""), "PC");
         // 控制字符与空白同属头值校验拒绝面，一并过滤
         assert_eq!(sanitize_header_ascii("ab\tc d"), "abcd");
@@ -1766,7 +1872,10 @@ mod tests {
         assert_ne!(job_client_id("pt-xyz"), a, "不同 PAT 不同 clientId");
         // 8-4-4-4-12 UUID 形态
         let parts: Vec<&str> = a.split('-').collect();
-        assert_eq!(parts.iter().map(|p| p.len()).collect::<Vec<_>>(), vec![8, 4, 4, 4, 12]);
+        assert_eq!(
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12]
+        );
         assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
     }
 
@@ -1776,8 +1885,16 @@ mod tests {
         assert_eq!(normalize_expires_in(86_400_000), 86_400_000, "毫秒原样");
         assert_eq!(normalize_expires_in(86_400), 86_400_000, "秒级 ×1000");
         // 阈值边界：30 天秒级恰为分界（>2_592_000 判毫秒原样），其下判秒级 ×1000
-        assert_eq!(normalize_expires_in(2_592_000), 2_592_000_000, "30 天秒级 ×1000");
-        assert_eq!(normalize_expires_in(2_592_001), 2_592_001, "超阈值判毫秒原样");
+        assert_eq!(
+            normalize_expires_in(2_592_000),
+            2_592_000_000,
+            "30 天秒级 ×1000"
+        );
+        assert_eq!(
+            normalize_expires_in(2_592_001),
+            2_592_001,
+            "超阈值判毫秒原样"
+        );
         // 1h 秒级（3600）不得被误判为毫秒（3.6e6 ms 恰为 1h 毫秒级下限之下仍安全）
         assert_eq!(normalize_expires_in(3_600_000), 3_600_000, "1h 毫秒原样");
         assert_eq!(normalize_expires_in(3_600), 3_600_000, "1h 秒级 ×1000");
@@ -1792,14 +1909,46 @@ mod tests {
     /// 服务端永久拒绝归 AuthDead；5xx 服务端故障归 Transient
     #[test]
     fn classify_refresh_status_429_408_transient_rest_4xx_auth_dead() {
-        assert_eq!(classify_refresh_status(429), RefreshFail::Transient, "限流暂态");
-        assert_eq!(classify_refresh_status(408), RefreshFail::Transient, "超时暂态");
-        assert_eq!(classify_refresh_status(401), RefreshFail::AuthDead, "凭证被拒");
-        assert_eq!(classify_refresh_status(403), RefreshFail::AuthDead, "凭证被拒");
-        assert_eq!(classify_refresh_status(400), RefreshFail::AuthDead, "其余 4xx 永久拒绝");
-        assert_eq!(classify_refresh_status(422), RefreshFail::AuthDead, "其余 4xx 永久拒绝");
-        assert_eq!(classify_refresh_status(500), RefreshFail::Transient, "5xx 服务端故障");
-        assert_eq!(classify_refresh_status(503), RefreshFail::Transient, "5xx 服务端故障");
+        assert_eq!(
+            classify_refresh_status(429),
+            RefreshFail::Transient,
+            "限流暂态"
+        );
+        assert_eq!(
+            classify_refresh_status(408),
+            RefreshFail::Transient,
+            "超时暂态"
+        );
+        assert_eq!(
+            classify_refresh_status(401),
+            RefreshFail::AuthDead,
+            "凭证被拒"
+        );
+        assert_eq!(
+            classify_refresh_status(403),
+            RefreshFail::AuthDead,
+            "凭证被拒"
+        );
+        assert_eq!(
+            classify_refresh_status(400),
+            RefreshFail::AuthDead,
+            "其余 4xx 永久拒绝"
+        );
+        assert_eq!(
+            classify_refresh_status(422),
+            RefreshFail::AuthDead,
+            "其余 4xx 永久拒绝"
+        );
+        assert_eq!(
+            classify_refresh_status(500),
+            RefreshFail::Transient,
+            "5xx 服务端故障"
+        );
+        assert_eq!(
+            classify_refresh_status(503),
+            RefreshFail::Transient,
+            "5xx 服务端故障"
+        );
     }
 
     /// 无签名刷新端点按刷新令牌前缀分派（agent2api 情报互证）：
@@ -1812,8 +1961,15 @@ mod tests {
             "/api/v1/jobToken/refresh",
             "作业令牌刷新令牌走 jobToken 通道"
         );
-        assert_eq!(refresh_endpoint_for("dt-xyz"), "/api/v1/deviceToken/refresh");
-        assert_eq!(refresh_endpoint_for(""), "/api/v1/deviceToken/refresh", "空值走设备通道缺省");
+        assert_eq!(
+            refresh_endpoint_for("dt-xyz"),
+            "/api/v1/deviceToken/refresh"
+        );
+        assert_eq!(
+            refresh_endpoint_for(""),
+            "/api/v1/deviceToken/refresh",
+            "空值走设备通道缺省"
+        );
         assert_eq!(
             refresh_endpoint_for("rt-plain"),
             "/api/v1/deviceToken/refresh",
@@ -1845,8 +2001,14 @@ mod tests {
             "无 pat 备份的 jt- 不得误入 PAT 通道（需先经 jobToken 换取）"
         );
         // pt- 直接命中 PAT 通道；设备流凭证走客户端通道
-        assert!(is_pat_channel(&QoderCreds { access_token: "pt-x".into(), ..Default::default() }));
-        assert!(!is_pat_channel(&QoderCreds { access_token: "dt-x".into(), ..Default::default() }));
+        assert!(is_pat_channel(&QoderCreds {
+            access_token: "pt-x".into(),
+            ..Default::default()
+        }));
+        assert!(!is_pat_channel(&QoderCreds {
+            access_token: "dt-x".into(),
+            ..Default::default()
+        }));
         assert!(!is_pat_channel(&QoderCreds::default()));
     }
 
@@ -1861,7 +2023,11 @@ mod tests {
         );
         assert_eq!(attempts[0].2, "me/jobToken");
         // 首通道 body 携带 PAT 派生的稳定 clientId（R-6 抓包固化）
-        assert!(attempts[0].1.get("clientId").and_then(Value::as_str).is_some());
+        assert!(attempts[0]
+            .1
+            .get("clientId")
+            .and_then(Value::as_str)
+            .is_some());
         // 兜底通道仅两条且均指向 exchange（未证实路径，不参与失败分类）
         assert_eq!(attempts[1].0, "/api/v1/jobToken/exchange");
         assert_eq!(attempts[2].0, "/api/v1/jobToken/exchange");
@@ -1897,8 +2063,14 @@ mod tests {
             ("Cosy-Data-Policy".into(), "AGREE".into()),
             ("Cosy-Date".into(), now.to_string()),
             ("Cosy-Clientip".into(), "169.254.0.70".into()),
-            ("Cosy-Key".into(), "cHJvYmVmYWtlZGtleV9ub3Rfc2lnbmF0dXJlX3Rlc3Q=".into()),
-            ("Cosy-Machineid".into(), "34303537-3736-432d-a130-30773a35302d".into()),
+            (
+                "Cosy-Key".into(),
+                "cHJvYmVmYWtlZGtleV9ub3Rfc2lnbmF0dXJlX3Rlc3Q=".into(),
+            ),
+            (
+                "Cosy-Machineid".into(),
+                "34303537-3736-432d-a130-30773a35302d".into(),
+            ),
             ("Cosy-Machineos".into(), "x86_64_windows".into()),
             ("Cosy-Version".into(), "1.32.0".into()),
             ("Login-Version".into(), "v2".into()),
@@ -1920,7 +2092,11 @@ mod tests {
     fn print_probe_result(tag: &str, result: Result<ureq::Response, ureq::Error>) {
         match result {
             Ok(resp) => {
-                println!("[{tag}] HTTP {} content-type={:?}", resp.status(), resp.content_type());
+                println!(
+                    "[{tag}] HTTP {} content-type={:?}",
+                    resp.status(),
+                    resp.content_type()
+                );
                 // 成功情形（SSE 流）：只读前 5 行即主动断开，把推理消耗压到最低
                 use std::io::BufRead;
                 let reader = std::io::BufReader::new(resp.into_reader());
@@ -1928,9 +2104,15 @@ mod tests {
                     match line {
                         Ok(l) if l.is_empty() => continue,
                         Ok(l) => println!("  << {}", &l[..l.len().min(400)]),
-                        Err(e) => { println!("  <read-err> {e}"); break; }
+                        Err(e) => {
+                            println!("  <read-err> {e}");
+                            break;
+                        }
                     }
-                    if i >= 4 { println!("  …(探针截断，主动断开)"); break; }
+                    if i >= 4 {
+                        println!("  …(探针截断，主动断开)");
+                        break;
+                    }
                 }
             }
             Err(ureq::Error::Status(code, resp)) => {
@@ -1949,9 +2131,16 @@ mod tests {
         let acct_id = probe_first_account(&state);
         let agent = probe_agent();
         let (creds, _r, note) = ensure_fresh(&state, &agent, &acct_id, 24);
-        let kind = if creds.access_token.starts_with("pt-") { "pt-" } else { "非pt(作业令牌)" };
+        let kind = if creds.access_token.starts_with("pt-") {
+            "pt-"
+        } else {
+            "非pt(作业令牌)"
+        };
         println!("acct = {acct_id}, ensure_fresh = {note}, token 形态 = {kind}");
-        assert!(!creds.access_token.is_empty(), "无可用凭证（vault 被锁或池空）");
+        assert!(
+            !creds.access_token.is_empty(),
+            "无可用凭证（vault 被锁或池空）"
+        );
         let url = "https://gateway.qoder.com.cn/algo/api/v2/model/list";
         let req = probe_cosy_headers(&creds.access_token)
             .into_iter()
@@ -1968,7 +2157,10 @@ mod tests {
         let agent = probe_agent();
         let (creds, _r, note) = ensure_fresh(&state, &agent, &acct_id, 24);
         println!("acct = {acct_id}, ensure_fresh = {note}");
-        assert!(!creds.access_token.is_empty(), "无可用凭证（vault 被锁或池空）");
+        assert!(
+            !creds.access_token.is_empty(),
+            "无可用凭证（vault 被锁或池空）"
+        );
         let url = "https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation?FetchKeys=llm_model_result&AgentId=agent_common&Encode=0";
         let body = json!({
             "model": "qfmodel",
@@ -2002,7 +2194,11 @@ mod tests {
             for (i, slot) in table.iter_mut().enumerate() {
                 let mut c = i as u32;
                 for _ in 0..8 {
-                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                    c = if c & 1 != 0 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
                 }
                 *slot = c;
             }
@@ -2041,7 +2237,11 @@ mod tests {
             "data:image/png;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(&png)
         );
-        println!("png bytes = {}, data_url len = {}", png.len(), data_url.len());
+        println!(
+            "png bytes = {}, data_url len = {}",
+            png.len(),
+            data_url.len()
+        );
         // 落盘供人工核验 PNG 本体有效（颜色应为深红 #DE1010）
         let _ = std::fs::write("../temp/probe_red.png", &png);
 
@@ -2051,7 +2251,10 @@ mod tests {
         let agent = probe_agent();
         let (creds, _r, note) = ensure_fresh(&state, &agent, &acct_id, 24);
         println!("acct = {acct_id}, ensure_fresh = {note}");
-        assert!(!creds.access_token.is_empty(), "无可用凭证（vault 被锁或池空）");
+        assert!(
+            !creds.access_token.is_empty(),
+            "无可用凭证（vault 被锁或池空）"
+        );
         let config = json!({"is_reasoning": true, "is_vl": true});
 
         // 单变体发送 + 全量聚合回答（生产传输路径：encode_body + 真 COSY 签名）。
@@ -2060,12 +2263,17 @@ mod tests {
             for attempt in 1..=4 {
                 let body_bytes = body.to_string().into_bytes();
                 let mut reader = match super::super::qoder_upstream::make_qoder_request(
-                    creds, &body_bytes, "qfmodel", "system",
+                    creds,
+                    &body_bytes,
+                    "qfmodel",
+                    "system",
                 ) {
                     Ok(r) => r,
                     Err((code, msg, _ra)) => {
-                        println!("[{tag}] HTTP {code}: {}",
-                            msg.chars().take(500).collect::<String>());
+                        println!(
+                            "[{tag}] HTTP {code}: {}",
+                            msg.chars().take(500).collect::<String>()
+                        );
                         return format!("<HTTP {code}>");
                     }
                 };
@@ -2081,22 +2289,35 @@ mod tests {
                 let mut answer = String::new();
                 let mut raw_dump = 0usize;
                 for l in resp_text.lines() {
-                    if l.is_empty() { continue }
+                    if l.is_empty() {
+                        continue;
+                    }
                     if raw_dump < 6 {
                         println!("[{tag}] << {}", &l.chars().take(200).collect::<String>());
                         raw_dump += 1;
                     }
-                    let Some(data) = l.strip_prefix("data:").map(str::trim_start) else { continue };
-                    if data == "[DONE]" { break }
-                    let Ok(env) = serde_json::from_str::<Value>(data) else { continue };
-                    if env.get("statusCodeValue").and_then(Value::as_i64).is_some_and(|c| c != 200) {
+                    let Some(data) = l.strip_prefix("data:").map(str::trim_start) else {
+                        continue;
+                    };
+                    if data == "[DONE]" {
+                        break;
+                    }
+                    let Ok(env) = serde_json::from_str::<Value>(data) else {
+                        continue;
+                    };
+                    if env
+                        .get("statusCodeValue")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|c| c != 200)
+                    {
                         println!("[{tag}] 业务错误: {}", env);
                         break;
                     }
                     if let Some(inner) = env.get("body").and_then(Value::as_str) {
                         if let Ok(chunk) = serde_json::from_str::<Value>(inner) {
-                            if let Some(text) =
-                                chunk.pointer("/choices/0/delta/content").and_then(Value::as_str)
+                            if let Some(text) = chunk
+                                .pointer("/choices/0/delta/content")
+                                .and_then(Value::as_str)
                             {
                                 answer.push_str(text);
                             }
@@ -2110,11 +2331,17 @@ mod tests {
         }
         let new_body = |question: &str| {
             super::super::qoder_upstream::build_upstream_body(
-                "qfmodel", &config,
+                "qfmodel",
+                &config,
                 &[json!({"role": "user", "content": question})],
-                None, None,
-                &super::super::qoder_upstream::ThinkingChoice { enable: None, effort: None },
-                &creds.uid, None,
+                None,
+                None,
+                &super::super::qoder_upstream::ThinkingChoice {
+                    enable: None,
+                    effort: None,
+                },
+                &creds.uid,
+                None,
             )
         };
 
@@ -2141,9 +2368,22 @@ mod tests {
 
         // 判读
         println!("=== 判读 ===");
-        println!("A(data→image_urls): {ans_a} {}", if ans_a.contains("红") { "✅" } else { "❌" });
-        println!("B(外链→image_urls): {ans_b} {}", if ans_b.contains("百度") || ans_b.contains("Baidu") || ans_b.contains("baidu") { "✅" } else { "❌" });
-        println!("C(messages 图块): {ans_c} {}", if ans_c.contains("红") { "✅" } else { "❌" });
+        println!(
+            "A(data→image_urls): {ans_a} {}",
+            if ans_a.contains("红") { "✅" } else { "❌" }
+        );
+        println!(
+            "B(外链→image_urls): {ans_b} {}",
+            if ans_b.contains("百度") || ans_b.contains("Baidu") || ans_b.contains("baidu") {
+                "✅"
+            } else {
+                "❌"
+            }
+        );
+        println!(
+            "C(messages 图块): {ans_c} {}",
+            if ans_c.contains("红") { "✅" } else { "❌" }
+        );
     }
 
     /// 探针 ③（p3-2d）：model/list 真 COSY 签名全量重抓。
@@ -2161,7 +2401,10 @@ mod tests {
         let agent = probe_agent();
         let (creds, _r, note) = ensure_fresh(&state, &agent, &acct_id, 24);
         println!("acct = {acct_id}, ensure_fresh = {note}");
-        assert!(!creds.access_token.is_empty(), "无可用凭证（vault 被锁或池空）");
+        assert!(
+            !creds.access_token.is_empty(),
+            "无可用凭证（vault 被锁或池空）"
+        );
         let identity = super::super::qoder_sign::CosyIdentity {
             user_id: &creds.uid,
             auth_token: &creds.access_token,
@@ -2180,7 +2423,10 @@ mod tests {
                 let status = resp.status();
                 let ctype = resp.content_type().to_string();
                 let body = resp.into_string().unwrap_or_default();
-                println!("[model/list+cosy签名] HTTP {status} content-type={ctype} bytes={}", body.len());
+                println!(
+                    "[model/list+cosy签名] HTTP {status} content-type={ctype} bytes={}",
+                    body.len()
+                );
                 let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../temp/qoder_model_list_full.json");
                 if let Some(parent) = out_path.parent() {
@@ -2190,14 +2436,24 @@ mod tests {
                 println!("全量 JSON 已落盘: {}", out_path.display());
                 // 粗验：chat 数组 + MiniMax 关键字
                 let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                let chat_len = v.get("chat").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-                println!("chat 数组条目 = {chat_len}; 含 MiniMax = {}", body.contains("MiniMax"));
+                let chat_len = v
+                    .get("chat")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                println!(
+                    "chat 数组条目 = {chat_len}; 含 MiniMax = {}",
+                    body.contains("MiniMax")
+                );
                 assert_eq!(status, 200);
                 assert!(chat_len > 0, "响应无 chat 数组");
             }
             Err(ureq::Error::Status(code, resp)) => {
                 let body_text = resp.into_string().unwrap_or_default();
-                println!("[model/list+cosy签名] HTTP {code}: {}", &body_text[..body_text.len().min(600)]);
+                println!(
+                    "[model/list+cosy签名] HTTP {code}: {}",
+                    &body_text[..body_text.len().min(600)]
+                );
                 panic!("签名请求失败 HTTP {code}");
             }
             Err(e) => panic!("NET-ERR: {e}"),

@@ -62,7 +62,8 @@ pub fn migrate_legacy_dirs() -> Option<String> {
         let new_dir = PathBuf::from(&local).join(IDENTIFIER);
         if legacy.is_dir() && dir_is_empty(&new_dir) != Some(false) {
             match copy_dir_recursive(&legacy, &new_dir, &WEBVIEW_CACHE_DIRS) {
-                Ok(_) => notes.push("品牌迁移：WebView2 界面偏好目录已复制迁移（旧目录保留）".to_string()),
+                Ok(_) => notes
+                    .push("品牌迁移：WebView2 界面偏好目录已复制迁移（旧目录保留）".to_string()),
                 Err(e) => {
                     let _ = std::fs::remove_dir_all(&new_dir);
                     notes.push(format!(
@@ -73,17 +74,26 @@ pub fn migrate_legacy_dirs() -> Option<String> {
         }
     }
 
-    if notes.is_empty() { None } else { Some(notes.join("；")) }
+    if notes.is_empty() {
+        None
+    } else {
+        Some(notes.join("；"))
+    }
 }
 
 /// 递归复制目录（复制而非移动：源目录保持完整，老应用可继续使用）。
 /// 目标目录不存在则创建；同名文件直接覆盖（仅在首次迁移时发生）；
 /// 遇到 exclude_dirs 中的目录名则整目录跳过（用于排除 WebView2 缓存）。
 /// 返回复制的文件数。
-pub(crate) fn copy_dir_recursive(src: &PathBuf, dst: &PathBuf, exclude_dirs: &[&str]) -> Result<usize, String> {
+pub(crate) fn copy_dir_recursive(
+    src: &PathBuf,
+    dst: &PathBuf,
+    exclude_dirs: &[&str],
+) -> Result<usize, String> {
     std::fs::create_dir_all(dst).map_err(|e| format!("创建目录 {} 失败: {e}", dst.display()))?;
     let mut copied = 0usize;
-    let entries = std::fs::read_dir(src).map_err(|e| format!("读取 {} 失败: {e}", src.display()))?;
+    let entries =
+        std::fs::read_dir(src).map_err(|e| format!("读取 {} 失败: {e}", src.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("遍历 {} 失败: {e}", src.display()))?;
         let sp = entry.path();
@@ -98,8 +108,7 @@ pub(crate) fn copy_dir_recursive(src: &PathBuf, dst: &PathBuf, exclude_dirs: &[&
             }
             copied += copy_dir_recursive(&sp, &dp, exclude_dirs)?;
         } else if ft.is_file() {
-            std::fs::copy(&sp, &dp)
-                .map_err(|e| format!("复制 {} 失败: {e}", sp.display()))?;
+            std::fs::copy(&sp, &dp).map_err(|e| format!("复制 {} 失败: {e}", sp.display()))?;
             copied += 1;
         }
         // 符号链接等特殊类型跳过（Windows 数据目录中基本不存在）
@@ -171,8 +180,7 @@ impl AppState {
             .map(PathBuf::from)
             .map_err(|_| "无法读取 APPDATA 环境变量".to_string())?;
         let data_dir = appdata.join(DATA_DIR_NAME);
-        std::fs::create_dir_all(&data_dir)
-            .map_err(|e| format!("创建数据目录失败: {e}"))?;
+        std::fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
 
         // 修复 3（issue #153）：canonicalize 解析 Junction/目录联接到真实路径。
         // APPDATA 下若存在联接链（如用户手工迁移目录），路径不解析会让 vault
@@ -266,12 +274,22 @@ impl AppState {
             s.proxy_domains = crate::models::default_proxy_domains();
         }
         // 豆包端点已实测固化，回填默认值；旧默认（doubao.com 首页）也迁移到新默认（用户未自定义才替换）
-        if s.doubao_renew_url.clone().unwrap_or_default().trim().is_empty()
-            || s.doubao_renew_url.clone().unwrap_or_default() == crate::models::legacy_doubao_renew_url()
+        if s.doubao_renew_url
+            .clone()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+            || s.doubao_renew_url.clone().unwrap_or_default()
+                == crate::models::legacy_doubao_renew_url()
         {
             s.doubao_renew_url = Some(crate::models::default_doubao_renew_url());
         }
-        if s.doubao_quota_url.clone().unwrap_or_default().trim().is_empty() {
+        if s.doubao_quota_url
+            .clone()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+        {
             s.doubao_quota_url = Some(crate::models::default_doubao_quota_url());
         }
         // 豆包调度开关（issue #147，默认开）：kv 完全缺失走 Settings::default()
@@ -282,12 +300,13 @@ impl AppState {
         // 「从未配置」判定含损坏 kv（审查 Low）：值存在但解析失败时 kv_get 已
         // 回退默认（豆包双开关落 false），仅按键存在性放行会把损坏行误当
         // 「已配置」漏回填——值不可解析同样视为从未配置
-        if !s.doubao_keepalive_enabled || !s.doubao_quota_enabled || !s.doubao_probe_auto_keepalive {
-            let never_configured =
-                match crate::store::db(&self.data_dir).kv_get_raw("app_settings") {
-                    None => true,
-                    Some(raw) => serde_json::from_str::<serde_json::Value>(&raw).is_err(),
-                };
+        if !s.doubao_keepalive_enabled || !s.doubao_quota_enabled || !s.doubao_probe_auto_keepalive
+        {
+            let never_configured = match crate::store::db(&self.data_dir).kv_get_raw("app_settings")
+            {
+                None => true,
+                Some(raw) => serde_json::from_str::<serde_json::Value>(&raw).is_err(),
+            };
             if never_configured {
                 s.doubao_keepalive_enabled = true;
                 s.doubao_quota_enabled = true;
@@ -326,24 +345,26 @@ impl AppState {
             s.qoder_credits_sync_enabled = true;
             s.qoder_credits_sync_hhmm = "23:40".into();
         }
-        // Qoder 会话流水定时合并（qoder-sessions-compact）：同款零值回填
-        //（kv 完全缺失走派生 Default bool=false 会漏开；时刻为空视为从未配置，回填默认开）
-        if s.qoder_sessions_compact_hhmm.trim().is_empty() {
-            s.qoder_sessions_compact_enabled = true;
-            s.qoder_sessions_compact_hhmm = "04:30".into();
-        }
         // Qoder 积分数据同步模式零值归一：mode 为空视为旧数据（只有 enabled 布尔），
         // 按旧开关派生保持语义：true→every_hours（对齐 Buddy/Trae 默认）、false→off；
         // 间隔小时数并入下方 clamp 循环
         if s.qoder_credits_sync_mode.trim().is_empty() {
-            s.qoder_credits_sync_mode =
-                if s.qoder_credits_sync_enabled { "every_hours" } else { "off" }.into();
+            s.qoder_credits_sync_mode = if s.qoder_credits_sync_enabled {
+                "every_hours"
+            } else {
+                "off"
+            }
+            .into();
         }
         // buddy-ai 积分同步模式零值归一：空视为旧数据（只有 enabled 布尔），
         // 按旧开关派生保持语义：true→daily（原每日定时口径）、false→off
         if s.buddy_ai_credits_sync_mode.trim().is_empty() {
-            s.buddy_ai_credits_sync_mode =
-                if s.buddy_ai_credits_sync_enabled { "daily" } else { "off" }.into();
+            s.buddy_ai_credits_sync_mode = if s.buddy_ai_credits_sync_enabled {
+                "daily"
+            } else {
+                "off"
+            }
+            .into();
         }
         // 模型目录每日同步（Buddy/Trae）：同款零值回填（默认开）；同步幂等且不消耗积分，
         // 无账号时调度器静默跳过，默认开安全
@@ -375,7 +396,11 @@ impl AppState {
             &mut s.buddy_ai_credits_sync_hours,
             &mut s.doubao_sync_hours,
         ] {
-            let v = field.trim().parse::<i64>().map(|h| h.clamp(1, 24)).unwrap_or(2);
+            let v = field
+                .trim()
+                .parse::<i64>()
+                .map(|h| h.clamp(1, 24))
+                .unwrap_or(2);
             *field = v.to_string();
         }
         // buddy-ai 积分同步 every_days 间隔天数：非法回退 1，越界 clamp 到 1..=30
@@ -444,7 +469,10 @@ impl AppState {
                         let mut cleaned = obj.clone();
                         cleaned.remove("notify_wechat_webhook");
                         cleaned.remove("notify_serverchan_sendkey");
-                        let _ = db.kv_set_raw("workbuddy_settings", &serde_json::to_string(&cleaned).unwrap_or_default());
+                        let _ = db.kv_set_raw(
+                            "workbuddy_settings",
+                            &serde_json::to_string(&cleaned).unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -493,10 +521,19 @@ mod tests {
         );
         assert_eq!(s.notify_serverchan_sendkey.as_deref(), Some("SCT123"));
         // 落盘验证：kv app_settings 已含迁移值；旧 kv 通知键已移除（其余字段保留）
-        let persisted: crate::models::Settings = crate::store::db(&st.data_dir).kv_get("app_settings");
-        assert_eq!(persisted.notify_serverchan_sendkey.as_deref(), Some("SCT123"));
-        let wb_raw = crate::store::db(&st.data_dir).kv_get_raw("workbuddy_settings").unwrap();
-        assert!(!wb_raw.contains("notify_wechat_webhook"), "旧通知键应被移除: {wb_raw}");
+        let persisted: crate::models::Settings =
+            crate::store::db(&st.data_dir).kv_get("app_settings");
+        assert_eq!(
+            persisted.notify_serverchan_sendkey.as_deref(),
+            Some("SCT123")
+        );
+        let wb_raw = crate::store::db(&st.data_dir)
+            .kv_get_raw("workbuddy_settings")
+            .unwrap();
+        assert!(
+            !wb_raw.contains("notify_wechat_webhook"),
+            "旧通知键应被移除: {wb_raw}"
+        );
         assert!(wb_raw.contains("other_field"), "其余字段保留: {wb_raw}");
         // 幂等：再次读取结果一致（迁移已持久化，不再重复触发）
         let s2 = st.settings();
@@ -510,9 +547,17 @@ mod tests {
     fn settings_notify_not_revived_after_explicit_clear() {
         let st = tmp_state("no_revive");
         let db = crate::store::db(&st.data_dir);
-        db.kv_set_raw("workbuddy_settings", r#"{"notify_wechat_webhook":"https://old.example.com/hook"}"#).unwrap();
+        db.kv_set_raw(
+            "workbuddy_settings",
+            r#"{"notify_wechat_webhook":"https://old.example.com/hook"}"#,
+        )
+        .unwrap();
         let s = st.settings();
-        assert_eq!(s.notify_webhook_url.as_deref(), Some("https://old.example.com/hook"), "首启迁移生效");
+        assert_eq!(
+            s.notify_webhook_url.as_deref(),
+            Some("https://old.example.com/hook"),
+            "首启迁移生效"
+        );
         // 模拟用户在面板清空渠道：app_settings 存 null（前端 `|| null` 语义）
         db.kv_set_raw(
             "app_settings",
@@ -530,11 +575,25 @@ mod tests {
     fn settings_migration_skipped_when_panel_already_set() {
         let st = tmp_state("no_overwrite");
         let db = crate::store::db(&st.data_dir);
-        db.kv_set_raw("app_settings", r#"{"notify_webhook_url":"https://new.example.com/hook"}"#).unwrap();
-        db.kv_set_raw("workbuddy_settings", r#"{"notify_wechat_webhook":"https://old.example.com/hook"}"#).unwrap();
+        db.kv_set_raw(
+            "app_settings",
+            r#"{"notify_webhook_url":"https://new.example.com/hook"}"#,
+        )
+        .unwrap();
+        db.kv_set_raw(
+            "workbuddy_settings",
+            r#"{"notify_wechat_webhook":"https://old.example.com/hook"}"#,
+        )
+        .unwrap();
         let s = st.settings();
-        assert_eq!(s.notify_webhook_url.as_deref(), Some("https://new.example.com/hook"));
-        assert_eq!(s.notify_serverchan_sendkey, None, "webhook 已配置时整体跳过搬运");
+        assert_eq!(
+            s.notify_webhook_url.as_deref(),
+            Some("https://new.example.com/hook")
+        );
+        assert_eq!(
+            s.notify_serverchan_sendkey, None,
+            "webhook 已配置时整体跳过搬运"
+        );
         let _ = std::fs::remove_dir_all(&st.data_dir);
     }
 
@@ -543,7 +602,10 @@ mod tests {
     fn settings_migration_ignores_blank_legacy_values() {
         let st = tmp_state("blank");
         crate::store::db(&st.data_dir)
-            .kv_set_raw("workbuddy_settings", r#"{"notify_wechat_webhook":"  ","notify_serverchan_sendkey":""}"#)
+            .kv_set_raw(
+                "workbuddy_settings",
+                r#"{"notify_wechat_webhook":"  ","notify_serverchan_sendkey":""}"#,
+            )
             .unwrap();
         let s = st.settings();
         assert_eq!(s.notify_webhook_url, None);

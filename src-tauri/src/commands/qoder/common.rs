@@ -214,9 +214,11 @@ pub(crate) fn live_account_id(_state: &AppState) -> Option<String> {
 /// （fail-open：保存守卫放行、切换来源槽不回写）。
 #[cfg(windows)]
 pub(crate) fn live_work_account_id(state: &AppState) -> Option<String> {
-    let data_dir =
-        crate::switcher::profile::profile_for(crate::switcher::TargetApp::QoderWork, &state.data_dir)
-            .data_dir;
+    let data_dir = crate::switcher::profile::profile_for(
+        crate::switcher::TargetApp::QoderWork,
+        &state.data_dir,
+    )
+    .data_dir;
     let uid = super::ide_store::scan_work_login_uid(&data_dir)?;
     Some(
         load_pool(state)
@@ -365,11 +367,7 @@ pub(crate) fn ide_exe_candidates(state: &AppState) -> Vec<PathBuf> {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         let programs = PathBuf::from(&local).join("Programs");
         // 0.4.3+ 拆分形态：真 IDE 独立目录
-        out.push(
-            programs
-                .join("Qoder CN IDE")
-                .join("Qoder CN IDE.exe"),
-        );
+        out.push(programs.join("Qoder CN IDE").join("Qoder CN IDE.exe"));
         // 旧版一体化形态：Programs\Qoder CN\Qoder CN.exe（现已是 Work 本体，兜底）
         let base = programs.join("Qoder CN");
         out.push(base.join("Qoder CN.exe"));
@@ -534,12 +532,8 @@ fn launcher_version(launcher_exe: &std::path::Path) -> Option<String> {
 /// async 命令：内部 tasklist 子进程 + 磁盘探测会阻塞数百毫秒，同步命令会卡死主线程
 #[tauri::command(async)]
 pub fn qoder_env_check(state: State<AppState>) -> serde_json::Value {
-    let exe = ide_exe_candidates(&state)
-        .into_iter()
-        .find(|p| p.exists());
-    let work_exe = work_exe_candidates(&state)
-        .into_iter()
-        .find(|p| p.exists());
+    let exe = ide_exe_candidates(&state).into_iter().find(|p| p.exists());
+    let work_exe = work_exe_candidates(&state).into_iter().find(|p| p.exists());
     let data_dir = ide_data_dir();
     let data_dir_str = data_dir.as_ref().map(|p| p.to_string_lossy().to_string());
     // macOS 适配预留：USERPROFILE 为 Windows 专属主目录变量，macOS 下为空字符串
@@ -578,10 +572,9 @@ pub fn qoder_env_check(state: State<AppState>) -> serde_json::Value {
 // ── 打开客户端（对照 commands/env.rs open_buddy_app 极简版：spawn 不等待）──
 
 fn spawn_first_existing(candidates: Vec<PathBuf>, display: &str) -> Result<(), String> {
-    let exe = candidates
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| format!("未检测到 {display} 客户端，请先安装或在「环境配置」手动指定路径"))?;
+    let exe = candidates.into_iter().find(|p| p.exists()).ok_or_else(|| {
+        format!("未检测到 {display} 客户端，请先安装或在「环境配置」手动指定路径")
+    })?;
     Command::new(&exe)
         .spawn()
         .map_err(|e| format!("启动 {display} 失败: {e}"))?;

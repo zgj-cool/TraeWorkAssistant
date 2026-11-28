@@ -53,13 +53,20 @@ fn open_ro(path: &Path) -> Option<rusqlite::Connection> {
 
 /// 读 ItemTable 单键；值列为 BLOB 时按 UTF-8 解码（失败 → None，保守不动）
 fn read_key(conn: &rusqlite::Connection, key: &str) -> Option<KeyVal> {
-    let mut stmt = conn.prepare("SELECT value FROM ItemTable WHERE key = ?1").ok()?;
+    let mut stmt = conn
+        .prepare("SELECT value FROM ItemTable WHERE key = ?1")
+        .ok()?;
     let mut rows = stmt.query(rusqlite::params![key]).ok()?;
     let row = rows.next().ok()??;
     let v = row.get::<_, rusqlite::types::Value>(0).ok()?;
     match v {
-        rusqlite::types::Value::Text(s) => Some(KeyVal { text: s, blob: false }),
-        rusqlite::types::Value::Blob(b) => String::from_utf8(b).ok().map(|text| KeyVal { text, blob: true }),
+        rusqlite::types::Value::Text(s) => Some(KeyVal {
+            text: s,
+            blob: false,
+        }),
+        rusqlite::types::Value::Blob(b) => String::from_utf8(b)
+            .ok()
+            .map(|text| KeyVal { text, blob: true }),
         _ => None,
     }
 }
@@ -144,8 +151,11 @@ fn bak_path(vscdb: &Path) -> std::path::PathBuf {
 }
 
 fn write_keys(vscdb: &Path, writes: &[(&str, String, bool)]) -> Result<(), String> {
-    let mut conn = rusqlite::Connection::open(vscdb).map_err(|e| format!("打开 state.vscdb 失败: {e}"))?;
-    let tx = conn.transaction().map_err(|e| format!("开启事务失败: {e}"))?;
+    let mut conn =
+        rusqlite::Connection::open(vscdb).map_err(|e| format!("打开 state.vscdb 失败: {e}"))?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("开启事务失败: {e}"))?;
     for (key, val, blob) in writes {
         let v: rusqlite::types::Value = if *blob {
             rusqlite::types::Value::Blob(val.as_bytes().to_vec())
@@ -159,7 +169,8 @@ fn write_keys(vscdb: &Path, writes: &[(&str, String, bool)]) -> Result<(), Strin
         )
         .map_err(|e| format!("写入 {key} 失败: {e}"))?;
     }
-    tx.commit().map_err(|e| format!("提交 state.vscdb 失败: {e}"))
+    tx.commit()
+        .map_err(|e| format!("提交 state.vscdb 失败: {e}"))
 }
 
 /// F-80 §5.10.2：单键 TEXT upsert（键不存在则插入）。文件缺失 → Ok(false)
@@ -171,14 +182,17 @@ pub fn upsert_text_key(vscdb: &Path, key: &str, val: &str) -> Result<bool, Strin
     }
     let mut conn =
         rusqlite::Connection::open(vscdb).map_err(|e| format!("打开 state.vscdb 失败: {e}"))?;
-    let tx = conn.transaction().map_err(|e| format!("开启事务失败: {e}"))?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("开启事务失败: {e}"))?;
     tx.execute(
         "INSERT INTO ItemTable(key, value) VALUES(?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         rusqlite::params![key, val],
     )
     .map_err(|e| format!("写入 {key} 失败: {e}"))?;
-    tx.commit().map_err(|e| format!("提交 state.vscdb 失败: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("提交 state.vscdb 失败: {e}"))?;
     Ok(true)
 }
 
@@ -195,12 +209,18 @@ fn merge_value(cur: Option<&str>, pre: &str) -> Option<(String, usize)> {
             if c == pre {
                 return None;
             }
-            let (cv, pv) = (serde_json::from_str::<serde_json::Value>(c).ok()?, serde_json::from_str::<serde_json::Value>(pre).ok()?);
+            let (cv, pv) = (
+                serde_json::from_str::<serde_json::Value>(c).ok()?,
+                serde_json::from_str::<serde_json::Value>(pre).ok()?,
+            );
             let (merged, added) = merge_json(&cv, &pv)?;
             if added == 0 {
                 return None;
             }
-            Some((serde_json::to_string(&merged).unwrap_or_else(|_| c.to_string()), added))
+            Some((
+                serde_json::to_string(&merged).unwrap_or_else(|_| c.to_string()),
+                added,
+            ))
         }
     }
 }
@@ -223,14 +243,20 @@ fn count_items(raw: &str) -> usize {
 /// JSON 结构合并（快照 cur 在先，pre-only 条目追加）：
 /// 数组 → 按条目身份键去重追加；含 entries 数组的对象 → 合并 entries；
 /// 其他对象 → 按键合并（cur 键优先）；其余形态 → None（不合并）
-fn merge_json(cur: &serde_json::Value, pre: &serde_json::Value) -> Option<(serde_json::Value, usize)> {
+fn merge_json(
+    cur: &serde_json::Value,
+    pre: &serde_json::Value,
+) -> Option<(serde_json::Value, usize)> {
     match (cur, pre) {
         (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
             let (merged, added) = merge_array(a, b);
             Some((serde_json::Value::Array(merged), added))
         }
         (serde_json::Value::Object(_), serde_json::Value::Object(_)) => {
-            let (ce, pe) = (cur.get("entries").and_then(|v| v.as_array()), pre.get("entries").and_then(|v| v.as_array()));
+            let (ce, pe) = (
+                cur.get("entries").and_then(|v| v.as_array()),
+                pre.get("entries").and_then(|v| v.as_array()),
+            );
             match (ce, pe) {
                 (Some(a), Some(b)) => {
                     let (merged, added) = merge_array(a, b);
@@ -256,7 +282,10 @@ fn merge_json(cur: &serde_json::Value, pre: &serde_json::Value) -> Option<(serde
     }
 }
 
-fn merge_array(cur: &[serde_json::Value], pre: &[serde_json::Value]) -> (Vec<serde_json::Value>, usize) {
+fn merge_array(
+    cur: &[serde_json::Value],
+    pre: &[serde_json::Value],
+) -> (Vec<serde_json::Value>, usize) {
     let mut seen: HashSet<String> = cur.iter().map(item_key).collect();
     let mut out = cur.to_vec();
     let mut added = 0usize;
@@ -303,29 +332,42 @@ mod tests {
     /// 造库：ItemTable(key TEXT PRIMARY KEY, value BLOB)，value 按 blob 标志存 BLOB/TEXT
     fn seed(path: &std::path::Path, rows: &[(&str, &str, bool)]) -> rusqlite::Connection {
         let conn = rusqlite::Connection::open(path).unwrap();
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT PRIMARY KEY, value BLOB)")
-            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT PRIMARY KEY, value BLOB)",
+        )
+        .unwrap();
         for (k, v, blob) in rows {
             let val = if *blob {
                 rusqlite::types::Value::Blob(v.as_bytes().to_vec())
             } else {
                 rusqlite::types::Value::Text((*v).to_string())
             };
-            conn.execute("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?1, ?2)", rusqlite::params![k, val])
-                .unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?1, ?2)",
+                rusqlite::params![k, val],
+            )
+            .unwrap();
         }
         conn
     }
 
     fn read_text(path: &std::path::Path, key: &str) -> Option<String> {
-        let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let conn =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
         read_key(&conn, key).map(|k| k.text)
     }
 
     #[test]
     fn snapshot_读取text与blob两种存储() {
         let p = tmp_db("snap");
-        seed(&p, &[(KEY_PROJECT_FOLDERS, "[{\"id\":\"a\"}]", true), (KEY_RECENT_PATHS, "{\"entries\":[]}", false)]);
+        seed(
+            &p,
+            &[
+                (KEY_PROJECT_FOLDERS, "[{\"id\":\"a\"}]", true),
+                (KEY_RECENT_PATHS, "{\"entries\":[]}", false),
+            ],
+        );
         let g = snapshot_global_keys(&p);
         assert_eq!(g.project_folders.as_deref(), Some("[{\"id\":\"a\"}]"));
         assert_eq!(g.recent_paths.as_deref(), Some("{\"entries\":[]}"));
@@ -336,7 +378,14 @@ mod tests {
     #[test]
     fn 快照缺键时整体补入切换前的值() {
         let p = tmp_db("miss");
-        seed(&p, &[(KEY_RECENT_PATHS, "{\"entries\":[{\"folderUri\":\"file:///x\"}]}", false)]);
+        seed(
+            &p,
+            &[(
+                KEY_RECENT_PATHS,
+                "{\"entries\":[{\"folderUri\":\"file:///x\"}]}",
+                false,
+            )],
+        );
         let pre = GlobalKeys {
             project_folders: Some("[{\"id\":\"p1\"},{\"id\":\"p2\"}]".into()),
             recent_paths: None,
@@ -345,7 +394,10 @@ mod tests {
         };
         let msg = merge_global_keys(&p, &pre).unwrap().unwrap();
         assert!(msg.contains("项目列表 +2"), "{msg}");
-        assert_eq!(read_text(&p, KEY_PROJECT_FOLDERS).as_deref(), Some("[{\"id\":\"p1\"},{\"id\":\"p2\"}]"));
+        assert_eq!(
+            read_text(&p, KEY_PROJECT_FOLDERS).as_deref(),
+            Some("[{\"id\":\"p1\"},{\"id\":\"p2\"}]")
+        );
         // 未提供的键零改动
         assert_eq!(
             read_text(&p, KEY_RECENT_PATHS).as_deref(),
@@ -394,7 +446,8 @@ mod tests {
         let pre = GlobalKeys {
             project_folders: None,
             recent_paths: Some(
-                "{\"entries\":[{\"folderUri\":\"file:///curr\"},{\"folderUri\":\"file:///old\"}]}".into(),
+                "{\"entries\":[{\"folderUri\":\"file:///curr\"},{\"folderUri\":\"file:///old\"}]}"
+                    .into(),
             ),
             folders_blob: false,
             recent_blob: false,
@@ -434,7 +487,10 @@ mod tests {
             recent_blob: false,
         };
         assert!(merge_global_keys(&p, &pre).unwrap().is_none());
-        assert_eq!(read_text(&p, KEY_PROJECT_FOLDERS).as_deref(), Some("not-json"));
+        assert_eq!(
+            read_text(&p, KEY_PROJECT_FOLDERS).as_deref(),
+            Some("not-json")
+        );
         let _ = std::fs::remove_file(&p);
     }
 

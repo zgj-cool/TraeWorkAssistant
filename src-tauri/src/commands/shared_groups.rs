@@ -46,7 +46,10 @@ pub(crate) fn validate_name(
 /// 池整读（B5 raw 版）：rows_all 失败显式上抛（docs::wb_pool_load / qoder_pool_load
 /// 内部静默空集，读失败会走「空池回落」伪成功）；形状与两者一致
 /// （{accounts: [...]}），wb_pool_save / qoder_pool_save 对称
-fn pool_load_checked(store: &crate::store::Store, table: &str) -> Result<serde_json::Value, String> {
+fn pool_load_checked(
+    store: &crate::store::Store,
+    table: &str,
+) -> Result<serde_json::Value, String> {
     let accounts: Vec<serde_json::Value> = store
         .rows_all(table)?
         .into_iter()
@@ -130,7 +133,14 @@ pub fn shared_groups_list(state: State<AppState>) -> Vec<GroupView> {
         .map(|g| {
             let uids = uids_by_gid.remove(&g.id).unwrap_or_default();
             let count = uids.len();
-            GroupView { id: g.id, name: g.name, color: g.color, order: g.order, count, uids }
+            GroupView {
+                id: g.id,
+                name: g.name,
+                color: g.color,
+                order: g.order,
+                count,
+                uids,
+            }
         })
         .collect()
 }
@@ -146,7 +156,14 @@ pub(crate) fn list_for_pool(
         .map(|g| {
             let uids = uids_by_gid.get(&g.id).cloned().unwrap_or_default();
             let count = uids.len();
-            GroupView { id: g.id, name: g.name, color: g.color, order: g.order, count, uids }
+            GroupView {
+                id: g.id,
+                name: g.name,
+                color: g.color,
+                order: g.order,
+                count,
+                uids,
+            }
         })
         .collect()
 }
@@ -155,20 +172,40 @@ pub(crate) fn list_for_pool(
 
 /// 创建共享分组（shg_ 前缀 + 全局重名校验）。
 /// 持 group_defs_lock：defs「load→save」整体互斥，防并发创建/删除互相覆盖
-pub(crate) fn create_inner(state: &AppState, name: String, color: String) -> Result<String, String> {
-    let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+pub(crate) fn create_inner(
+    state: &AppState,
+    name: String,
+    color: String,
+) -> Result<String, String> {
+    let _guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut defs = defs_load(state);
     let name = validate_name(&defs, &name, None)?;
     let rand = uuid::Uuid::new_v4().simple().to_string();
-    let id = format!("shg_{}{}", chrono::Local::now().timestamp_millis(), &rand[..4]);
+    let id = format!(
+        "shg_{}{}",
+        chrono::Local::now().timestamp_millis(),
+        &rand[..4]
+    );
     let order = (defs.len() as i32) + 1;
-    defs.push(Group { id: id.clone(), name, color, order });
+    defs.push(Group {
+        id: id.clone(),
+        name,
+        color,
+        order,
+    });
     defs_save(state, &defs)?;
     Ok(id)
 }
 
 #[tauri::command]
-pub fn shared_groups_create(state: State<AppState>, name: String, color: String) -> Result<String, String> {
+pub fn shared_groups_create(
+    state: State<AppState>,
+    name: String,
+    color: String,
+) -> Result<String, String> {
     create_inner(&state, name, color)
 }
 
@@ -180,7 +217,10 @@ pub(crate) fn update_inner(
     color: Option<String>,
     order: Option<i32>,
 ) -> Result<(), String> {
-    let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut defs = defs_load(state);
     // 先校验后可变借用（规避 iter_mut 与校验读借用冲突，对齐 qoder 实现）
     let new_name = match name.as_deref() {
@@ -242,7 +282,10 @@ pub(crate) fn delete_inner(
         let _guard = state.wb_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut pool = pool_load_checked(&store, "wb_accounts")?;
         let mut changed = false;
-        if let Some(arr) = pool.get_mut("accounts").and_then(serde_json::Value::as_array_mut) {
+        if let Some(arr) = pool
+            .get_mut("accounts")
+            .and_then(serde_json::Value::as_array_mut)
+        {
             for a in arr.iter_mut() {
                 if a.get("group_id").and_then(|v| v.as_str()) == Some(id) {
                     a["group_id"] = serde_json::json!("");
@@ -255,7 +298,10 @@ pub(crate) fn delete_inner(
         }
         // ② 删定义（同一临界区内取 defs 锁）
         {
-            let _defs = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _defs = state
+                .group_defs_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             // ①a 复删 Trae 成员（幂等）：闭合「①a 已删、② 未删定义」窗口内并发
             // group_move 持 defs 锁复检通过、把账号重新绑进本分组的幽灵绑定
             // （删定义后 membership 悬空）。复检与写入在 defs 锁内整体串行，
@@ -273,10 +319,16 @@ pub(crate) fn delete_inner(
     // ①c Qoder 成员回落（Value 语义直改保留未知字段，持 qoder_pool_lock——
     // qoder::common 为私有模块，此处与 WB 侧同构实现）
     {
-        let _guard = state.qoder_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .qoder_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut pool = pool_load_checked(&store, "qoder_accounts")?;
         let mut changed = false;
-        if let Some(arr) = pool.get_mut("accounts").and_then(serde_json::Value::as_array_mut) {
+        if let Some(arr) = pool
+            .get_mut("accounts")
+            .and_then(serde_json::Value::as_array_mut)
+        {
             for a in arr.iter_mut() {
                 if a.get("group_id").and_then(|v| v.as_str()) == Some(id) {
                     a["group_id"] = serde_json::json!("");
@@ -291,10 +343,16 @@ pub(crate) fn delete_inner(
     // ①d Buddy 国际版成员回落（持 buddy_ai_pool_lock；锁序 wb→buddy 与迁移路径一致）：
     // 原遗漏会让 buddy_ai_accounts.group_id 悬空指向已删分组
     {
-        let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .buddy_ai_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut pool = crate::store::docs::buddy_ai_pool_load(&store);
         let mut changed = false;
-        if let Some(arr) = pool.get_mut("accounts").and_then(serde_json::Value::as_array_mut) {
+        if let Some(arr) = pool
+            .get_mut("accounts")
+            .and_then(serde_json::Value::as_array_mut)
+        {
             for a in arr.iter_mut() {
                 if a.get("group_id").and_then(|v| v.as_str()) == Some(id) {
                     a["group_id"] = serde_json::json!("");
@@ -309,7 +367,10 @@ pub(crate) fn delete_inner(
     // ①e 豆包成员回落（持 doubao_pool_lock；typed 池，group_id=None 即未分组）：
     // 与 ①d 同理，防 doubao_accounts.group_id 悬空指向已删分组
     {
-        let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .doubao_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut pool = crate::store::docs::doubao_pool_load(&store);
         let mut changed = false;
         for a in pool.accounts.iter_mut() {
@@ -363,7 +424,7 @@ pub(crate) fn delete_inner(
             &state.data_dir,
             &format!("分组 {id} 已删除：同步清理了引用它的 API Key allowed_groups"),
         );
-    }    // ④ 联动：成员回落 / 池筛选变更都影响调度池；Key 约束展开索引失效
+    } // ④ 联动：成员回落 / 池筛选变更都影响调度池；Key 约束展开索引失效
     if refs_changed {
         crate::commands::api_server::reload_pools_if_running(state, runtime);
     }
@@ -403,9 +464,21 @@ mod tests {
 
     #[test]
     fn validate_name_global_unique() {
-        let defs = vec![Group { id: "shg_1".into(), name: "主号".into(), color: String::new(), order: 1 }];
-        assert!(validate_name(&defs, "  主号 ", None).is_err(), "全局重名拒绝");
-        assert_eq!(validate_name(&defs, "  主号 ", Some("shg_1")).unwrap(), "主号", "排除自身后放行");
+        let defs = vec![Group {
+            id: "shg_1".into(),
+            name: "主号".into(),
+            color: String::new(),
+            order: 1,
+        }];
+        assert!(
+            validate_name(&defs, "  主号 ", None).is_err(),
+            "全局重名拒绝"
+        );
+        assert_eq!(
+            validate_name(&defs, "  主号 ", Some("shg_1")).unwrap(),
+            "主号",
+            "排除自身后放行"
+        );
         assert!(validate_name(&defs, "   ", None).is_err(), "空名拒绝");
     }
 

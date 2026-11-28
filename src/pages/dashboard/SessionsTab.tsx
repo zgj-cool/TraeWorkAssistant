@@ -22,9 +22,14 @@ import type { PlatformScope } from './KpiRow';
  * 三平台均支持多选合计积分：点击整行或行首复选框即选中/取消（跨页保留，
  * 筛选变化即清空）。Trae / Buddy 经 API 网关转发时一个任务会拆成多条会话，
  * 逐行累加不便；Qoder 官网采集已把同任务流水合并成单行，选中即任务总消耗。
+ * 另支持 Shift 连选：普通点击记锚点，按住 Shift 点击即选中（或取消，方向随锚点
+ * 那次点击）两行之间的整段，语义同 Windows 资源管理器的 Shift 多选，
+ * 再次 Shift 点击其它行可伸缩区间；锚点不在当前页时退化为普通点击。
  */
 
-const PAGE_SIZE = 50;
+/** 每页条数可选项（后端 page_size 上限 200，见各 usage_sessions 命令） */
+const PAGE_SIZES = [50, 100, 150, 200] as const;
+const DEFAULT_PAGE_SIZE = PAGE_SIZES[0];
 
 /**
  * 行键（React key 与勾选态共用）：同账号 + 会话 + 秒级时间戳 + 页内序号。
@@ -86,6 +91,8 @@ export default function SessionsTab({
   const [model, setModel] = useState('');
   const [userId, setUserId] = useState('');
   const [page, setPage] = useState(1);
+  // 每页条数（50 / 100 / 150 / 200）：改每页条数后回到第 1 页并按新尺寸重查
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [data, setData] = useState<UsageSessionsResult | null>(null);
   const [loading, setLoading] = useState(false);
   // 审查 No.11：查询失败持久错误态（toast 稍纵即逝；横幅保留至下次成功查询）
@@ -105,6 +112,16 @@ export default function SessionsTab({
   const [selected, setSelected] = useState<Record<string, UsageSessionView>>({});
   // 表头「全选本页」复选框的三态（部分选中显示 indeterminate）
   const headCbRef = useRef<HTMLInputElement>(null);
+  // Shift 连选锚点（对齐 Windows 资源管理器）：key = 上一次单击的行，action = 那次点击
+  // 对该行的作用方向——shift 点击时把锚点到当前行整段按同方向选中/取消。
+  // 锚点只在普通单击时移动；翻页保留（跨页时退化为普通点击）/ 改筛选 / 清空时置空。
+  const anchorRef = useRef<{
+    key: string;
+    action: 'select' | 'deselect';
+  } | null>(null);
+  // 连选基准快照：锚点那次单击「之前」的勾选态。每次 shift 连选都以它重算区间，
+  // 因此反向再 shift 点击会把上一次多选的段自动还原（区间可伸缩）。
+  const baseRef = useRef<Record<string, UsageSessionView>>({});
 
   const toggleDetail = (key: string, r: UsageSessionView) => {
     if (expandedKey === key) {
@@ -150,9 +167,12 @@ export default function SessionsTab({
 
   // 筛选条件变化（含看板刷新）即清空勾选：行键带页内序号，结果集一变就可能
   // 指向另一行，留着会让合计变成「看不见的积分」。翻页不在依赖内——跨页累加是主要用法。
+  // 改每页条数同理会重排页内序号（同一行换了行键），同样清空，避免选中态凭空消失。
   useEffect(() => {
     setSelected({});
-  }, [scope, start, end, model, userId, refreshKey]);
+    anchorRef.current = null;
+    baseRef.current = {};
+  }, [scope, start, end, model, userId, pageSize, refreshKey]);
 
   useEffect(() => {
     // D4（审查修复清单 v1.4.9）：开始日期晚于结束日期时不发无效请求（原实现
@@ -178,7 +198,7 @@ export default function SessionsTab({
       model: model || null,
       userId: userId || null,
       page,
-      pageSize: PAGE_SIZE,
+      pageSize,
     })
       .then((r) => {
         if (!cancelled) {
@@ -204,7 +224,7 @@ export default function SessionsTab({
     return () => {
       cancelled = true;
     };
-  }, [scope, start, end, model, userId, page, refreshKey, pushToast]);
+  }, [scope, start, end, model, userId, page, pageSize, refreshKey, pushToast]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   // ---- 勾选合计（Trae / Buddy）----
@@ -220,15 +240,49 @@ export default function SessionsTab({
   // 三平台均渲染勾选列（行点击与复选框同效，供多选合计积分）
   const selCol = true;
 
-  const toggleSelected = (key: string, r: UsageSessionView) =>
+  /** 单行选中/取消（先把当前勾选快照记为连选基准，再刷新 shift 锚点） */
+  const toggleOne = (key: string, r: UsageSessionView) => {
+    const deselect = Boolean(selected[key]);
+    baseRef.current = selected;
     setSelected((prev) => {
       if (!prev[key]) return { ...prev, [key]: r };
       const next = { ...prev };
       delete next[key];
       return next;
     });
+    anchorRef.current = { key, action: deselect ? 'deselect' : 'select' };
+  };
+
+  /**
+   * 行点击（整行与行首复选框同效）：
+   * - 普通点击 = 单行选中/取消，并把该行记为 shift 锚点；
+   * - Shift + 点击 = 锚点到当前行整段按锚点那次点击的方向选中/取消（同 Windows
+   *   资源管理器）；区间以「锚点点击前的勾选快照」为基准重算，因此再次 Shift
+   *   点击其它行可以把区间收缩回去（上次多选的段自动还原），锚点保持不动。
+   *   锚点不在本页（翻页前点的）时退化为普通点击。
+   */
+  const toggleSelected = (key: string, r: UsageSessionView, shift = false) => {
+    const anchor = anchorRef.current;
+    const from = anchor ? pageRowKeys.indexOf(anchor.key) : -1;
+    const to = pageRowKeys.indexOf(key);
+    if (!shift || !anchor || from < 0 || to < 0) {
+      toggleOne(key, r);
+      return;
+    }
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    // 以锚点点击前的快照为基准：区间内按方向应用，区间外保持原态（支持收缩）
+    const next = { ...baseRef.current };
+    for (let i = lo; i <= hi; i++) {
+      if (anchor.action === 'select') next[pageRowKeys[i]] = pageRows[i];
+      else delete next[pageRowKeys[i]];
+    }
+    setSelected(next);
+  };
 
   const togglePageSelected = () => {
+    anchorRef.current = null;
+    baseRef.current = {};
     setSelected((prev) => {
       const next = { ...prev };
       if (allPageSelected) {
@@ -328,21 +382,22 @@ export default function SessionsTab({
       </div>
 
       {/* 多会话积分合计条：未选时作功能引导，已选时实时汇总。
-          空结果页不渲染引导（勾选列此时根本不存在） */}
+          两态共用同一套「已选中」外观（不再有虚线灰框的未选态），空结果页不渲染
+          （勾选列此时根本不存在）。
+          高度固定为 h-9 且不换行：选中后多出来的 Token / 清空按钮只能横向挤占空间，
+          超长尾巴（右侧说明）省略号收尾，避免条高变化把下方表格顶得跳一下。 */}
       {selCol && (selectedCount > 0 || pageRows.length > 0) && (
-        <div
-          className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-4 py-2 text-xs ${
-            selectedCount > 0
-              ? 'border-brand-200 bg-brand-50/60 text-slate-600 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-zinc-300'
-              : 'border-dashed border-slate-200 text-slate-400 dark:border-zinc-800'
-          }`}
-        >
+        <div className="flex h-9 flex-nowrap items-center gap-x-3 overflow-hidden rounded-lg border border-brand-200 bg-brand-50/70 px-4 text-xs text-slate-600 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-zinc-300">
           {selectedCount > 0 ? (
             <>
-              <span className="font-medium text-slate-700 dark:text-zinc-100">
+              <span className="shrink-0 whitespace-nowrap font-medium text-slate-700 dark:text-zinc-100">
                 已选 {selectedCount} 条会话
               </span>
-              <span>
+              <span
+                aria-hidden
+                className="h-3 w-px shrink-0 bg-brand-200 dark:bg-brand-500/30"
+              />
+              <span className="shrink-0 whitespace-nowrap">
                 合计消耗{' '}
                 <b className="tabular-nums text-brand-600 dark:text-brand-400">
                   {fmtCredits(selectedCredits)}
@@ -351,24 +406,30 @@ export default function SessionsTab({
               </span>
               {(selectedInputTokens > 0 || selectedOutputTokens > 0) && (
                 <span
-                  className="tabular-nums text-slate-500 dark:text-zinc-400"
+                  className="shrink-0 whitespace-nowrap tabular-nums text-slate-500 dark:text-zinc-400"
                   title={`输入 ${selectedInputTokens.toLocaleString()} / 输出 ${selectedOutputTokens.toLocaleString()}`}
                 >
                   Token 入/出 {fmtTokens(selectedInputTokens)} / {fmtTokens(selectedOutputTokens)}
                 </span>
               )}
               <button
-                className="btn-ghost !px-1.5 !py-0.5 !text-[11px] text-slate-500"
-                onClick={() => setSelected({})}
+                className="btn-ghost shrink-0 !px-1.5 !py-0.5 !text-[11px] text-slate-500"
+                onClick={() => {
+                  anchorRef.current = null;
+                  baseRef.current = {};
+                  setSelected({});
+                }}
               >
                 清空选择
               </button>
-              <span className="ml-auto text-[11px] text-slate-400">
-                翻页保留选择；改筛选或刷新会清空
+              <span className="ml-auto min-w-0 truncate text-[11px] text-slate-400">
+                按住 Shift 点击可连选区间 · 翻页保留选择；改筛选或刷新会清空
               </span>
             </>
           ) : (
-            <span>点击任意行即可选中/取消，选中多行可合计积分消耗</span>
+            <span className="min-w-0 truncate text-slate-500 dark:text-zinc-400">
+              点击任意行即可选中/取消，按住 Shift 点击可连选区间（同 Windows 文件选择）
+            </span>
           )}
         </div>
       )}
@@ -477,7 +538,7 @@ export default function SessionsTab({
                       scope={scope}
                       selCol={selCol}
                       selected={Boolean(selected[rowKey])}
-                      onToggleSelected={() => toggleSelected(rowKey, r)}
+                      onToggleSelected={(shift) => toggleSelected(rowKey, r, shift)}
                       richColumns={richColumns}
                       showCacheCost={showCacheCost}
                       showPreview={showPreview}
@@ -503,10 +564,27 @@ export default function SessionsTab({
             </table>
           </div>
           {/* 分页 */}
-          <div className="flex items-center justify-between border-t border-slate-100 px-5 py-2.5 dark:border-zinc-800">
-            <span className="text-xs text-slate-400">
-              第 {page} / {totalPages} 页 · 每页 {PAGE_SIZE} 条
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-2.5 dark:border-zinc-800">
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span>
+                第 {page} / {totalPages} 页
+              </span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="input !w-auto !py-0.5 !text-[11px]"
+                title="每页显示条数"
+              >
+                {PAGE_SIZES.map((n) => (
+                  <option key={n} value={n}>
+                    每页 {n} 条
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="flex gap-2">
               <button
                 className="btn-outline !px-2.5 !py-1 text-xs"
@@ -561,7 +639,8 @@ function RowWithDetail({
   /** 行首勾选列（仅 Trae / Buddy） */
   selCol: boolean;
   selected: boolean;
-  onToggleSelected: () => void;
+  /** shift=true 表示按住 Shift 点击（连选区间，语义由父级决定） */
+  onToggleSelected: (shift: boolean) => void;
   richColumns: boolean;
   showCacheCost: boolean;
   showPreview: boolean;
@@ -579,8 +658,14 @@ function RowWithDetail({
         className={`row-hover cursor-pointer border-t border-slate-200/70 dark:border-zinc-800${
           selected ? ' bg-brand-500/10 dark:bg-brand-500/10' : ''
         }`}
-        onClick={onToggleSelected}
-        title={selected ? '点击取消选中' : '点击选中加入合计'}
+        onClick={(e) => onToggleSelected(e.shiftKey)}
+        // Shift + 点击在浏览器里会顺带扩展文本选区，这里压掉，避免连选时整表文字被刷蓝
+        // （复选框/按钮自身不走这条：拦 mousedown 会影响其激活行为）
+        onMouseDown={(e) => {
+          const t = e.target as HTMLElement | null;
+          if (e.shiftKey && !t?.closest('input,button')) e.preventDefault();
+        }}
+        title={selected ? '点击取消选中（按住 Shift 连选区间）' : '点击选中加入合计（按住 Shift 连选区间）'}
       >
         {selCol && (
           <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
@@ -588,8 +673,10 @@ function RowWithDetail({
               type="checkbox"
               className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500"
               checked={selected}
-              onChange={onToggleSelected}
-              title={selected ? '移出已选合计' : '加入已选合计'}
+              // 切换统一走 onClick（click 事件稳定携带 shiftKey）；onChange 留空只为受控态闭嘴
+              onChange={() => {}}
+              onClick={(e) => onToggleSelected(e.shiftKey)}
+              title={selected ? '移出已选合计（按住 Shift 连选区间）' : '加入已选合计（按住 Shift 连选区间）'}
             />
           </td>
         )}
@@ -701,7 +788,7 @@ function RowWithDetail({
             {!detailLoading && !detailError && (
               <div className="space-y-1">
                 <div className="text-xs text-slate-400">
-                  共 {detail?.length ?? 0} 条请求（键口径：会话 ∪ 同说明；已被定时合并的历史区间仅剩聚合行）
+                  共 {detail?.length ?? 0} 条请求（键口径：会话 ∪ 同说明）
                 </div>
                 {(detail ?? []).map((d, i) => (
                   <div

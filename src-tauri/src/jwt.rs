@@ -46,20 +46,29 @@ pub fn parse(jwt_full: &str) -> JwtInfo {
         .get("data")
         .and_then(|d| d.get("id"))
         .and_then(|v| {
-            v.as_str().map(|s| s.to_string())
+            v.as_str()
+                .map(|s| s.to_string())
                 .or_else(|| v.as_i64().map(|n| n.to_string()))
         })
-        .or_else(|| payload.get("auth_id").and_then(|v| v.as_str()).map(|s| s.to_string()))
-        .or_else(|| payload.get("sub").and_then(|v| v.as_str()).map(|s| s.to_string()));
+        .or_else(|| {
+            payload
+                .get("auth_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .or_else(|| {
+            payload
+                .get("sub")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        });
 
     // exp 可能是整数或浮点数，依次尝试 as_i64 / as_f64 / as_str(数字字符串)
-    let exp_timestamp = payload
-        .get("exp")
-        .and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_f64().map(|f| f as i64))
-                .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
-        });
+    let exp_timestamp = payload.get("exp").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+    });
 
     let exp_hours = exp_timestamp.map(|exp| {
         let now = chrono::Utc::now().timestamp();

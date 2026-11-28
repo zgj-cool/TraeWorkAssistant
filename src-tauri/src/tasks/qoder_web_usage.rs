@@ -66,7 +66,8 @@ fn decrypt_blob(blob: &[u8], key: &[u8]) -> Option<String> {
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
     if blob.len() < 19 || &blob[..3] != b"v10" {
         let plain = String::from_utf8_lossy(blob).trim().to_string();
-        let printable = !plain.is_empty() && plain.chars().all(|c| c.is_ascii_graphic() || c == ' ');
+        let printable =
+            !plain.is_empty() && plain.chars().all(|c| c.is_ascii_graphic() || c == ' ');
         return printable.then_some(plain);
     }
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
@@ -157,7 +158,9 @@ fn read_cookie_header(user_data: &Path) -> Result<String, String> {
     let mut cookies: HashMap<String, String> = HashMap::new();
     let profiles = profile_dirs_with_cookies(user_data)?;
     for prof in &profiles {
-        let Ok((tmp_db, td)) = copy_cookies_db(prof) else { continue };
+        let Ok((tmp_db, td)) = copy_cookies_db(prof) else {
+            continue;
+        };
         let rows = read_cookie_rows(&tmp_db);
         let _ = std::fs::remove_dir_all(&td);
         for (name, enc) in rows {
@@ -172,7 +175,10 @@ fn read_cookie_header(user_data: &Path) -> Result<String, String> {
     if cookies.is_empty() {
         return Err("未读取到 Qoder 官网会话 Cookie（请先在客户端登录账号中心）".into());
     }
-    let mut parts: Vec<String> = cookies.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut parts: Vec<String> = cookies
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
     parts.sort();
     Ok(parts.join("; "))
 }
@@ -183,7 +189,8 @@ fn s_of(v: Option<&Value>) -> String {
 
 fn num_f64(v: Option<&Value>) -> Option<f64> {
     let v = v?;
-    v.as_f64().or_else(|| v.as_str()?.trim().parse::<f64>().ok())
+    v.as_f64()
+        .or_else(|| v.as_str()?.trim().parse::<f64>().ok())
 }
 
 fn record_is_today(v: &Value, today: &str) -> bool {
@@ -199,7 +206,11 @@ fn record_is_today(v: &Value, today: &str) -> bool {
         return false;
     }
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&s) {
-        return dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string() == today;
+        return dt
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string()
+            == today;
     }
     s.len() >= 10 && &s[..10] == today
 }
@@ -363,7 +374,8 @@ mod tests {
 
     #[test]
     fn parse_page_rejects_missing_fields() {
-        let body = json!({ "data": [{ "begin_at": "2026-11-19T10:00:00+08:00" }], "page_result": {} });
+        let body =
+            json!({ "data": [{ "begin_at": "2026-11-19T10:00:00+08:00" }], "page_result": {} });
         assert!(parse_page(&body, "2026-11-19").is_err());
         assert!(parse_page(&json!({"data": []}), "2026-11-19").is_err());
     }
@@ -384,7 +396,10 @@ mod tests {
             decrypt_blob(b"v20\x01\x02\x03\x04\x05\xff\xfe\x00garbage", &key),
             None
         );
-        assert_eq!(decrypt_blob(b"plain-value", &key), Some("plain-value".to_string()));
+        assert_eq!(
+            decrypt_blob(b"plain-value", &key),
+            Some("plain-value".to_string())
+        );
         assert_eq!(decrypt_blob(b"", &key), None);
     }
 }
@@ -412,13 +427,28 @@ mod probe_cookie {
         if let Ok(rd) = std::fs::read_dir(&slots) {
             for e in rd.flatten() {
                 if e.path().is_dir() {
-                    out.push((format!("work-slot:{}", e.file_name().to_string_lossy()), e.path()));
+                    out.push((
+                        format!("work-slot:{}", e.file_name().to_string_lossy()),
+                        e.path(),
+                    ));
                 }
             }
         }
         for (name, p) in [
-            ("edge", PathBuf::from(&local).join("Microsoft").join("Edge").join("User Data")),
-            ("chrome", PathBuf::from(&local).join("Google").join("Chrome").join("User Data")),
+            (
+                "edge",
+                PathBuf::from(&local)
+                    .join("Microsoft")
+                    .join("Edge")
+                    .join("User Data"),
+            ),
+            (
+                "chrome",
+                PathBuf::from(&local)
+                    .join("Google")
+                    .join("Chrome")
+                    .join("User Data"),
+            ),
         ] {
             if p.exists() {
                 out.push((name.into(), p));
@@ -454,7 +484,10 @@ mod probe_cookie {
         }
         let mut header: Option<String> = None;
         for prof in profiles {
-            let label = prof.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let label = prof
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
             let (tmp_db, td) = match copy_cookies_db(&prof) {
                 Ok(v) => v,
                 Err(e) => {
@@ -527,7 +560,9 @@ mod probe_cookie {
             })
         };
         match resp {
-            Ok(r) => json!({ "status": 200, "shape": summarize(r.into_json().unwrap_or_default()) }),
+            Ok(r) => {
+                json!({ "status": 200, "shape": summarize(r.into_json().unwrap_or_default()) })
+            }
             Err(ureq::Error::Status(code, r)) => {
                 json!({ "status": code, "shape": summarize(r.into_json().unwrap_or_default()) })
             }

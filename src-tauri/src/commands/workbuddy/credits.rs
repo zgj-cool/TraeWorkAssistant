@@ -15,7 +15,12 @@ use super::common::{as_str, auth_file_path_of, load_pool, save_pool};
 // ── M5 积分（F-20/F-22，python 三件套 + 缓存）──────────────────────────────
 
 #[tauri::command(async)]
-pub fn workbuddy_credits_fetch(app: AppHandle, state: State<AppState>, user_id: Option<String>, fresh: Option<bool>) -> Result<serde_json::Value, String> {
+pub fn workbuddy_credits_fetch(
+    app: AppHandle,
+    state: State<AppState>,
+    user_id: Option<String>,
+    fresh: Option<bool>,
+) -> Result<serde_json::Value, String> {
     // 运行池句柄：刷新落账后即时三键拨新（issue #109 同类，WB 池运行期保鲜）
     let rt_state =
         app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
@@ -77,9 +82,7 @@ fn spawn_background_refresh(state: &State<AppState>, app: &AppHandle) {
         std::sync::Mutex::new(None);
     const BG_REFRESH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
     {
-        let last = LAST_BG_REFRESH
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let last = LAST_BG_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = *last {
             if t.elapsed() < BG_REFRESH_MIN_INTERVAL {
                 return;
@@ -91,9 +94,7 @@ fn spawn_background_refresh(state: &State<AppState>, app: &AppHandle) {
         return;
     }
     // 通过在途检查后立即记账：本轮刷新被视为「正在进行」，节流窗口自此起算
-    *LAST_BG_REFRESH
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    *LAST_BG_REFRESH.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     let st = state.inner().clone();
     let app = app.clone();
     std::thread::spawn(move || {
@@ -169,7 +170,10 @@ fn write_back_pool_balances(
             let expire = earliest_pack_expire(acc, now_ts);
             if let Some(a) = pool.accounts.iter_mut().find(|a| a.id == uid) {
                 a.credits_balance = bal;
-                a.credits_fetched_at = acc.get("fetched_at").and_then(|v| v.as_str()).map(|s| s.to_string());
+                a.credits_fetched_at = acc
+                    .get("fetched_at")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
                 // 最早积分包到期（issue #28 API 网关调度口径，Buddy 不分包类型）：
                 // 仅成功取数的账号回写
                 a.credits_expire_at = expire;
@@ -180,15 +184,18 @@ fn write_back_pool_balances(
         }
         if let Err(e) = save_pool(state, &pool) {
             // 缓存级回填失败不中断主流程，但落日志不静默（对齐代码库写失败落 app_log 惯例）
-            fs_utils::app_log(&state.data_dir, &format!("workbuddy: 积分回填落池失败: {e}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("workbuddy: 积分回填落池失败: {e}"),
+            );
         }
         drop(_guard); // 先释放账号锁再取 runtime 锁：持锁再取其他锁违反项目锁纪律
-        // 运行池三键拨新（issue #109 同类，WB 池）：账号记录已回写，但网关运行池此前
-        // 钉死在装配时刻——expire_first「有过期时间者优先」会恒压池内 expire=None 的
-        // 新登录账号，充值续期后的新到期也进不了池。仅 ok=true 账号入表，失败账号
-        // 不提及即保留旧值（update_credits_snapshot 的 get_mut 纪律）。
-        // buddy-ai 池装配源与 WB store 完全隔离（apply_pool_snapshot 独立装配），
-        // 不推 WB 快照以免备份重导入窗口 uid 碰撞误写
+                      // 运行池三键拨新（issue #109 同类，WB 池）：账号记录已回写，但网关运行池此前
+                      // 钉死在装配时刻——expire_first「有过期时间者优先」会恒压池内 expire=None 的
+                      // 新登录账号，充值续期后的新到期也进不了池。仅 ok=true 账号入表，失败账号
+                      // 不提及即保留旧值（update_credits_snapshot 的 get_mut 纪律）。
+                      // buddy-ai 池装配源与 WB store 完全隔离（apply_pool_snapshot 独立装配），
+                      // 不推 WB 快照以免备份重导入窗口 uid 碰撞误写
         if let Some(rt) = runtime {
             let shared = rt
                 .lock()
@@ -275,18 +282,29 @@ fn backfill_edition_from_payment_type(state: &AppState) -> usize {
         return 0;
     }
     let store: Value = crate::tasks::wb_common::load_token_store(state);
-    let tokens = store.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+    let tokens = store
+        .get("tokens")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(10))
+        .build();
     let mut results: Vec<(String, String)> = Vec::new(); // (id, edition)
     for id in need {
         let Some(rec) = tokens.get(&id) else { continue };
-        let Some(token) = as_str(fs_utils::dig(rec, &["access_token"])).filter(|t| !t.is_empty()) else {
+        let Some(token) = as_str(fs_utils::dig(rec, &["access_token"])).filter(|t| !t.is_empty())
+        else {
             continue;
         };
         let domain = as_str(fs_utils::dig(rec, &["domain"])).unwrap_or_default();
         // 域名收敛（§4.5）：活动/积分网关 base 单点取用 region_activity_base
         let base = crate::tasks::wb_common::region_activity_base(&domain);
-        let Ok(v) = billing_post_json(&agent, &format!("{base}/v2/billing/meter/get-payment-type"), &token) else {
+        let Ok(v) = billing_post_json(
+            &agent,
+            &format!("{base}/v2/billing/meter/get-payment-type"),
+            &token,
+        ) else {
             continue;
         };
         // 注意：dig 是候选键语义（自动穿透 data 信封），候选里不能再写 "data"——
@@ -315,9 +333,15 @@ fn backfill_edition_from_payment_type(state: &AppState) -> usize {
     }
     if filled > 0 {
         if let Err(e) = save_pool(state, &pool) {
-            fs_utils::app_log(&state.data_dir, &format!("workbuddy: 会员套餐回填落池失败: {e}"));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("workbuddy: 会员套餐回填落池失败: {e}"),
+            );
         }
-        fs_utils::app_log(&state.data_dir, "workbuddy: 会员套餐已回填（payment-type → edition_type，仅补空）");
+        fs_utils::app_log(
+            &state.data_dir,
+            "workbuddy: 会员套餐已回填（payment-type → edition_type，仅补空）",
+        );
     }
     filled
 }
@@ -379,7 +403,10 @@ fn append_credits_snapshot(state: &AppState, parsed: &Value) {
                 .collect()
         })
         .unwrap_or_default();
-    let total: f64 = accounts.iter().filter_map(|a| a.get("balance").and_then(Value::as_f64)).sum();
+    let total: f64 = accounts
+        .iter()
+        .filter_map(|a| a.get("balance").and_then(Value::as_f64))
+        .sum();
     // 当日签到 reward 合计（90 天滚动签到日志；reward 列缺省时回退 message「+N」解析）
     let checkin_reward = checkin_reward_today(&store, &today);
     // 当日余额差分（最近一条「早于今天」的快照 → 当日总余额）；无历史快照 = 首日，无差分
@@ -390,7 +417,12 @@ fn append_credits_snapshot(state: &AppState, parsed: &Value) {
         .and_then(|snaps| {
             snaps
                 .iter()
-                .filter(|s| s.get("date").and_then(Value::as_str).map(|d| d < today.as_str()).unwrap_or(false))
+                .filter(|s| {
+                    s.get("date")
+                        .and_then(Value::as_str)
+                        .map(|d| d < today.as_str())
+                        .unwrap_or(false)
+                })
                 .filter(|s| s.get("total_balance").and_then(Value::as_f64).is_some())
                 .last()
         });
@@ -449,9 +481,9 @@ fn checkin_reward_today(store: &std::sync::Arc<crate::store::Store>, today: &str
         .filter(|r| r.get("date").and_then(Value::as_str) == Some(today))
         .filter(|r| r.get("status").and_then(Value::as_str) == Some("success"))
         .filter_map(|r| {
-            r.get("reward")
-                .and_then(Value::as_f64)
-                .or_else(|| parse_reward_plus(r.get("message").and_then(Value::as_str).unwrap_or("")))
+            r.get("reward").and_then(Value::as_f64).or_else(|| {
+                parse_reward_plus(r.get("message").and_then(Value::as_str).unwrap_or(""))
+            })
         })
         .sum()
 }
@@ -460,7 +492,8 @@ fn checkin_reward_today(store: &std::sync::Arc<crate::store::Store>, today: &str
 /// wb_credits_history 全量（365 天，含 earned），{snapshots:[...]} 形状与 usage_fallback 读取侧一致。
 #[tauri::command]
 pub fn workbuddy_credits_history_list(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let hist: Value = crate::store::docs::wb_credits_history_load(&crate::store::db(&state.data_dir));
+    let hist: Value =
+        crate::store::docs::wb_credits_history_load(&crate::store::db(&state.data_dir));
     Ok(hist)
 }
 
@@ -471,22 +504,36 @@ pub fn workbuddy_credits_history_list(state: State<AppState>) -> Result<serde_js
 /// 负差值（充值包到账/快照波动）记 0。口径明示「快照回退」，非官方逐请求统计。
 #[tauri::command]
 pub fn workbuddy_usage_fallback(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let hist: Value = crate::store::docs::wb_credits_history_load(&crate::store::db(&state.data_dir));
-    let snapshots = hist.get("snapshots").and_then(Value::as_array).cloned().unwrap_or_default();
+    let hist: Value =
+        crate::store::docs::wb_credits_history_load(&crate::store::db(&state.data_dir));
+    let snapshots = hist
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if snapshots.len() < 2 {
         return Err(
-            "快照回退不可用：本地余额时序不足（至少两天快照）。请在积分页刷新几次建立时序后重试。".to_string(),
+            "快照回退不可用：本地余额时序不足（至少两天快照）。请在积分页刷新几次建立时序后重试。"
+                .to_string(),
         );
     }
 
     // 签到日志 → 每日奖励充值（90 天滚动，仅 success 事件；SQLite 化 P3 走 store）
-    let results: Value = crate::store::docs::wb_checkin_results_load(&crate::store::db(&state.data_dir));
+    let results: Value =
+        crate::store::docs::wb_checkin_results_load(&crate::store::db(&state.data_dir));
     let mut recharge: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-    for r in results.get("results").and_then(Value::as_array).into_iter().flatten() {
+    for r in results
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         if r.get("status").and_then(Value::as_str) != Some("success") {
             continue;
         }
-        let Some(date) = r.get("date").and_then(Value::as_str) else { continue };
+        let Some(date) = r.get("date").and_then(Value::as_str) else {
+            continue;
+        };
         let msg = r.get("message").and_then(Value::as_str).unwrap_or("");
         if let Some(v) = parse_reward_plus(msg) {
             *recharge.entry(date.to_string()).or_insert(0.0) += v;
@@ -503,12 +550,16 @@ pub fn workbuddy_usage_fallback(state: State<AppState>) -> Result<serde_json::Va
     let mut skipped_uncomparable = 0usize;
     for i in 1..snapshots.len() {
         let (Some(prev_bal), Some(cur_bal)) = (
-            snapshots[i - 1].get("total_balance").and_then(Value::as_f64),
+            snapshots[i - 1]
+                .get("total_balance")
+                .and_then(Value::as_f64),
             snapshots[i].get("total_balance").and_then(Value::as_f64),
         ) else {
             continue;
         };
-        let Some(date) = snapshots[i].get("date").and_then(Value::as_str) else { continue };
+        let Some(date) = snapshots[i].get("date").and_then(Value::as_str) else {
+            continue;
+        };
         let comparable = match (
             snapshot_fingerprint(&snapshots[i - 1]),
             snapshot_fingerprint(&snapshots[i]),
@@ -532,10 +583,15 @@ pub fn workbuddy_usage_fallback(state: State<AppState>) -> Result<serde_json::Va
     let mut usage_week = 0.0f64;
     let mut usage_month = 0.0f64;
     for d in &daily {
-        let (Some(date), Some(u)) = (d.get("date").and_then(Value::as_str), d.get("usage").and_then(Value::as_f64)) else {
+        let (Some(date), Some(u)) = (
+            d.get("date").and_then(Value::as_str),
+            d.get("usage").and_then(Value::as_f64),
+        ) else {
             continue;
         };
-        let Ok(day) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") else { continue };
+        let Ok(day) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+            continue;
+        };
         let dist = (now - day).num_days();
         if dist == 0 {
             usage_today += u;
@@ -574,7 +630,10 @@ pub fn workbuddy_usage_fallback(state: State<AppState>) -> Result<serde_json::Va
 fn parse_reward_plus(msg: &str) -> Option<f64> {
     let idx = msg.find('+')?;
     let rest = &msg[idx + 1..];
-    let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     num.parse::<f64>().ok().filter(|v| *v > 0.0)
 }
 
@@ -588,23 +647,42 @@ fn parse_reward_plus(msg: &str) -> Option<f64> {
 /// requestTime → 本地日期 "YYYY-MM-DD"（兼容 epoch 秒/毫秒、RFC3339、本地时间串、纯日期）
 fn usage_row_date(item: &Value) -> Option<String> {
     use chrono::TimeZone;
-    let raw = item.get("requestTime").or_else(|| item.get("request_time"))?;
+    let raw = item
+        .get("requestTime")
+        .or_else(|| item.get("request_time"))?;
     if let Some(n) = raw.as_f64() {
         if !n.is_finite() {
             return None;
         }
-        let ms = if n.abs() < 10_000_000_000.0 { (n * 1000.0).round() as i64 } else { n.round() as i64 };
-        return chrono::DateTime::from_timestamp_millis(ms)
-            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
+        let ms = if n.abs() < 10_000_000_000.0 {
+            (n * 1000.0).round() as i64
+        } else {
+            n.round() as i64
+        };
+        return chrono::DateTime::from_timestamp_millis(ms).map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        });
     }
     let text = raw.as_str()?.trim();
     if text.is_empty() {
         return None;
     }
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(text) {
-        return Some(parsed.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
+        return Some(
+            parsed
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string(),
+        );
     }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+    ] {
         if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(text, fmt) {
             return chrono::Local
                 .from_local_datetime(&parsed)
@@ -620,7 +698,9 @@ fn usage_row_date(item: &Value) -> Option<String> {
 
 fn usage_credit(item: &Value) -> Option<f64> {
     let v = item.get("credit")?;
-    let n = v.as_f64().or_else(|| v.as_str()?.trim().parse::<f64>().ok())?;
+    let n = v
+        .as_f64()
+        .or_else(|| v.as_str()?.trim().parse::<f64>().ok())?;
     (n.is_finite() && n >= 0.0).then_some(n)
 }
 
@@ -642,12 +722,18 @@ struct WbSessionRow {
 /// requestTime → Unix 秒（兼容 epoch 秒/毫秒、RFC3339、本地时间串；纯日期回退当日零点）
 fn usage_row_ts(item: &Value) -> Option<i64> {
     use chrono::TimeZone;
-    let raw = item.get("requestTime").or_else(|| item.get("request_time"))?;
+    let raw = item
+        .get("requestTime")
+        .or_else(|| item.get("request_time"))?;
     if let Some(n) = raw.as_f64() {
         if !n.is_finite() {
             return None;
         }
-        let ms = if n.abs() < 10_000_000_000.0 { (n * 1000.0).round() as i64 } else { n.round() as i64 };
+        let ms = if n.abs() < 10_000_000_000.0 {
+            (n * 1000.0).round() as i64
+        } else {
+            n.round() as i64
+        };
         return chrono::DateTime::from_timestamp_millis(ms).map(|d| d.timestamp());
     }
     let text = raw.as_str()?.trim();
@@ -657,7 +743,12 @@ fn usage_row_ts(item: &Value) -> Option<i64> {
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(text) {
         return Some(parsed.timestamp());
     }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+    ] {
         if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(text, fmt) {
             return chrono::Local
                 .from_local_datetime(&parsed)
@@ -678,10 +769,16 @@ fn usage_row_ts(item: &Value) -> Option<i64> {
 /// 会话说明提取：inputTrunc（官网已截断）优先，缺失取 input，兜底 agentPurpose；
 /// 统一压平换行并截断 200 字符（防异常长文本撑爆缓存与表格，对齐 Trae truncate_preview）
 fn usage_row_preview(item: &Value) -> String {
-    let pick = ["inputTrunc", "input_trunc", "input", "agentPurpose", "agent_purpose"]
-        .iter()
-        .find_map(|k| as_str(fs_utils::dig(item, &[*k])).filter(|s| !s.trim().is_empty()))
-        .unwrap_or_default();
+    let pick = [
+        "inputTrunc",
+        "input_trunc",
+        "input",
+        "agentPurpose",
+        "agent_purpose",
+    ]
+    .iter()
+    .find_map(|k| as_str(fs_utils::dig(item, &[*k])).filter(|s| !s.trim().is_empty()))
+    .unwrap_or_default();
     let flat: String = pick
         .replace("\r\n", "\n")
         .replace('\r', "\n")
@@ -709,7 +806,13 @@ fn sessions_kv_lock() -> &'static std::sync::Mutex<()> {
 /// 读-改-写经 SESSIONS_KV_LOCK 串行化（审查 P1）。
 /// `full_refresh`（G6）：仅全量路径更新全局 `fetched_at`——单账号刷新也覆盖会让
 /// 「上次全量刷新时间」显示为最近一次单账号刷新时刻，失真
-fn save_account_session_rows(state: &AppState, acct_id: &str, name: &str, rows: &[WbSessionRow], full_refresh: bool) {
+fn save_account_session_rows(
+    state: &AppState,
+    acct_id: &str,
+    name: &str,
+    rows: &[WbSessionRow],
+    full_refresh: bool,
+) {
     const KEY: &str = "workbuddy_usage_sessions_cache";
     let _guard = sessions_kv_lock().lock().unwrap_or_else(|e| e.into_inner());
     let db = crate::store::db(&state.data_dir);
@@ -749,7 +852,11 @@ pub(crate) fn workbuddy_usage_official_impl(
     // 选号：user_id → auth 文件当前账号 → 首个有 token store 凭证的账号
     //（审查 P1：选号解析提到缓存命中判断之前——缓存按账号区分，命中须同账号）
     let store: serde_json::Value = crate::tasks::wb_common::load_token_store(&state);
-    let tokens = store.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
+    let tokens = store
+        .get("tokens")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let pick = |id: &str| -> Option<(String, String, String)> {
         let rec = tokens.get(id)?;
         let token = as_str(fs_utils::dig(&rec, &["access_token"]))?;
@@ -766,7 +873,11 @@ pub(crate) fn workbuddy_usage_official_impl(
         .or_else(|| {
             let raw = fs_utils::read_json::<serde_json::Value>(&auth_file_path_of(&state));
             let fuid = as_str(fs_utils::dig(&raw, &["uid"]))?;
-            pool.accounts.iter().find(|a| a.uid == fuid).map(|a| a.id.clone()).and_then(|id| pick(&id))
+            pool.accounts
+                .iter()
+                .find(|a| a.uid == fuid)
+                .map(|a| a.id.clone())
+                .and_then(|id| pick(&id))
         })
         .or_else(|| pool.accounts.iter().find_map(|a| pick(&a.id)))
         .or_else(|| tokens.keys().find_map(|k| pick(k)))
@@ -782,7 +893,10 @@ pub(crate) fn workbuddy_usage_official_impl(
     };
     if !refresh {
         if let Some(cached) = &cached_val {
-            let fetched = cached.get("fetched_at_ms").and_then(Value::as_i64).unwrap_or(0);
+            let fetched = cached
+                .get("fetched_at_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             let cached_acct = cached.get("account_id").and_then(Value::as_str);
             if cached_acct == Some(acct_id.as_str())
                 && chrono::Utc::now().timestamp_millis() - fetched < 10 * 60_000
@@ -823,7 +937,10 @@ pub(crate) fn workbuddy_usage_official_impl(
         &state.data_dir,
         &format!(
             "workbuddy: 官方用量刷新（{acct_id}，{} 行）",
-            payload.get("request_count_total").and_then(Value::as_u64).unwrap_or(0)
+            payload
+                .get("request_count_total")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
         ),
     );
     Ok(payload)
@@ -849,7 +966,9 @@ fn usage_official_fetch(
         crate::tasks::wb_common::region_activity_base(&domain).to_string()
     };
     let url = format!("{base}/billing/meter/get-user-request-usage");
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(30))
+        .build();
 
     let today = chrono::Local::now().date_naive();
     let start = today - chrono::Duration::days(30);
@@ -901,13 +1020,17 @@ fn usage_official_fetch(
                 .unwrap_or(items.len() as u64),
         );
         for item in items {
-            let Some(credit) = usage_credit(item) else { continue };
-            let Some(date) = usage_row_date(item) else { continue };
+            let Some(credit) = usage_credit(item) else {
+                continue;
+            };
+            let Some(date) = usage_row_date(item) else {
+                continue;
+            };
             let model = as_str(fs_utils::dig(item, &["model"]))
                 .filter(|m| !m.is_empty())
                 .unwrap_or_else(|| "未知模型".into());
-            let rid = as_str(fs_utils::dig(item, &["requestId", "request_id"]))
-                .unwrap_or_else(|| {
+            let rid =
+                as_str(fs_utils::dig(item, &["requestId", "request_id"])).unwrap_or_else(|| {
                     let k = uuidless_key(&date, &model, &credit, uuidless_seq);
                     uuidless_seq += 1;
                     k
@@ -935,10 +1058,14 @@ fn usage_official_fetch(
     let mut usage_today = 0.0f64;
     let mut usage_week = 0.0f64;
     let mut usage_month = 0.0f64;
-    let mut daily_credits: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-    let mut daily_models: std::collections::HashMap<String, std::collections::HashMap<String, (u64, f64)>> =
+    let mut daily_credits: std::collections::HashMap<String, f64> =
         std::collections::HashMap::new();
-    let mut model_totals: std::collections::HashMap<String, (u64, f64)> = std::collections::HashMap::new();
+    let mut daily_models: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, (u64, f64)>,
+    > = std::collections::HashMap::new();
+    let mut model_totals: std::collections::HashMap<String, (u64, f64)> =
+        std::collections::HashMap::new();
     for (date, credit, model) in &rows {
         if let Ok(d) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
             let dist = (today - d).num_days();
@@ -1055,7 +1182,10 @@ pub(crate) fn workbuddy_usage_official_all_impl(
     };
     if !force {
         if let Some(cached) = &cached_val {
-            let fetched = cached.get("fetched_at_ms").and_then(Value::as_i64).unwrap_or(0);
+            let fetched = cached
+                .get("fetched_at_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             if chrono::Utc::now().timestamp_millis() - fetched < 10 * 60_000 {
                 return Ok(cached.clone());
             }
@@ -1087,7 +1217,11 @@ pub(crate) fn workbuddy_usage_official_all_impl(
 
     // 枚举有凭证账号：账号池优先，token store 补充（按 id 去重）
     let store: Value = crate::tasks::wb_common::load_token_store(state);
-    let tokens = store.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
+    let tokens = store
+        .get("tokens")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let pick = |id: &str| -> Option<(String, String, String)> {
         let rec = tokens.get(id)?;
         let token = as_str(fs_utils::dig(&rec, &["access_token"]))?;
@@ -1119,8 +1253,10 @@ pub(crate) fn workbuddy_usage_official_all_impl(
     }
 
     // 逐账号拉取 + 按日/按模型聚合（单账号失败跳过，不让一个失效凭证拖垮整板趋势）
-    let mut daily_credits: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-    let mut model_totals: std::collections::HashMap<String, (u64, f64)> = std::collections::HashMap::new();
+    let mut daily_credits: std::collections::HashMap<String, f64> =
+        std::collections::HashMap::new();
+    let mut model_totals: std::collections::HashMap<String, (u64, f64)> =
+        std::collections::HashMap::new();
     // 逐账号用量明细（总览页「各账号积分消耗明细」数据源；仅成功账号入列）
     let mut accounts_out: Vec<serde_json::Value> = Vec::new();
     let mut ok = 0usize;
@@ -1138,7 +1274,10 @@ pub(crate) fn workbuddy_usage_official_all_impl(
             .map(|a| a.nickname.clone())
             .unwrap_or_default();
         save_account_session_rows(state, id, &acct_name, &session_rows, true);
-        req_total += p.get("request_count_total").and_then(Value::as_u64).unwrap_or(0);
+        req_total += p
+            .get("request_count_total")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         // 账号级今日/7 日/本月用量（聚合前逐账号留存；旧缓存无该字段，前端按缺省处理）
         let summary = p.get("summary").cloned().unwrap_or_default();
         accounts_out.push(serde_json::json!({
@@ -1148,14 +1287,30 @@ pub(crate) fn workbuddy_usage_official_all_impl(
             "usage_7days": summary.get("usage_7days").and_then(Value::as_f64).unwrap_or(0.0),
             "usage_this_month": summary.get("usage_this_month").and_then(Value::as_f64).unwrap_or(0.0),
         }));
-        for row in p.get("daily").and_then(Value::as_array).into_iter().flatten() {
-            let Some(date) = row.get("date").and_then(Value::as_str) else { continue };
-            let Some(u) = row.get("usage").and_then(Value::as_f64) else { continue };
+        for row in p
+            .get("daily")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(date) = row.get("date").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(u) = row.get("usage").and_then(Value::as_f64) else {
+                continue;
+            };
             *daily_credits.entry(date.to_string()).or_insert(0.0) += u;
         }
         // 按模型汇总（单账号接口 31 天全窗口口径，跨账号合并；此前丢弃导致看板模型排行无数据）
-        for m in p.get("models").and_then(Value::as_array).into_iter().flatten() {
-            let Some(model) = m.get("model").and_then(Value::as_str) else { continue };
+        for m in p
+            .get("models")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(model) = m.get("model").and_then(Value::as_str) else {
+                continue;
+            };
             let e = model_totals.entry(model.to_string()).or_insert((0, 0.0));
             e.0 += m.get("request_count").and_then(Value::as_u64).unwrap_or(0);
             e.1 += m.get("credit").and_then(Value::as_f64).unwrap_or(0.0);
@@ -1227,7 +1382,11 @@ pub(crate) fn workbuddy_usage_official_all_impl(
     let _ = crate::store::db(&state.data_dir).kv_set(cache_path, &payload);
     fs_utils::app_log(
         &state.data_dir,
-        &format!("workbuddy: 全账号官方用量聚合（{ok}/{} 账号，{} 行）", list.len(), req_total),
+        &format!(
+            "workbuddy: 全账号官方用量聚合（{ok}/{} 账号，{} 行）",
+            list.len(),
+            req_total
+        ),
     );
     Ok(payload)
 }
@@ -1274,8 +1433,10 @@ fn spawn_official_all_refresh(state: &AppState) {
                 // 须按 stale 标记区分日志——否则内层「失败」与本处「完成」并存，
                 // 语义矛盾误导排查（审查 P1）
                 if v.get("stale").and_then(Value::as_bool).unwrap_or(false) {
-                    let reason =
-                        v.get("stale_reason").and_then(Value::as_str).unwrap_or("未知原因");
+                    let reason = v
+                        .get("stale_reason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("未知原因");
                     fs_utils::app_log(
                         &st.data_dir,
                         &format!(
@@ -1343,16 +1504,30 @@ pub fn workbuddy_sessions_query(
 
     let mut rows: Vec<UsageSessionView> = Vec::new();
     let mut models: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for (acct_id, bucket) in cache.get("accounts").and_then(Value::as_object).into_iter().flatten() {
+    for (acct_id, bucket) in cache
+        .get("accounts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
         if !token_ids.contains(acct_id) || uid_filter.is_some_and(|f| acct_id != f) {
             continue;
         }
         let name = bucket.get("name").and_then(Value::as_str).unwrap_or("");
-        for r in bucket.get("rows").and_then(Value::as_array).into_iter().flatten() {
+        for r in bucket
+            .get("rows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let ts = r.get("ts").and_then(Value::as_i64).unwrap_or(0);
             // ts → 本地自然日，与 Trae 命令同口径（YYYY-MM-DD 字典序即时间序）
             let date = chrono::DateTime::from_timestamp(ts, 0)
-                .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d")
+                        .to_string()
+                })
                 .unwrap_or_default();
             if date.as_str() < start.as_str() || date.as_str() > end.as_str() {
                 continue;
@@ -1365,7 +1540,11 @@ pub fn workbuddy_sessions_query(
             rows.push(UsageSessionView {
                 user_id: acct_id.clone(),
                 account_name: name.to_string(),
-                session_id: r.get("request_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                session_id: r
+                    .get("request_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 ts,
                 date,
                 model: m.to_string(),
@@ -1378,14 +1557,21 @@ pub fn workbuddy_sessions_query(
                 output_tokens: 0,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-                preview: r.get("preview").and_then(Value::as_str).unwrap_or("").to_string(),
+                preview: r
+                    .get("preview")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 record_id: String::new(),
                 ..Default::default()
             });
         }
     }
 
-    rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.session_id.cmp(&a.session_id)));
+    rows.sort_by(|a, b| {
+        b.ts.cmp(&a.ts)
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
     let total = rows.len() as u64;
     let credits_total = rows.iter().map(|r| r.credits).sum();
     // 页码夹取：越界页回夹到最后一页（数据减少后翻页不再出现空页）；乘法 u64 饱和
@@ -1440,7 +1626,11 @@ pub fn workbuddy_activity_info(
     // 选号逻辑与 workbuddy_usage_official 一致（复用同一降级链）
     //（审查 P1：选号解析提到缓存命中判断之前——缓存按账号区分，命中须同账号）
     let store: serde_json::Value = crate::tasks::wb_common::load_token_store(&state);
-    let tokens = store.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
+    let tokens = store
+        .get("tokens")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let pick = |id: &str| -> Option<(String, String, String)> {
         let rec = tokens.get(id)?;
         let token = as_str(fs_utils::dig(&rec, &["access_token"]))?;
@@ -1457,7 +1647,11 @@ pub fn workbuddy_activity_info(
         .or_else(|| {
             let raw = fs_utils::read_json::<serde_json::Value>(&auth_file_path_of(&state));
             let fuid = as_str(fs_utils::dig(&raw, &["uid"]))?;
-            pool.accounts.iter().find(|a| a.uid == fuid).map(|a| a.id.clone()).and_then(|id| pick(&id))
+            pool.accounts
+                .iter()
+                .find(|a| a.uid == fuid)
+                .map(|a| a.id.clone())
+                .and_then(|id| pick(&id))
         })
         .or_else(|| pool.accounts.iter().find_map(|a| pick(&a.id)))
         .or_else(|| tokens.keys().find_map(|k| pick(k)));
@@ -1467,7 +1661,10 @@ pub fn workbuddy_activity_info(
     //（无凭证时解析结果为 None，与无凭证缓存 payload 的 account_id=null 对齐）
     if !refresh.unwrap_or(false) {
         let cached: serde_json::Value = crate::store::db(&state.data_dir).kv_get(cache_path);
-        let fetched = cached.get("fetched_at_ms").and_then(Value::as_i64).unwrap_or(0);
+        let fetched = cached
+            .get("fetched_at_ms")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         let cached_acct = cached.get("account_id").and_then(Value::as_str);
         if cached.get("account_id").is_some()
             && cached_acct == resolved_acct.as_deref()
@@ -1479,7 +1676,9 @@ pub fn workbuddy_activity_info(
 
     let Some((acct_id, token, domain)) = chosen else {
         // 无凭证：banner 仍可拉（公开端点），付费类型/用量提醒跳过
-        let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(10))
+            .build();
         let banners = fetch_activity_banners(&agent, "https://www.workbuddy.cn");
         return Ok(serde_json::json!({
             "account_id": null, "payment_type": null, "dosage_notify": null,
@@ -1489,13 +1688,19 @@ pub fn workbuddy_activity_info(
 
     // 区域路由（F-36，§5.2）：billing/activity 随账号 domain（域名收敛 §4.5 单点化）
     let base = crate::tasks::wb_common::region_activity_base(&domain).to_string();
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(10))
+        .build();
     let mut errors: Vec<String> = vec![];
 
     let banners = fetch_activity_banners(&agent, &base);
 
     // 付费类型：POST /v2/billing/meter/get-payment-type → data.paymentType
-    let payment_type = match billing_post_json(&agent, &format!("{base}/v2/billing/meter/get-payment-type"), &token) {
+    let payment_type = match billing_post_json(
+        &agent,
+        &format!("{base}/v2/billing/meter/get-payment-type"),
+        &token,
+    ) {
         // dig 候选键语义：自动穿透 data 信封，候选里不写 "data"（同 backfill 处注释）
         Ok(v) => as_str(fs_utils::dig(&v, &["paymentType", "payment_type"]))
             .filter(|s| !s.is_empty() && *s != "unknown")
@@ -1507,10 +1712,18 @@ pub fn workbuddy_activity_info(
     };
 
     // 用量提醒：POST /v2/billing/meter/get-dosage-notify（宽容透传 data 内容）
-    let dosage_notify = match billing_post_json(&agent, &format!("{base}/v2/billing/meter/get-dosage-notify"), &token) {
+    let dosage_notify = match billing_post_json(
+        &agent,
+        &format!("{base}/v2/billing/meter/get-dosage-notify"),
+        &token,
+    ) {
         Ok(v) => {
             let data = v.get("data").cloned().unwrap_or(Value::Null);
-            if data.is_null() { None } else { Some(data) }
+            if data.is_null() {
+                None
+            } else {
+                Some(data)
+            }
         }
         Err(e) => {
             errors.push(format!("dosage-notify: {e}"));
@@ -1606,7 +1819,10 @@ mod credits_tests {
         };
 
         // epoch 秒 / 毫秒
-        assert_eq!(usage_row_ts(&serde_json::json!({ "requestTime": local(8, 30, 0) })), Some(local(8, 30, 0)));
+        assert_eq!(
+            usage_row_ts(&serde_json::json!({ "requestTime": local(8, 30, 0) })),
+            Some(local(8, 30, 0))
+        );
         assert_eq!(
             usage_row_ts(&serde_json::json!({ "requestTime": local(8, 30, 0) * 1000 })),
             Some(local(8, 30, 0))
@@ -1614,14 +1830,27 @@ mod credits_tests {
         // RFC3339
         assert_eq!(
             usage_row_ts(&serde_json::json!({ "request_time": "2026-10-11T00:30:00Z" })),
-            Some(chrono::DateTime::parse_from_rfc3339("2026-10-11T00:30:00Z").unwrap().timestamp())
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-10-11T00:30:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
         );
         // 本地时间串
-        assert_eq!(usage_row_ts(&serde_json::json!({ "requestTime": "2026-10-11 08:30:00" })), Some(local(8, 30, 0)));
+        assert_eq!(
+            usage_row_ts(&serde_json::json!({ "requestTime": "2026-10-11 08:30:00" })),
+            Some(local(8, 30, 0))
+        );
         // date-only 回退当日零点
-        assert_eq!(usage_row_ts(&serde_json::json!({ "requestTime": "2026-10-11" })), Some(local(0, 0, 0)));
+        assert_eq!(
+            usage_row_ts(&serde_json::json!({ "requestTime": "2026-10-11" })),
+            Some(local(0, 0, 0))
+        );
         // 不可解析 / 缺字段
-        assert_eq!(usage_row_ts(&serde_json::json!({ "requestTime": "nonsense" })), None);
+        assert_eq!(
+            usage_row_ts(&serde_json::json!({ "requestTime": "nonsense" })),
+            None
+        );
         assert_eq!(usage_row_ts(&serde_json::json!({})), None);
     }
 

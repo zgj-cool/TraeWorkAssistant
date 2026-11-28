@@ -98,7 +98,11 @@ fn split_host_port(addr: &str, default_port: u16) -> (String, u16) {
 
 /// 经上游代理建立到 (host, port) 的 TCP 隧道（对齐 Python `connect_via_upstream`）。
 /// 支持 HTTP 代理的 CONNECT，以及 SOCKS5（无认证 / 用户名密码）。
-pub async fn connect_via_upstream(host: &str, port: u16, upstream: &UpstreamProxy) -> Result<TcpStream, String> {
+pub async fn connect_via_upstream(
+    host: &str,
+    port: u16,
+    upstream: &UpstreamProxy,
+) -> Result<TcpStream, String> {
     match upstream {
         UpstreamProxy::Http(addr) => connect_http_tunnel(host, port, addr).await,
         UpstreamProxy::Socks5(addr) => connect_socks5(host, port, addr).await,
@@ -132,7 +136,10 @@ async fn http_connect_handshake(s: &mut TcpStream, host: &str, port: u16) -> Res
         if buf.windows(4).any(|w| w == b"\r\n\r\n") {
             break;
         }
-        let n = s.read(&mut chunk).await.map_err(|e| format!("读 CONNECT 响应失败: {e}"))?;
+        let n = s
+            .read(&mut chunk)
+            .await
+            .map_err(|e| format!("读 CONNECT 响应失败: {e}"))?;
         if n == 0 {
             return Err("上游代理无响应".to_string());
         }
@@ -170,22 +177,32 @@ async fn socks5_handshake(s: &mut TcpStream, host: &str, port: u16) -> Result<()
         .await
         .map_err(|e| format!("SOCKS5 发送握手失败: {e}"))?;
     let mut greet = [0u8; 2];
-    s.read_exact(&mut greet).await.map_err(|e| format!("SOCKS5 握手失败: {e}"))?;
+    s.read_exact(&mut greet)
+        .await
+        .map_err(|e| format!("SOCKS5 握手失败: {e}"))?;
     if greet[0] != 0x05 {
         return Err("SOCKS5 握手失败".to_string());
     }
     match greet[1] {
         0x02 => {
             // 用户名密码子协商（RFC 1929）
-            let user = std::env::var("UPSTREAM_PROXY_USER").unwrap_or_default().into_bytes();
-            let pwd = std::env::var("UPSTREAM_PROXY_PASS").unwrap_or_default().into_bytes();
+            let user = std::env::var("UPSTREAM_PROXY_USER")
+                .unwrap_or_default()
+                .into_bytes();
+            let pwd = std::env::var("UPSTREAM_PROXY_PASS")
+                .unwrap_or_default()
+                .into_bytes();
             let mut auth = vec![0x01u8, user.len().min(255) as u8];
             auth.extend_from_slice(&user[..user.len().min(255)]);
             auth.push(pwd.len().min(255) as u8);
             auth.extend_from_slice(&pwd[..pwd.len().min(255)]);
-            s.write_all(&auth).await.map_err(|e| format!("SOCKS5 发送认证失败: {e}"))?;
+            s.write_all(&auth)
+                .await
+                .map_err(|e| format!("SOCKS5 发送认证失败: {e}"))?;
             let mut rep = [0u8; 2];
-            s.read_exact(&mut rep).await.map_err(|e| format!("SOCKS5 认证读响应失败: {e}"))?;
+            s.read_exact(&mut rep)
+                .await
+                .map_err(|e| format!("SOCKS5 认证读响应失败: {e}"))?;
             if rep[1] != 0x00 {
                 return Err("SOCKS5 认证失败".to_string());
             }
@@ -202,10 +219,14 @@ async fn socks5_handshake(s: &mut TcpStream, host: &str, port: u16) -> Result<()
     let mut req = vec![0x05u8, 0x01, 0x00, 0x03, host_b.len() as u8];
     req.extend_from_slice(host_b);
     req.extend_from_slice(&port.to_be_bytes());
-    s.write_all(&req).await.map_err(|e| format!("SOCKS5 发送 CONNECT 失败: {e}"))?;
+    s.write_all(&req)
+        .await
+        .map_err(|e| format!("SOCKS5 发送 CONNECT 失败: {e}"))?;
 
     let mut head = [0u8; 4];
-    s.read_exact(&mut head).await.map_err(|e| format!("SOCKS5 CONNECT 读响应失败: {e}"))?;
+    s.read_exact(&mut head)
+        .await
+        .map_err(|e| format!("SOCKS5 CONNECT 读响应失败: {e}"))?;
     if head[1] != 0x00 {
         return Err(format!("SOCKS5 CONNECT 失败: code={}", head[1]));
     }
@@ -213,17 +234,25 @@ async fn socks5_handshake(s: &mut TcpStream, host: &str, port: u16) -> Result<()
     match head[3] {
         0x01 => {
             let mut rest = [0u8; 6];
-            s.read_exact(&mut rest).await.map_err(|e| format!("SOCKS5 读尾部失败: {e}"))?;
+            s.read_exact(&mut rest)
+                .await
+                .map_err(|e| format!("SOCKS5 读尾部失败: {e}"))?;
         }
         0x03 => {
             let mut n = [0u8; 1];
-            s.read_exact(&mut n).await.map_err(|e| format!("SOCKS5 读域名长度失败: {e}"))?;
+            s.read_exact(&mut n)
+                .await
+                .map_err(|e| format!("SOCKS5 读域名长度失败: {e}"))?;
             let mut rest = vec![0u8; n[0] as usize + 2];
-            s.read_exact(&mut rest).await.map_err(|e| format!("SOCKS5 读尾部失败: {e}"))?;
+            s.read_exact(&mut rest)
+                .await
+                .map_err(|e| format!("SOCKS5 读尾部失败: {e}"))?;
         }
         0x04 => {
             let mut rest = [0u8; 18];
-            s.read_exact(&mut rest).await.map_err(|e| format!("SOCKS5 读尾部失败: {e}"))?;
+            s.read_exact(&mut rest)
+                .await
+                .map_err(|e| format!("SOCKS5 读尾部失败: {e}"))?;
         }
         _ => return Err("SOCKS5 CONNECT 响应地址类型非法".to_string()),
     }
@@ -333,7 +362,9 @@ impl hyper::rt::Read for UpstreamStream {
     ) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
             // Plain/Proxied 内型一致可合并；Tls 内型不同必须单列（| 模式要求绑定同型）
-            UpstreamStream::Plain(io) | UpstreamStream::Proxied(io) => Pin::new(io).poll_read(cx, buf),
+            UpstreamStream::Plain(io) | UpstreamStream::Proxied(io) => {
+                Pin::new(io).poll_read(cx, buf)
+            }
             UpstreamStream::Tls(io) => Pin::new(io).poll_read(cx, buf),
         }
     }
@@ -346,7 +377,9 @@ impl hyper::rt::Write for UpstreamStream {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         match self.get_mut() {
-            UpstreamStream::Plain(io) | UpstreamStream::Proxied(io) => Pin::new(io).poll_write(cx, buf),
+            UpstreamStream::Plain(io) | UpstreamStream::Proxied(io) => {
+                Pin::new(io).poll_write(cx, buf)
+            }
             UpstreamStream::Tls(io) => Pin::new(io).poll_write(cx, buf),
         }
     }
@@ -380,7 +413,9 @@ impl hyper::rt::Write for UpstreamStream {
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
-            UpstreamStream::Plain(io) | UpstreamStream::Proxied(io) => Pin::new(io).poll_shutdown(cx),
+            UpstreamStream::Plain(io) | UpstreamStream::Proxied(io) => {
+                Pin::new(io).poll_shutdown(cx)
+            }
             UpstreamStream::Tls(io) => Pin::new(io).poll_shutdown(cx),
         }
     }
@@ -418,7 +453,12 @@ impl UpstreamConnector {
         log: crate::device_proxy::logger::ProxyLog,
         direct_domains: Arc<Vec<String>>,
     ) -> Self {
-        Self { upstream, tls: Arc::new(build_client_tls_config()), log, direct_domains }
+        Self {
+            upstream,
+            tls: Arc::new(build_client_tls_config()),
+            log,
+            direct_domains,
+        }
     }
 }
 
@@ -452,7 +492,13 @@ impl tower_service::Service<Uri> for UpstreamConnector {
 impl UpstreamConnector {
     async fn connect(self, dst: Uri) -> Result<UpstreamStream, String> {
         let host = dst.host().ok_or("目标 URI 缺少 host")?.to_string();
-        let port = dst.port_u16().unwrap_or(if dst.scheme_str() == Some("https") { 443 } else { 80 });
+        let port = dst
+            .port_u16()
+            .unwrap_or(if dst.scheme_str() == Some("https") {
+                443
+            } else {
+                80
+            });
         let use_tls = dst.scheme_str() == Some("https");
 
         // http 明文 + HTTP 上游：直连代理，由 hyper 以绝对 URL 形式发请求（is_proxied）；
@@ -464,8 +510,9 @@ impl UpstreamConnector {
                 match connect_direct(&uh, up).await {
                     Ok(s) => return Ok(UpstreamStream::Proxied(TokioIo::new(s))),
                     Err(e) => {
-                        self.log
-                            .log(&format!("  [upstream] HTTP 上游 {uh}:{up} 不可达({e})，回退直连"));
+                        self.log.log(&format!(
+                            "  [upstream] HTTP 上游 {uh}:{up} 不可达({e})，回退直连"
+                        ));
                         proxy_fell_back = true;
                     }
                 }
@@ -475,7 +522,10 @@ impl UpstreamConnector {
         // 建连：直连白名单域优先直连（失败回退上游兜底）；否则直连，或经上游隧道
         //（失败回退直连，对齐 Python 各处回退语义）
         let tcp = if use_tls
-            && self.direct_domains.iter().any(|d| host_matches_domain(&host, d))
+            && self
+                .direct_domains
+                .iter()
+                .any(|d| host_matches_domain(&host, d))
         {
             match connect_direct(&host, port).await {
                 Ok(s) => s,
@@ -499,7 +549,9 @@ impl UpstreamConnector {
                 Some(up) => match connect_via_upstream(&host, port, up).await {
                     Ok(s) => s,
                     Err(e) => {
-                        self.log.log(&format!("  [upstream] 经上游建连 {host}:{port} 失败({e})，回退直连"));
+                        self.log.log(&format!(
+                            "  [upstream] 经上游建连 {host}:{port} 失败({e})，回退直连"
+                        ));
                         connect_direct(&host, port).await?
                     }
                 },
@@ -530,7 +582,10 @@ mod tests {
     #[test]
     fn parse_upstream_aligns_python() {
         assert_eq!(parse_upstream(""), None);
-        assert_eq!(parse_upstream("127.0.0.1:7890"), Some(UpstreamProxy::Http("127.0.0.1:7890".into())));
+        assert_eq!(
+            parse_upstream("127.0.0.1:7890"),
+            Some(UpstreamProxy::Http("127.0.0.1:7890".into()))
+        );
         assert_eq!(
             parse_upstream("http=127.0.0.1:7890"),
             Some(UpstreamProxy::Http("127.0.0.1:7890".into()))
@@ -553,9 +608,18 @@ mod tests {
 
     #[test]
     fn split_host_port_defaults() {
-        assert_eq!(split_host_port("1.2.3.4", 8080), ("1.2.3.4".to_string(), 8080));
-        assert_eq!(split_host_port("1.2.3.4:7897", 8080), ("1.2.3.4".to_string(), 7897));
+        assert_eq!(
+            split_host_port("1.2.3.4", 8080),
+            ("1.2.3.4".to_string(), 8080)
+        );
+        assert_eq!(
+            split_host_port("1.2.3.4:7897", 8080),
+            ("1.2.3.4".to_string(), 7897)
+        );
         // 非数字端口：整体视为 host
-        assert_eq!(split_host_port("1.2.3.4:abc", 1080), ("1.2.3.4:abc".to_string(), 1080));
+        assert_eq!(
+            split_host_port("1.2.3.4:abc", 1080),
+            ("1.2.3.4:abc".to_string(), 1080)
+        );
     }
 }

@@ -22,9 +22,22 @@ const TIMEOUT_SECS: u64 = 15;
 const NAME_KEYS: &[&str] = &["name", "title", "item_name", "metric_name", "label"];
 const TOTAL_KEYS: &[&str] = &["total", "limit", "quota", "max", "total_count", "total_num"];
 const USED_KEYS: &[&str] = &["used", "use", "consume", "used_count"];
-const LEFT_KEYS: &[&str] = &["remaining", "left", "remain", "available", "left_count", "rest"];
+const LEFT_KEYS: &[&str] = &[
+    "remaining",
+    "left",
+    "remain",
+    "available",
+    "left_count",
+    "rest",
+];
 const LEVEL_KEYS: &[&str] = &[
-    "level", "vip_level", "member_level", "grade", "vip_type", "member_type", "plan",
+    "level",
+    "vip_level",
+    "member_level",
+    "grade",
+    "vip_type",
+    "member_type",
+    "plan",
 ];
 const EXPIRE_KEYS: &[&str] = &[
     "expire_time",
@@ -126,7 +139,12 @@ fn fmt_ts(v: &Value) -> Option<String> {
         return None;
     }
     let head = take_chars(s, 19);
-    for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+    ] {
         if let Ok(d) = chrono::NaiveDateTime::parse_from_str(head, fmt) {
             return Some(d.format("%Y-%m-%d %H:%M").to_string());
         }
@@ -204,9 +222,7 @@ pub fn parse_quota(resp: &Value) -> Value {
             let product_name = display
                 .and_then(|d| d.get("product_name"))
                 .and_then(Value::as_str);
-            let mem_display = data
-                .get("membership_display_name")
-                .and_then(Value::as_str);
+            let mem_display = data.get("membership_display_name").and_then(Value::as_str);
             level = short_name
                 .or(product_name)
                 .or(mem_display)
@@ -239,7 +255,10 @@ pub fn parse_quota(resp: &Value) -> Value {
                 "is_gift": is_gift,
                 "active": has_subscription.unwrap_or(false),
             }));
-        } else if let Some(h) = data.get("has_active_subscription").filter(|h| h.is_boolean()) {
+        } else if let Some(h) = data
+            .get("has_active_subscription")
+            .filter(|h| h.is_boolean())
+        {
             has_subscription = Some(h.as_bool().unwrap_or(false));
         }
         if level.is_none() {
@@ -471,8 +490,11 @@ pub fn summarize_parsed(parsed: &Value) -> Option<String> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "额度".to_string());
             if let Some(pct) = it.get("used_percent").and_then(Value::as_f64) {
-                let exhausted =
-                    it.get("exhausted").and_then(Value::as_bool).unwrap_or(false) || pct >= 100.0;
+                let exhausted = it
+                    .get("exhausted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || pct >= 100.0;
                 let mut state_txt = if exhausted {
                     "已用完".to_string()
                 } else {
@@ -573,8 +595,15 @@ pub fn run_batch(state: &AppState) -> Result<Value, String> {
             if uid.is_empty() || sid.is_empty() {
                 return None;
             }
-            let sg = acc.get("sid_guard").and_then(Value::as_str).map(|s| s.to_string());
-            let name = acc.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let sg = acc
+                .get("sid_guard")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string());
+            let name = acc
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             Some((uid, sid, sg, name))
         })
         .collect();
@@ -593,9 +622,13 @@ pub fn run_batch(state: &AppState) -> Result<Value, String> {
         let now = fs_utils::now_ts();
         // detail 只读探针（2026-10-28 解耦）：查累计获得额度 + 签到状态快照回写——
         // 额度数值与签到动作无关，会话有效即可查（签到失败/未配也能回写 quota_total）
-        if let Some(d) =
-            crate::tasks::doubao_checkin::detail_probe(&agent, &state.data_dir, &sid, sg.as_deref(), None)
-        {
+        if let Some(d) = crate::tasks::doubao_checkin::detail_probe(
+            &agent,
+            &state.data_dir,
+            &sid,
+            sg.as_deref(),
+            None,
+        ) {
             detail_updates.push((
                 uid.clone(),
                 d.get("total_amount").and_then(Value::as_i64),
@@ -630,18 +663,17 @@ pub fn run_batch(state: &AppState) -> Result<Value, String> {
                             .collect()
                     })
                     .unwrap_or_default();
-                if windows
-                    .iter()
-                    .any(|w| {
-                        w.get("used_percent")
-                            .and_then(Value::as_f64)
-                            .map(|p| p >= 100.0)
-                            .unwrap_or(false)
-                    })
-                {
-                    let reset_at = windows
-                        .iter()
-                        .find_map(|w| w.get("reset_at").and_then(Value::as_str).map(|s| s.to_string()));
+                if windows.iter().any(|w| {
+                    w.get("used_percent")
+                        .and_then(Value::as_f64)
+                        .map(|p| p >= 100.0)
+                        .unwrap_or(false)
+                }) {
+                    let reset_at = windows.iter().find_map(|w| {
+                        w.get("reset_at")
+                            .and_then(Value::as_str)
+                            .map(|s| s.to_string())
+                    });
                     exhausted.push(json!({
                         "user_id": uid,
                         "name": if name.is_empty() { uid.clone() } else { name.clone() },
@@ -677,7 +709,10 @@ pub fn run_batch(state: &AppState) -> Result<Value, String> {
         // 读-改-写互斥：短临界区重读最新池按 uid 合并额度字段——巡检期间被删账号
         // 跳过不复活、新入池账号保留；quota_checked_at 沿用查询时刻。
         // 账号池含全部账号会话凭证（等同密码），事务内整表替换
-        let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .doubao_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut latest: Value =
             serde_json::to_value(crate::commands::doubao::load_pool(state)).unwrap_or(json!({}));
         let mut merged = merge_quota_updates_into_pool(&mut latest, &quota_updates);
@@ -711,7 +746,9 @@ fn merge_detail_updates_into_pool(
             else {
                 continue;
             };
-            let Some(obj) = acc.as_object_mut() else { continue };
+            let Some(obj) = acc.as_object_mut() else {
+                continue;
+            };
             let mut touched = false;
             if let Some(t) = total {
                 obj.insert("quota_total".into(), Value::Number((*t).into()));
@@ -751,7 +788,9 @@ fn merge_quota_updates_into_pool(
             else {
                 continue; // 巡检期间被删除的账号不复活
             };
-            let Some(obj) = acc.as_object_mut() else { continue };
+            let Some(obj) = acc.as_object_mut() else {
+                continue;
+            };
             obj.insert(
                 "quota_level".into(),
                 parsed.get("level").cloned().unwrap_or(Value::Null),
@@ -805,18 +844,36 @@ mod doubao_quota_tests {
         assert_eq!(p.get("level").and_then(Value::as_str), Some("专业版"));
         assert!(p.get("expire_at").and_then(Value::as_str).is_some());
         assert_eq!(p.get("is_gift").and_then(Value::as_bool), Some(false));
-        assert_eq!(p.get("has_subscription").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            p.get("has_subscription").and_then(Value::as_bool),
+            Some(true)
+        );
         let sub = p.get("subscription").unwrap();
         // (1.8e12 - 1.77e12) ms = 30,000,000 s ≈ 347.2 天 → round 347
         assert_eq!(sub.get("period_days").and_then(Value::as_i64), Some(347));
         assert_eq!(sub.get("active").and_then(Value::as_bool), Some(true));
         let items = p.get("items").and_then(Value::as_array).unwrap();
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].get("name").and_then(Value::as_str), Some("当前时段"));
-        assert_eq!(items[0].get("used_percent").and_then(Value::as_f64), Some(80.0));
-        assert_eq!(items[0].get("exhausted").and_then(Value::as_bool), Some(false));
-        assert_eq!(items[1].get("name").and_then(Value::as_str), Some("近 7 天"));
-        assert_eq!(items[1].get("exhausted").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            items[0].get("name").and_then(Value::as_str),
+            Some("当前时段")
+        );
+        assert_eq!(
+            items[0].get("used_percent").and_then(Value::as_f64),
+            Some(80.0)
+        );
+        assert_eq!(
+            items[0].get("exhausted").and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            items[1].get("name").and_then(Value::as_str),
+            Some("近 7 天")
+        );
+        assert_eq!(
+            items[1].get("exhausted").and_then(Value::as_bool),
+            Some(true)
+        );
     }
 
     #[test]
@@ -848,9 +905,18 @@ mod doubao_quota_tests {
 
     #[test]
     fn fmt_ts_variants() {
-        assert_eq!(fmt_ts(&json!("2027-01-02 03:04:05")), Some("2027-01-02 03:04".into()));
-        assert_eq!(fmt_ts(&json!("2027-01-02")), Some("2027-01-02 00:00".into()));
-        assert_eq!(fmt_ts(&json!("2027/01/02")), Some("2027-01-02 00:00".into()));
+        assert_eq!(
+            fmt_ts(&json!("2027-01-02 03:04:05")),
+            Some("2027-01-02 03:04".into())
+        );
+        assert_eq!(
+            fmt_ts(&json!("2027-01-02")),
+            Some("2027-01-02 00:00".into())
+        );
+        assert_eq!(
+            fmt_ts(&json!("2027/01/02")),
+            Some("2027-01-02 00:00".into())
+        );
         // 秒级时间戳
         let got = fmt_ts(&json!(1_800_000_000i64));
         assert!(got.is_some());

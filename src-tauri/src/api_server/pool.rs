@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
 
 use crate::models::{CooldownEntry, DeviceMap, PoolStatus};
 
@@ -230,7 +230,11 @@ impl PoolEntry {
         };
         let idle_factor = (idle_hours * 0.5).min(5.0);
         let total = self.successes + self.failures;
-        let success_rate = if total == 0 { 0.5 } else { self.successes as f64 / total as f64 };
+        let success_rate = if total == 0 {
+            0.5
+        } else {
+            self.successes as f64 / total as f64
+        };
         credit_factor + idle_factor + success_rate * 3.0
     }
 }
@@ -436,7 +440,8 @@ impl ApiPool {
 
     /// 账号并发上限当前值
     pub fn concurrency_limit(&self) -> u32 {
-        self.concurrency_limit.load(std::sync::atomic::Ordering::Relaxed)
+        self.concurrency_limit
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 设置账号保留剩余积分阈值（issue #91，dispatch_policy_set 热应用）：
@@ -448,7 +453,10 @@ impl ApiPool {
 
     /// 账号保留剩余积分阈值当前值
     pub fn reserve_credits(&self) -> f64 {
-        f64::from_bits(self.reserve_credits.load(std::sync::atomic::Ordering::Relaxed))
+        f64::from_bits(
+            self.reserve_credits
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     /// 是否存在积分快照陈旧/缺时间戳的账号（issue #91 启动保鲜判定）：
@@ -486,9 +494,7 @@ impl ApiPool {
     /// 不存在则创建（计数从 0 开始，bind 时 +1）
     pub fn inflight_handle(&self, uid: &str) -> Arc<std::sync::atomic::AtomicU32> {
         let mut m = safe_lock(&self.inflight);
-        m.entry(uid.to_string())
-            .or_default()
-            .clone()
+        m.entry(uid.to_string()).or_default().clone()
     }
 
     /// 在途计数快照（调度 busy 过滤与 P2C/Weighted 负载因子数据源）
@@ -778,17 +784,20 @@ impl ApiPool {
         let now = now_ts();
         let tried = HashSet::new();
         let reserve = self.reserve_credits();
-        entries.get(uid).filter(|e| selectable(e, &tried, now, reserve, skip_credit_filters)).map(|e| PickedAccount {
-            uid: e.uid.clone(),
-            jwt: e.jwt.clone(),
-            device_id: e.device_id.clone(),
-            machine_id: e.machine_id.clone(),
-            domain: e.domain.clone(),
-            enterprise_id: e.enterprise_id.clone(),
-            global_region: e.global_region,
-            // 专一/粘性锁定：忽略 busy 过滤（语义即「锁定即用」），无条件绑定
-            over_limit: true,
-        })
+        entries
+            .get(uid)
+            .filter(|e| selectable(e, &tried, now, reserve, skip_credit_filters))
+            .map(|e| PickedAccount {
+                uid: e.uid.clone(),
+                jwt: e.jwt.clone(),
+                device_id: e.device_id.clone(),
+                machine_id: e.machine_id.clone(),
+                domain: e.domain.clone(),
+                enterprise_id: e.enterprise_id.clone(),
+                global_region: e.global_region,
+                // 专一/粘性锁定：忽略 busy 过滤（语义即「锁定即用」），无条件绑定
+                over_limit: true,
+            })
     }
 
     /// 带 Key 约束取号（F-35 子 Key 体系，批次3）：
@@ -821,7 +830,11 @@ impl ApiPool {
     ) -> Option<(PickedAccount, Option<String>)> {
         // issue #206：委托谓词版本，恒真谓词 = 既有行为零变化
         self.pick_excluding_constrained_ev_matching(
-            tried, allowed, dedicated, skip_credit_filters, &|_| true,
+            tried,
+            allowed,
+            dedicated,
+            skip_credit_filters,
+            &|_| true,
         )
     }
 
@@ -894,13 +907,9 @@ impl ApiPool {
                     .copied()
                     .filter(|e| e.uid != picked.uid)
                     .collect();
-                if let Some(alt) = self.pick_candidates(
-                    &alts,
-                    strategy,
-                    rand_seed.wrapping_add(1),
-                    now,
-                    &inflight,
-                ) {
+                if let Some(alt) =
+                    self.pick_candidates(&alts, strategy, rand_seed.wrapping_add(1), now, &inflight)
+                {
                     picked = alt;
                 }
             }
@@ -940,9 +949,9 @@ impl ApiPool {
             e.last_used = now;
         }
         drop(entries); // 先释放 entries 锁：record_fair_pick 内部按 entries→fair 取锁，
-        // std Mutex 不可重入，持锁重入会死锁
-        // 公平轮转记账后置（PR #187 审查修复）：防惊群让位/busy_fallback 降级
-        // 都可能改选——仅对最终确定服务的账号记 `1/权重` 基准成本与取号序号
+                       // std Mutex 不可重入，持锁重入会死锁
+                       // 公平轮转记账后置（PR #187 审查修复）：防惊群让位/busy_fallback 降级
+                       // 都可能改选——仅对最终确定服务的账号记 `1/权重` 基准成本与取号序号
         if strategy == PoolStrategy::FairRotation {
             self.record_fair_pick(&account.uid, now);
         }
@@ -982,7 +991,9 @@ impl ApiPool {
             let tried = HashSet::new();
             entries
                 .values()
-                .filter(|e| e.uid != sticky_uid && selectable(e, &tried, now, reserve, skip_credit_filters))
+                .filter(|e| {
+                    e.uid != sticky_uid && selectable(e, &tried, now, reserve, skip_credit_filters)
+                })
                 .filter(|e| allowed.map_or(true, |a| a.contains(&e.uid)))
                 .fold((false, false), |(any, idle), e| {
                     (any || true, idle || inflight_of(e, &inflight) < limit)
@@ -1009,7 +1020,9 @@ impl ApiPool {
         let tried = HashSet::new();
         let idle: Vec<&PoolEntry> = entries
             .values()
-            .filter(|e| e.uid != sticky_uid && selectable(e, &tried, now, reserve, skip_credit_filters))
+            .filter(|e| {
+                e.uid != sticky_uid && selectable(e, &tried, now, reserve, skip_credit_filters)
+            })
             .filter(|e| allowed.map_or(true, |a| a.contains(&e.uid)))
             .filter(|e| inflight_of(e, &inflight) < limit)
             .collect();
@@ -1047,8 +1060,8 @@ impl ApiPool {
             e.last_used = now;
         }
         drop(entries); // 先释放 entries 锁：record_fair_pick 内部按 entries→fair 取锁
-        // 公平轮转记账后置（PR #187 审查修复）：仅对最终确定服务的账号记账，
-        // 口径与主取号路径一致（见 pick_excluding_constrained_ev 同名注释）
+                       // 公平轮转记账后置（PR #187 审查修复）：仅对最终确定服务的账号记账，
+                       // 口径与主取号路径一致（见 pick_excluding_constrained_ev 同名注释）
         if strategy == PoolStrategy::FairRotation {
             self.record_fair_pick(&account.uid, now);
         }
@@ -1158,7 +1171,11 @@ impl ApiPool {
                     action = Some(format!(
                         "action=hard_cooldown until={} ({})",
                         fmt_local_ts(until),
-                        if unfreeze.is_some() { "上游解冻时刻" } else { "下个04:00" }
+                        if unfreeze.is_some() {
+                            "上游解冻时刻"
+                        } else {
+                            "下个04:00"
+                        }
                     ));
                 }
                 ErrKind::PlanLimit | ErrKind::SoftRate | ErrKind::NotFound => {
@@ -1173,7 +1190,11 @@ impl ApiPool {
                         "action=cooldown secs={} until={} ({})",
                         until - now,
                         fmt_local_ts(until),
-                        if unfreeze.is_some() { "上游解冻时刻" } else { "固定时长" }
+                        if unfreeze.is_some() {
+                            "上游解冻时刻"
+                        } else {
+                            "固定时长"
+                        }
                     ));
                     // P2 修复10：不重置 cb_trips——熔断记忆只应在 note_success 重置，
                     // 否则 Server 熔断记忆被非 Server 错误意外清零
@@ -1282,14 +1303,22 @@ impl ApiPool {
                 credits_expire_at: e.credits_expire_at,
                 // 过期时间戳不再外泄（契约清理：reason/hard_until 随冷却过期一并置空）
                 cooling: e.until > 0 && now < e.until,
-                cooldown_until: if e.until > 0 && now < e.until { Some(e.until) } else { None },
+                cooldown_until: if e.until > 0 && now < e.until {
+                    Some(e.until)
+                } else {
+                    None
+                },
                 cooldown_reason: if e.until > 0 && now < e.until && !e.reason.is_empty() {
                     Some(e.reason.clone())
                 } else {
                     None
                 },
                 hard_credit: e.hard_until > 0 && now < e.hard_until,
-                hard_until: if e.hard_until > 0 && now < e.hard_until { Some(e.hard_until) } else { None },
+                hard_until: if e.hard_until > 0 && now < e.hard_until {
+                    Some(e.hard_until)
+                } else {
+                    None
+                },
                 disabled: e.disabled,
                 err_count: e.err_count,
                 state: e.state_str(now).to_string(),
@@ -1314,7 +1343,9 @@ impl ApiPool {
         let tried = HashSet::new();
         let reserve = self.reserve_credits();
         // healthz/徽章口径恒不豁免（池通用可用性，免费模型豁免是请求级特例）
-        entries.values().any(|e| selectable(e, &tried, now, reserve, false))
+        entries
+            .values()
+            .any(|e| selectable(e, &tried, now, reserve, false))
     }
 
     /// 同 [has_selectable]，附加 Key 级 uid 白名单过滤（issue #25 资源池绑定）：
@@ -1650,7 +1681,10 @@ fn pick_weighted<'a>(
         .iter()
         .map(|e| {
             let load_penalty = inflight_of(e, inflight) as f64 * 4.0;
-            (*e, (e.weighted_score(total_credits, now) - load_penalty).max(0.1))
+            (
+                *e,
+                (e.weighted_score(total_credits, now) - load_penalty).max(0.1),
+            )
         })
         .collect();
     // 得分降序，取 Top5 短名单
@@ -1709,7 +1743,11 @@ pub fn next_0400(now: i64) -> i64 {
     let local = now + 8 * 3600;
     let day_start = local - (local % 86400);
     let today_0400 = day_start + 4 * 3600;
-    let target = if local < today_0400 { today_0400 } else { today_0400 + 86400 };
+    let target = if local < today_0400 {
+        today_0400
+    } else {
+        today_0400 + 86400
+    };
     target - 8 * 3600
 }
 
@@ -1744,8 +1782,12 @@ pub(crate) fn seeded_hex(n: usize, seed: &str, salt: &str) -> String {
         i += 1;
     }
     out.truncate((n + 1) / 2);
-    out.iter().map(|b| format!("{:02x}", b)).collect::<String>()
-        .chars().take(n).collect()
+    out.iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>()
+        .chars()
+        .take(n)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1771,10 +1813,8 @@ mod tests {
     /// 建池：accounts 为 (uid, credits, expire) 三元组，全部 enabled
     fn build_pool(entries: &[(&str, f64, i64)]) -> ApiPool {
         let pool = ApiPool::new();
-        let accounts: Vec<crate::models::RawAccount> = entries
-            .iter()
-            .map(|(uid, _, _)| acct(uid, uid))
-            .collect();
+        let accounts: Vec<crate::models::RawAccount> =
+            entries.iter().map(|(uid, _, _)| acct(uid, uid)).collect();
         let enabled: Vec<String> = entries.iter().map(|(uid, _, _)| uid.to_string()).collect();
         let mut credits = HashMap::new();
         let mut expires = HashMap::new();
@@ -1840,7 +1880,11 @@ mod tests {
         }
         let (n2, until2) = pool.hard_credit_stats();
         assert_eq!(n2, 2, "两个账号冷却后应计 2 个");
-        assert_eq!(until2, Some(earlier), "多账号时应取最早恢复时刻（qd-b 的 1 小时后）");
+        assert_eq!(
+            until2,
+            Some(earlier),
+            "多账号时应取最早恢复时刻（qd-b 的 1 小时后）"
+        );
 
         // 禁用账号不计入：禁用需重新登录，挂「次日 04:00 自动恢复」会误导排障
         {
@@ -1914,7 +1958,10 @@ mod tests {
     fn strategy_parse_defaults_to_expire_first() {
         assert_eq!(PoolStrategy::parse(""), PoolStrategy::ExpireFirst);
         assert_eq!(PoolStrategy::parse("unknown"), PoolStrategy::ExpireFirst);
-        assert_eq!(PoolStrategy::parse("credit_first"), PoolStrategy::CreditFirst);
+        assert_eq!(
+            PoolStrategy::parse("credit_first"),
+            PoolStrategy::CreditFirst
+        );
         assert_eq!(PoolStrategy::parse("random"), PoolStrategy::Random);
         assert_eq!(PoolStrategy::parse("weighted"), PoolStrategy::Weighted);
         assert_eq!(PoolStrategy::parse("p2c"), PoolStrategy::P2C);
@@ -1976,13 +2023,19 @@ mod tests {
         pool.set_reserve_credits(50.0);
         // 低余额账号被过滤，仅剩 uid_ok；取号跳过 uid_low
         assert_eq!(pool.selectable_stats_in(None, false), (1, 1));
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "uid_ok");
         assert!(pool.pick_by_uid("uid_low", false).is_none());
         // 智能调度数据源同步感知：积分总和不计保留阈值以下账号
         assert_eq!(pool.stats().1, 100.0);
         // 诊断输出 low_credits 原因（NoHealthy 排查）
-        let low = pool.diagnose().into_iter().find(|d| d.uid == "uid_low").unwrap();
+        let low = pool
+            .diagnose()
+            .into_iter()
+            .find(|d| d.uid == "uid_low")
+            .unwrap();
         assert!(low.reason.starts_with("low_credits"));
         // 阈值归零恢复可选
         pool.set_reserve_credits(0.0);
@@ -2010,10 +2063,9 @@ mod tests {
         let pool = build_pool(&[("uid_zero", 0.0, 4_000_001_000)]);
         assert!(!pool.has_selectable());
         assert!(pool.has_selectable_in(None, true));
-        assert!(
-            pool.pick_excluding_constrained_ev(&HashSet::new(), None, None, true)
-                .is_some()
-        );
+        assert!(pool
+            .pick_excluding_constrained_ev(&HashSet::new(), None, None, true)
+            .is_some());
         assert!(pool.pick_by_uid("uid_zero", true).is_some());
         assert!(pool.pick_by_uid("uid_zero", false).is_none());
     }
@@ -2054,7 +2106,10 @@ mod tests {
         pool.set_reserve_credits(50.0);
         // 新鲜快照：低余额被过滤
         assert_eq!(pool.selectable_stats_in(None, false), (0, 0));
-        assert!(pool.has_stale_credits() == false, "build_pool 拨新后不应判陈旧");
+        assert!(
+            pool.has_stale_credits() == false,
+            "build_pool 拨新后不应判陈旧"
+        );
 
         // 快照陈旧（>24h）：fail-open 恢复可选；stats 口径同步（计入 total）
         let now = now_ts();
@@ -2069,7 +2124,11 @@ mod tests {
         assert!(pool.has_selectable());
         assert_eq!(pool.stats().1, 30.0);
         // 诊断标注陈旧 fail-open（NoHealthy 排查）
-        let low = pool.diagnose().into_iter().find(|d| d.uid == "uid_low").unwrap();
+        let low = pool
+            .diagnose()
+            .into_iter()
+            .find(|d| d.uid == "uid_low")
+            .unwrap();
         assert!(
             low.reason.contains("credits_stale"),
             "reason={}",
@@ -2153,7 +2212,10 @@ mod tests {
             PoolStrategy::resolve_wb("", "fair_rotation"),
             PoolStrategy::FairRotation
         );
-        assert_eq!(PoolStrategy::resolve_wb("", "fair"), PoolStrategy::FairRotation);
+        assert_eq!(
+            PoolStrategy::resolve_wb("", "fair"),
+            PoolStrategy::FairRotation
+        );
     }
 
     #[test]
@@ -2163,10 +2225,7 @@ mod tests {
             PoolStrategy::resolve_qoder("weighted", ""),
             PoolStrategy::Weighted
         );
-        assert_eq!(
-            PoolStrategy::resolve_buddy_ai("p2c", ""),
-            PoolStrategy::P2C
-        );
+        assert_eq!(PoolStrategy::resolve_buddy_ai("p2c", ""), PoolStrategy::P2C);
         // Trae 池空 → 默认 expire_first（行为不变）
         assert_eq!(
             PoolStrategy::resolve_qoder("", ""),
@@ -2186,21 +2245,30 @@ mod tests {
     #[test]
     fn fair_rotation_is_parseable_and_round_trips() {
         // 新策略字符串解析 + as_str 往返一致（配置持久化依赖往返稳定）
-        assert_eq!(PoolStrategy::parse("fair_rotation"), PoolStrategy::FairRotation);
-        assert_eq!(PoolStrategy::parse("fair"), PoolStrategy::FairRotation);
         assert_eq!(
-            PoolStrategy::FairRotation.as_str(),
-            "fair_rotation"
+            PoolStrategy::parse("fair_rotation"),
+            PoolStrategy::FairRotation
         );
+        assert_eq!(PoolStrategy::parse("fair"), PoolStrategy::FairRotation);
+        assert_eq!(PoolStrategy::FairRotation.as_str(), "fair_rotation");
     }
 
     #[test]
     fn resolve_wb_prefers_explicit_wb() {
         // Buddy 池显式配置优先于 Trae 池（含 Trae 为空串时仍生效）
-        assert_eq!(PoolStrategy::resolve_wb("expire_first", "p2c"), PoolStrategy::P2C);
-        assert_eq!(PoolStrategy::resolve_wb("", "weighted"), PoolStrategy::Weighted);
+        assert_eq!(
+            PoolStrategy::resolve_wb("expire_first", "p2c"),
+            PoolStrategy::P2C
+        );
+        assert_eq!(
+            PoolStrategy::resolve_wb("", "weighted"),
+            PoolStrategy::Weighted
+        );
         // 显式未知值回退默认（与 parse 语义一致）
-        assert_eq!(PoolStrategy::resolve_wb("weighted", "unknown"), PoolStrategy::ExpireFirst);
+        assert_eq!(
+            PoolStrategy::resolve_wb("weighted", "unknown"),
+            PoolStrategy::ExpireFirst
+        );
     }
 
     #[test]
@@ -2211,7 +2279,9 @@ mod tests {
             ("uid_b", 100.0, 3_900_000_000),
         ]);
         pool.set_strategy(PoolStrategy::ExpireFirst);
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "uid_b");
         // 排除后取另一个
         let mut tried = HashSet::new();
@@ -2225,13 +2295,23 @@ mod tests {
         // 有过期时间者优先于无过期时间
         let pool = build_pool(&[("uid_a", 999.0, 0), ("uid_b", 10.0, 4_000_000_000)]);
         pool.set_strategy(PoolStrategy::ExpireFirst);
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_b");
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_b"
+        );
         // 过期时间相同：积分多者胜
         let pool = build_pool(&[
             ("uid_a", 50.0, 4_000_000_000),
             ("uid_b", 200.0, 4_000_000_000),
         ]);
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_b");
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_b"
+        );
     }
 
     #[test]
@@ -2241,7 +2321,9 @@ mod tests {
             ("uid_b", 300.0, 4_000_000_000),
         ]);
         pool.set_strategy(PoolStrategy::CreditFirst);
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "uid_b");
     }
 
@@ -2258,17 +2340,29 @@ mod tests {
             let p = pool.pick_excluding_constrained(&tried, None, None).unwrap();
             tried.insert(p.uid);
         }
-        assert!(pool.pick_excluding_constrained(&tried, None, None).is_none());
+        assert!(pool
+            .pick_excluding_constrained(&tried, None, None)
+            .is_none());
     }
 
     #[test]
     fn zero_credit_and_expired_are_skipped() {
         // 零积分账号不参与取号
         let pool = build_pool(&[("uid_a", 0.0, 0), ("uid_b", 10.0, 0)]);
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_b");
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_b"
+        );
         // 积分已过期账号不参与取号（now 之后才会过期的不受影响）
         let pool = build_pool(&[("uid_a", 10.0, 1), ("uid_b", 10.0, 0)]);
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_b");
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_b"
+        );
     }
 
     #[test]
@@ -2292,7 +2386,9 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(pool.count(), 1);
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "uid_b");
     }
 
@@ -2347,9 +2443,18 @@ mod tests {
         assert!(sa.disabled && sa.refresh_invalid);
         assert_eq!(sa.state, "Forbidden");
         // 取号只落到 uid_b
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_b");
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_b"
+        );
         // diagnose 给出 refresh_token_invalid 原因
-        let d = pool.diagnose().into_iter().find(|x| x.uid == "uid_a").unwrap();
+        let d = pool
+            .diagnose()
+            .into_iter()
+            .find(|x| x.uid == "uid_a")
+            .unwrap();
         assert_eq!(d.reason, "disabled(refresh_token_invalid)");
     }
 
@@ -2362,7 +2467,9 @@ mod tests {
         pool.note_refresh_invalid("uid_a");
         let st = &pool.status_list()[0];
         assert!(st.disabled && st.refresh_invalid);
-        assert!(pool.pick_excluding_constrained(&HashSet::new(), None, None).is_none());
+        assert!(pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .is_none());
     }
 
     // ==================== T2.2 新增 ====================
@@ -2370,16 +2477,18 @@ mod tests {
     #[test]
     fn weighted_prefers_more_credits_and_idle() {
         // 同成功率基线（无历史 0.5）+ 无闲置差（last_used=0 满额）→ 积分多者得分高
-        let pool = build_pool(&[
-            ("uid_a", 10.0, 0),
-            ("uid_b", 900.0, 0),
-        ]);
+        let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 900.0, 0)]);
         pool.set_strategy(PoolStrategy::Weighted);
         // Top5 短名单只有两名，uid_b 得分显著更高；多次取样必然覆盖 uid_b
         let mut seen_b = false;
         for i in 0..32u64 {
             let _ = i;
-            if pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid == "uid_b" {
+            if pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid
+                == "uid_b"
+            {
                 seen_b = true;
                 break;
             }
@@ -2388,32 +2497,63 @@ mod tests {
         // 闲置补偿：uid_a 刚被用过、uid_b 闲置 3h → uid_b 得分更高
         // 直接对 pick_weighted 纯函数做断言（不依赖随机落点）
         let e_a = crate::api_server::pool::PoolEntry {
-            uid: "a".into(), name: String::new(), jwt: String::new(),
-            credits: Some(100.0), credits_expire_at: None,
-            credits_fetched_at: Some(now_ts()), disabled: false,
-            err_count: 0, until: 0, reason: String::new(),
-            device_id: String::new(), machine_id: String::new(),
-            hard_until: 0, last_used: 1000, successes: 0, failures: 0, cb_trips: 0,
-            domain: String::new(), enterprise_id: String::new(), global_region: false,
+            uid: "a".into(),
+            name: String::new(),
+            jwt: String::new(),
+            credits: Some(100.0),
+            credits_expire_at: None,
+            credits_fetched_at: Some(now_ts()),
+            disabled: false,
+            err_count: 0,
+            until: 0,
+            reason: String::new(),
+            device_id: String::new(),
+            machine_id: String::new(),
+            hard_until: 0,
+            last_used: 1000,
+            successes: 0,
+            failures: 0,
+            cb_trips: 0,
+            domain: String::new(),
+            enterprise_id: String::new(),
+            global_region: false,
             refresh_invalid: false,
         };
         let e_b = crate::api_server::pool::PoolEntry {
             last_used: 1000 - 3 * 3600, // 闲置 3 小时
             ..crate::api_server::pool::PoolEntry {
-                uid: "b".into(), name: String::new(), jwt: String::new(),
-                credits: Some(100.0), credits_expire_at: None,
-                credits_fetched_at: Some(now_ts()), disabled: false,
-                err_count: 0, until: 0, reason: String::new(),
-                device_id: String::new(), machine_id: String::new(),
-                hard_until: 0, last_used: 0, successes: 0, failures: 0, cb_trips: 0,
-                domain: String::new(), enterprise_id: String::new(), global_region: false,
+                uid: "b".into(),
+                name: String::new(),
+                jwt: String::new(),
+                credits: Some(100.0),
+                credits_expire_at: None,
+                credits_fetched_at: Some(now_ts()),
+                disabled: false,
+                err_count: 0,
+                until: 0,
+                reason: String::new(),
+                device_id: String::new(),
+                machine_id: String::new(),
+                hard_until: 0,
+                last_used: 0,
+                successes: 0,
+                failures: 0,
+                cb_trips: 0,
+                domain: String::new(),
+                enterprise_id: String::new(),
+                global_region: false,
                 refresh_invalid: false,
             }
         };
         let now = 1000 + 60;
         let sa = e_a.weighted_score(200.0, now);
         let sb = e_b.weighted_score(200.0, now);
-        assert!(sb > sa, "闲置 3h 的账号得分应高于刚用过的账号（{} vs {}）", sb, sa);
+        assert!(
+            sb > sa,
+            "闲置 3h 的账号得分应高于刚用过的账号（{} vs {}）",
+            sb,
+            sa
+        );
     }
 
     #[test]
@@ -2425,7 +2565,10 @@ mod tests {
         let now = 2000;
         // 两候选不同时（奇数种子 → 索引 (1,0)），恒选得分更高的 b
         for seed in (1..200u64).step_by(2) {
-            assert_eq!(pick_p2c(&cands, seed, now, &HashMap::new()).unwrap().uid, "b");
+            assert_eq!(
+                pick_p2c(&cands, seed, now, &HashMap::new()).unwrap().uid,
+                "b"
+            );
         }
         // 撞号（两索引相同）→ 不 panic，返回任一候选
         for seed in (0..200u64).step_by(2) {
@@ -2472,7 +2615,11 @@ mod tests {
         // uid_b 进入 QuotaProtection
         assert_eq!(pool.status_list()[1].state, "QuotaProtection");
         // diagnose 给出 hard_credit 原因
-        let d = pool.diagnose().into_iter().find(|x| x.uid == "uid_b").unwrap();
+        let d = pool
+            .diagnose()
+            .into_iter()
+            .find(|x| x.uid == "uid_b")
+            .unwrap();
         assert!(d.reason.starts_with("hard_credit"));
         // 恢复探测：把 hard_until 手动置为过去 → 重新可选
         {
@@ -2489,7 +2636,12 @@ mod tests {
         let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 10.0, 0)]);
         pool.note_error("uid_b", ErrKind::Forbidden);
         assert_eq!(pool.status_list()[1].state, "Forbidden");
-        assert!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid != "uid_b");
+        assert!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid
+                != "uid_b"
+        );
     }
 
     #[test]
@@ -2500,7 +2652,11 @@ mod tests {
             pool.note_error("uid_a", ErrKind::Server);
         }
         let s1 = pool.status_list()[0].cooldown_until.unwrap() - now_ts();
-        assert!((1799..=1801).contains(&s1), "首次熔断应约 30m，实际 {}s", s1);
+        assert!(
+            (1799..=1801).contains(&s1),
+            "首次熔断应约 30m，实际 {}s",
+            s1
+        );
         // 手动解除后再触发第二次 → 指数递增到 1h
         pool.clear_cooldowns();
         // clear_cooldowns 重置 until 但 cb_trips 保留（指数递增的记忆）
@@ -2512,7 +2668,11 @@ mod tests {
             pool.note_error("uid_a", ErrKind::Server);
         }
         let s2 = pool.status_list()[0].cooldown_until.unwrap() - now_ts();
-        assert!((3599..=3601).contains(&s2), "第二次熔断应约 1h，实际 {}s", s2);
+        assert!(
+            (3599..=3601).contains(&s2),
+            "第二次熔断应约 1h，实际 {}s",
+            s2
+        );
         // 成功重置熔断
         pool.clear_cooldowns();
         pool.note_success("uid_a");
@@ -2531,18 +2691,30 @@ mod tests {
         let s = &pool.status_list()[0];
         assert!(s.cooling);
         let delta = s.cooldown_until.unwrap() - now_ts();
-        assert!((119..=121).contains(&delta), "Retry-After=120 应解冻于 ~120s，实际 {}s", delta);
+        assert!(
+            (119..=121).contains(&delta),
+            "Retry-After=120 应解冻于 ~120s，实际 {}s",
+            delta
+        );
         // 极短退避被下限钳制到 60s（防解冻后立刻重试）
         pool.clear_cooldowns();
         pool.note_error_retry_after("uid_a", ErrKind::SoftRate, Some(0));
         let clamped = pool.status_list()[0].cooldown_until.unwrap() - now_ts();
-        assert!((59..=61).contains(&clamped), "0s 退避应钳制到 ~60s，实际 {}s", clamped);
+        assert!(
+            (59..=61).contains(&clamped),
+            "0s 退避应钳制到 ~60s，实际 {}s",
+            clamped
+        );
         // 非 SoftRate 忽略 retry_after：用 PlanLimit 验证（单次失败即冷却 12h；
         // Server 单次不冷却——熔断需连续 3 次，cooldown_until 为 None 断言不了）
         pool.clear_cooldowns();
         pool.note_error_retry_after("uid_a", ErrKind::PlanLimit, Some(5));
         let plan_secs = pool.status_list()[0].cooldown_until.unwrap() - now_ts();
-        assert!(plan_secs > 1000, "PlanLimit 不应采用 5s Retry-After（应 12h 固定时长），实际 {}s", plan_secs);
+        assert!(
+            plan_secs > 1000,
+            "PlanLimit 不应采用 5s Retry-After（应 12h 固定时长），实际 {}s",
+            plan_secs
+        );
     }
 
     #[test]
@@ -2695,7 +2867,9 @@ mod tests {
             &["wb-abc".to_string()],
         );
         pool.set_strategy(PoolStrategy::CreditFirst);
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "wb-abc");
         assert!(picked.global_region);
         assert_eq!(picked.domain, "workbuddy.ai");
@@ -2704,15 +2878,23 @@ mod tests {
         let pool2 = ApiPool::new();
         pool2.sync_from_wb(
             &[crate::api_server::pool::WbSyncAccount {
-                uid: "wb-x".into(), name: String::new(), token: "tk".into(),
-                domain: String::new(), enterprise_id: String::new(),
-                global_region: false, credits: None, credits_expire_at: None,
-                credits_fetched_at: None, needs_relogin: true,
+                uid: "wb-x".into(),
+                name: String::new(),
+                token: "tk".into(),
+                domain: String::new(),
+                enterprise_id: String::new(),
+                global_region: false,
+                credits: None,
+                credits_expire_at: None,
+                credits_fetched_at: None,
+                needs_relogin: true,
                 group_id: String::new(),
             }],
             &["wb-x".to_string()],
         );
-        assert!(pool2.pick_excluding_constrained(&HashSet::new(), None, None).is_none());
+        assert!(pool2
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .is_none());
     }
 
     #[test]
@@ -2752,15 +2934,28 @@ mod tests {
                     credits_fetched_at: None,
                 },
             ],
-            &["qd-1".to_string(), "qd-dead".to_string(), "qd-empty".to_string()],
+            &[
+                "qd-1".to_string(),
+                "qd-dead".to_string(),
+                "qd-empty".to_string(),
+            ],
         );
         assert_eq!(pool.count(), 2, "空令牌账号不入池");
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "qd-1");
         assert_eq!(picked.machine_id, "mid");
         // needs_relogin → disabled，不参与取号（Forbidden 态）
         assert!(pool.pick_by_uid("qd-dead", false).is_none());
-        assert_eq!(pool.status_list().iter().find(|s| s.uid == "qd-dead").unwrap().state, "Forbidden");
+        assert_eq!(
+            pool.status_list()
+                .iter()
+                .find(|s| s.uid == "qd-dead")
+                .unwrap()
+                .state,
+            "Forbidden"
+        );
         // 全量重建：再次同步仅含 qd-dead（enabled）→ qd-1 消失
         pool.sync_from_qoder(
             &[crate::api_server::pool::QoderSyncAccount {
@@ -2776,7 +2971,9 @@ mod tests {
             &["qd-dead".to_string()],
         );
         assert_eq!(pool.count(), 1);
-        assert!(pool.pick_excluding_constrained(&HashSet::new(), None, None).is_none());
+        assert!(pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .is_none());
     }
 
     #[test]
@@ -2811,14 +3008,23 @@ mod tests {
         pool.sync_from_qoder(
             &[
                 crate::api_server::pool::QoderSyncAccount {
-                    uid: "qd-a".into(), name: String::new(), access_token: "tk".into(),
-                    machine_id: String::new(), needs_relogin: false,
-                    credits: Some(0.0), credits_expire_at: Some(1), credits_fetched_at: Some(1),
+                    uid: "qd-a".into(),
+                    name: String::new(),
+                    access_token: "tk".into(),
+                    machine_id: String::new(),
+                    needs_relogin: false,
+                    credits: Some(0.0),
+                    credits_expire_at: Some(1),
+                    credits_fetched_at: Some(1),
                 },
                 crate::api_server::pool::QoderSyncAccount {
-                    uid: "qd-b".into(), name: String::new(), access_token: "tk".into(),
-                    machine_id: String::new(), needs_relogin: false,
-                    credits: Some(5.0), credits_expire_at: Some(1_999_999_999),
+                    uid: "qd-b".into(),
+                    name: String::new(),
+                    access_token: "tk".into(),
+                    machine_id: String::new(),
+                    needs_relogin: false,
+                    credits: Some(5.0),
+                    credits_expire_at: Some(1_999_999_999),
                     credits_fetched_at: Some(1),
                 },
             ],
@@ -2855,9 +3061,14 @@ mod tests {
         let pool = ApiPool::new();
         pool.sync_from_qoder(
             &[crate::api_server::pool::QoderSyncAccount {
-                uid: "qd-0".into(), name: String::new(), access_token: "tk".into(),
-                machine_id: String::new(), needs_relogin: false,
-                credits: Some(0.0), credits_expire_at: None, credits_fetched_at: Some(1),
+                uid: "qd-0".into(),
+                name: String::new(),
+                access_token: "tk".into(),
+                machine_id: String::new(),
+                needs_relogin: false,
+                credits: Some(0.0),
+                credits_expire_at: None,
+                credits_fetched_at: Some(1),
             }],
             &["qd-0".to_string()],
         );
@@ -2876,13 +3087,21 @@ mod tests {
         // 计入只会让每次启动都跑注定失败的全池刷新
         pool.sync_from_qoder(
             &[crate::api_server::pool::QoderSyncAccount {
-                uid: "qd-0".into(), name: String::new(), access_token: "tk".into(),
-                machine_id: String::new(), needs_relogin: true,
-                credits: Some(0.0), credits_expire_at: Some(1), credits_fetched_at: Some(1),
+                uid: "qd-0".into(),
+                name: String::new(),
+                access_token: "tk".into(),
+                machine_id: String::new(),
+                needs_relogin: true,
+                credits: Some(0.0),
+                credits_expire_at: Some(1),
+                credits_fetched_at: Some(1),
             }],
             &["qd-0".to_string()],
         );
-        assert!(!pool.has_zero_or_expired_credits(), "disabled 账号不参与保鲜判定");
+        assert!(
+            !pool.has_zero_or_expired_credits(),
+            "disabled 账号不参与保鲜判定"
+        );
     }
 
     #[test]
@@ -2906,7 +3125,10 @@ mod tests {
             &["wb-e".to_string()],
         );
         let entries = safe_lock(&pool.entries);
-        assert_eq!(entries.get("wb-e").unwrap().credits_expire_at, Some(1_234_567_890));
+        assert_eq!(
+            entries.get("wb-e").unwrap().credits_expire_at,
+            Some(1_234_567_890)
+        );
     }
 
     // ==================== F-77 账号级并发感知调度 ====================
@@ -2919,14 +3141,21 @@ mod tests {
         let h = pool.inflight_handle("uid_a");
         h.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for _ in 0..8 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             assert_eq!(picked.uid, "uid_b", "busy 账号应让位空闲账号");
         }
         // 释放后恢复可选
         h.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         let mut seen_a = false;
         for _ in 0..16 {
-            if pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid == "uid_a" {
+            if pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid
+                == "uid_a"
+            {
                 seen_a = true;
                 break;
             }
@@ -2939,10 +3168,14 @@ mod tests {
         // 全部 busy：不拒绝，取 inflight 最小者（uid_b=1 < uid_a=2）
         let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 10.0, 0)]);
         pool.set_concurrency_limit(1);
-        pool.inflight_handle("uid_a").fetch_add(2, std::sync::atomic::Ordering::Relaxed);
-        pool.inflight_handle("uid_b").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_a")
+            .fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_b")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for _ in 0..8 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             assert_eq!(picked.uid, "uid_b", "全部 busy 时应取 inflight 最小者");
         }
     }
@@ -2952,8 +3185,14 @@ mod tests {
         // limit=0 = 不限：busy 过滤关闭，在途账号照常参与
         let pool = build_pool(&[("uid_a", 10.0, 0)]);
         pool.set_concurrency_limit(0);
-        pool.inflight_handle("uid_a").fetch_add(3, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_a");
+        pool.inflight_handle("uid_a")
+            .fetch_add(3, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_a"
+        );
     }
 
     #[test]
@@ -2961,8 +3200,14 @@ mod tests {
         // 单账号池：无让位对象，busy 也照常取号（粘性/单账号行为兜底）
         let pool = build_pool(&[("uid_a", 10.0, 0)]);
         pool.set_concurrency_limit(1);
-        pool.inflight_handle("uid_a").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap().uid, "uid_a");
+        pool.inflight_handle("uid_a")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            pool.pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap()
+                .uid,
+            "uid_a"
+        );
     }
 
     #[test]
@@ -2970,7 +3215,8 @@ mod tests {
         // 粘性取号不受 busy 过滤（粘住 = 上游缓存命中，优先级高于让位）
         let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 10.0, 0)]);
         pool.set_concurrency_limit(1);
-        pool.inflight_handle("uid_a").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_a")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert!(pool.pick_by_uid("uid_a", false).is_some());
     }
 
@@ -3021,7 +3267,8 @@ mod tests {
     fn sticky_yield_when_busy_and_idle_exists() {
         // 粘性账号 busy（inflight≥limit=1）且存在空闲候选 → 让位改选空闲账号
         let pool = build_pool(&[("uid_sticky", 10.0, 0), ("uid_idle", 10.0, 0)]);
-        pool.inflight_handle("uid_sticky").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_sticky")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (p, ev) = pool.pick_sticky_yield("uid_sticky", None, false).unwrap();
         assert_eq!(p.uid, "uid_idle", "busy 粘性账号应让位给空闲账号");
         let ev = ev.unwrap();
@@ -3035,8 +3282,10 @@ mod tests {
     fn sticky_kept_when_all_busy() {
         // 全候选 busy → 保持粘性（sticky_fallback：缓存收益 > 换一个同样 busy 的账号）
         let pool = build_pool(&[("uid_sticky", 10.0, 0), ("uid_b", 10.0, 0)]);
-        pool.inflight_handle("uid_sticky").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        pool.inflight_handle("uid_b").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_sticky")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_b")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (p, ev) = pool.pick_sticky_yield("uid_sticky", None, false).unwrap();
         assert_eq!(p.uid, "uid_sticky", "全 busy 时应保持粘性");
         assert!(ev.unwrap().starts_with("sticky_fallback"));
@@ -3055,10 +3304,13 @@ mod tests {
     fn sticky_yield_respects_allowed() {
         // 让位候选受 allowed 白名单约束：唯一其他候选不在白名单 → 保持粘性
         let pool = build_pool(&[("uid_sticky", 10.0, 0), ("uid_b", 10.0, 0)]);
-        pool.inflight_handle("uid_sticky").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_sticky")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut allowed = HashSet::new();
         allowed.insert("uid_sticky".to_string());
-        let (p, ev) = pool.pick_sticky_yield("uid_sticky", Some(&allowed), false).unwrap();
+        let (p, ev) = pool
+            .pick_sticky_yield("uid_sticky", Some(&allowed), false)
+            .unwrap();
         assert_eq!(p.uid, "uid_sticky", "无白名单内其他候选时保持粘性");
         assert!(ev.is_none());
     }
@@ -3068,7 +3320,8 @@ mod tests {
         // limit=0（不限并发）→ 无 busy 概念，始终粘性锁定
         let pool = build_pool(&[("uid_sticky", 10.0, 0), ("uid_b", 10.0, 0)]);
         pool.set_concurrency_limit(0);
-        pool.inflight_handle("uid_sticky").fetch_add(5, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_sticky")
+            .fetch_add(5, std::sync::atomic::Ordering::Relaxed);
         let (p, ev) = pool.pick_sticky_yield("uid_sticky", None, false).unwrap();
         assert_eq!(p.uid, "uid_sticky");
         assert!(ev.is_none());
@@ -3078,9 +3331,11 @@ mod tests {
     fn busy_yield_event_on_constrained_pick() {
         // 调度路径：busy 账号被 idle 过滤淘汰 → busy_yield 事件 + 选空闲账号
         let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 10.0, 0)]);
-        pool.inflight_handle("uid_a").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (p, ev) =
-            pool.pick_excluding_constrained_ev(&HashSet::new(), None, None, false).unwrap();
+        pool.inflight_handle("uid_a")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (p, ev) = pool
+            .pick_excluding_constrained_ev(&HashSet::new(), None, None, false)
+            .unwrap();
         assert_eq!(p.uid, "uid_b");
         assert!(ev.unwrap().starts_with("busy_yield"));
     }
@@ -3089,10 +3344,13 @@ mod tests {
     fn busy_fallback_event_when_all_busy() {
         // 全候选 busy → busy_fallback 降级取 inflight 最小者
         let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 10.0, 0)]);
-        pool.inflight_handle("uid_a").fetch_add(2, std::sync::atomic::Ordering::Relaxed);
-        pool.inflight_handle("uid_b").fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (p, ev) =
-            pool.pick_excluding_constrained_ev(&HashSet::new(), None, None, false).unwrap();
+        pool.inflight_handle("uid_a")
+            .fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+        pool.inflight_handle("uid_b")
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (p, ev) = pool
+            .pick_excluding_constrained_ev(&HashSet::new(), None, None, false)
+            .unwrap();
         assert_eq!(p.uid, "uid_b", "全 busy 时应取 inflight 最小者");
         assert!(ev.unwrap().starts_with("busy_fallback"));
     }
@@ -3102,9 +3360,11 @@ mod tests {
         // limit=0 → 无 busy 过滤，无事件（兼容原语义）
         let pool = build_pool(&[("uid_a", 10.0, 0), ("uid_b", 10.0, 0)]);
         pool.set_concurrency_limit(0);
-        pool.inflight_handle("uid_a").fetch_add(3, std::sync::atomic::Ordering::Relaxed);
-        let (_, ev) =
-            pool.pick_excluding_constrained_ev(&HashSet::new(), None, None, false).unwrap();
+        pool.inflight_handle("uid_a")
+            .fetch_add(3, std::sync::atomic::Ordering::Relaxed);
+        let (_, ev) = pool
+            .pick_excluding_constrained_ev(&HashSet::new(), None, None, false)
+            .unwrap();
         assert!(ev.is_none());
     }
 
@@ -3114,11 +3374,18 @@ mod tests {
     fn fair_rotation_cycles_through_accounts() {
         // 核心回归：expire_first 硬排序缺陷（macOS 实测 3017:87:2:0）→
         // 公平轮转下 8 次取号必须覆盖全部 4 个账号
-        let pool = build_pool(&[("u1", 10.0, 0), ("u2", 10.0, 0), ("u3", 10.0, 0), ("u4", 10.0, 0)]);
+        let pool = build_pool(&[
+            ("u1", 10.0, 0),
+            ("u2", 10.0, 0),
+            ("u3", 10.0, 0),
+            ("u4", 10.0, 0),
+        ]);
         pool.set_strategy(PoolStrategy::FairRotation);
         let mut seen: HashSet<String> = HashSet::new();
         for _ in 0..8 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             seen.insert(picked.uid);
         }
         assert_eq!(seen.len(), 4, "8 次取号应覆盖全部 4 个账号，实际 {seen:?}");
@@ -3128,14 +3395,25 @@ mod tests {
     fn fair_rotation_strict_rotation_order() {
         // 严格轮转：首轮热身后（各账号 score/last_seq 就位），后续轮次按
         // 取号序号单调轮转——第 5-8 次的顺序必须复现第 1-4 次
-        let pool = build_pool(&[("u1", 10.0, 0), ("u2", 10.0, 0), ("u3", 10.0, 0), ("u4", 10.0, 0)]);
+        let pool = build_pool(&[
+            ("u1", 10.0, 0),
+            ("u2", 10.0, 0),
+            ("u3", 10.0, 0),
+            ("u4", 10.0, 0),
+        ]);
         pool.set_strategy(PoolStrategy::FairRotation);
         let mut order: Vec<String> = Vec::new();
         for _ in 0..8 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             order.push(picked.uid);
         }
-        assert_eq!(order[0..4], order[4..8], "第二轮应严格复现首轮顺序：{order:?}");
+        assert_eq!(
+            order[0..4],
+            order[4..8],
+            "第二轮应严格复现首轮顺序：{order:?}"
+        );
         let mut uniq = order[0..4].to_vec();
         uniq.sort();
         uniq.dedup();
@@ -3151,7 +3429,9 @@ mod tests {
         pool.set_strategy(PoolStrategy::FairRotation);
         let (mut c1, mut c2) = (0usize, 0usize);
         for _ in 0..32 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             if picked.uid == "u1" {
                 c1 += 1;
             } else {
@@ -3187,8 +3467,15 @@ mod tests {
             expires.insert(u.to_string(), 0i64);
         }
         pool.sync_from_accounts(
-            &accounts, &enabled, &[], &HashMap::new(), &HashMap::new(),
-            &credits, Some(now_ts()), &expires, &HashMap::new(),
+            &accounts,
+            &enabled,
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+            &credits,
+            Some(now_ts()),
+            &expires,
+            &HashMap::new(),
         );
         pool.set_strategy(PoolStrategy::FairRotation);
         // 已选账号份额 > 0（账本未随重建清零）
@@ -3201,7 +3488,10 @@ mod tests {
             .pick_excluding_constrained(&HashSet::new(), None, None)
             .unwrap()
             .uid;
-        assert_ne!(first, second, "重建后应继续轮转而非重复选中：{first} → {second}");
+        assert_ne!(
+            first, second,
+            "重建后应继续轮转而非重复选中：{first} → {second}"
+        );
     }
 
     #[test]
@@ -3212,7 +3502,9 @@ mod tests {
         pool.set_strategy(PoolStrategy::FairRotation);
         pool.note_error("u1", ErrKind::HardCredit);
         for _ in 0..4 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             assert_eq!(picked.uid, "u2", "冷却账号不应参与公平轮转");
         }
     }
@@ -3229,7 +3521,9 @@ mod tests {
             entries.get_mut("u2").unwrap().last_used = now;
             entries.get_mut("u3").unwrap().last_used = now - 3600; // 闲置 1 小时
         }
-        let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+        let picked = pool
+            .pick_excluding_constrained(&HashSet::new(), None, None)
+            .unwrap();
         assert_eq!(picked.uid, "u3", "闲置超阈值账号应优先（饥饿保护）");
     }
 
@@ -3244,10 +3538,14 @@ mod tests {
         let inflight: HashMap<String, u32> = HashMap::new();
         let mut seen: HashSet<String> = HashSet::new();
         for seed in [1u64, 3u64, 5000u64, 9001u64] {
-            let picked = pick_by_strategy(&cands, PoolStrategy::FairRotation, seed, 2000, &inflight);
+            let picked =
+                pick_by_strategy(&cands, PoolStrategy::FairRotation, seed, 2000, &inflight);
             seen.insert(picked.unwrap().uid.to_string());
         }
-        assert!(seen.contains("a") && seen.contains("b"), "防御回退应保持随机性：{seen:?}");
+        assert!(
+            seen.contains("a") && seen.contains("b"),
+            "防御回退应保持随机性：{seen:?}"
+        );
     }
 
     #[test]
@@ -3262,7 +3560,9 @@ mod tests {
         pool.update_credits_snapshot(&snap);
         let mut seen: HashSet<String> = HashSet::new();
         for _ in 0..4 {
-            let picked = pool.pick_excluding_constrained(&HashSet::new(), None, None).unwrap();
+            let picked = pool
+                .pick_excluding_constrained(&HashSet::new(), None, None)
+                .unwrap();
             seen.insert(picked.uid);
         }
         assert_eq!(seen.len(), 2, "零消耗下两账号都应被轮转：{seen:?}");
@@ -3338,18 +3638,16 @@ mod tests {
 
         // 谓词排除 u1 → 只能取到 u2
         let picked = pool
-            .pick_excluding_constrained_ev_matching(
-                &HashSet::new(), None, None, false,
-                &|uid| uid != "u1",
-            )
+            .pick_excluding_constrained_ev_matching(&HashSet::new(), None, None, false, &|uid| {
+                uid != "u1"
+            })
             .unwrap();
         assert_eq!(picked.0.uid, "u2", "谓词冷却账号应被跳过");
         // 反向谓词排除 u2 → 只能取到 u1
         let picked = pool
-            .pick_excluding_constrained_ev_matching(
-                &HashSet::new(), None, None, false,
-                &|uid| uid != "u2",
-            )
+            .pick_excluding_constrained_ev_matching(&HashSet::new(), None, None, false, &|uid| {
+                uid != "u2"
+            })
             .unwrap();
         assert_eq!(picked.0.uid, "u1");
 
@@ -3357,7 +3655,10 @@ mod tests {
         //（让位走正常调度，这正是 issue #206 期望的降级语义）
         let picked = pool
             .pick_excluding_constrained_ev_matching(
-                &HashSet::new(), None, Some("u1"), false,
+                &HashSet::new(),
+                None,
+                Some("u1"),
+                false,
                 &|uid| uid != "u1",
             )
             .unwrap();
@@ -3365,7 +3666,10 @@ mod tests {
         // 全部账号被谓词排除 → None
         assert!(
             pool.pick_excluding_constrained_ev_matching(
-                &HashSet::new(), None, Some("u1"), false,
+                &HashSet::new(),
+                None,
+                Some("u1"),
+                false,
                 &|_| false,
             )
             .is_none(),

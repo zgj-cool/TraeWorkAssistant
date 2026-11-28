@@ -278,8 +278,8 @@ const DDL: &[&str] = &[
         record_id   TEXT NOT NULL DEFAULT ''
     )",
     "CREATE INDEX IF NOT EXISTS idx_qoder_sessions_date ON qoder_sessions(date)",
-    // issue #149 P2：custom 网关请求级会话流水（自研用量低频，无 compact 定时合并，
-    // 仅 90 天保留期裁剪）。request_id 内部生成 uuid（custom 上游无信封可取，纯 INSERT）；
+    // issue #149 P2：custom 网关请求级会话流水（自研用量低频，仅 90 天保留期裁剪）。
+    // request_id 内部生成 uuid（custom 上游无信封可取，纯 INSERT）；
     // session_id = conversation_key（"cv|" 前缀，前 2 条消息指纹，跨轮稳定）；
     // stage = 请求阶段（main_first/main/tool/unknown）；uid 落 key_id，key_name = Key 展示名。
     "CREATE TABLE IF NOT EXISTS custom_sessions (
@@ -318,17 +318,28 @@ const DDL: &[&str] = &[
 /// 返回错误供 Store::try_open 判定库不可用（触发隔离重建自愈）。
 pub fn init(conn: &Connection) -> Result<(), String> {
     for sql in DDL {
-        conn.execute_batch(sql).map_err(|e| format!("建表失败: {e}"))?;
+        conn.execute_batch(sql)
+            .map_err(|e| format!("建表失败: {e}"))?;
     }
     // 轻量列补齐（credits-dashboard-plan.md §2.2 方案 B）：v2 老库的
     // wb_credits_history 无 earned 列——CREATE TABLE IF NOT EXISTS 对已存在表不生效，
     // 在每次开库的 init 里按 table_info 幂等补列，无需 bump SCHEMA_VERSION 走全量迁移。
     ensure_column(conn, "wb_credits_history", "earned", "REAL")?;
     // issue #82 问题4-1：credits_daily 补逐账号 earned 维度列（JSON：uid → 当日获得积分）
-    ensure_column(conn, "credits_daily", "accounts", "TEXT NOT NULL DEFAULT '{}'")?;
+    ensure_column(
+        conn,
+        "credits_daily",
+        "accounts",
+        "TEXT NOT NULL DEFAULT '{}'",
+    )?;
     // 会话聚合（轮键落账）：chat_record_id = 同一段消息+模型+输出上限的确定性
     // 派生值，「展开会话看各轮明细」分组用；老库幂等补列（存量行空值回落 preview 口径）
-    ensure_column(conn, "qoder_sessions", "record_id", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(
+        conn,
+        "qoder_sessions",
+        "record_id",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     // 豆包签到结果补失败原因列（2026-11-07 可观测性：fail 的 message 落库，切页/重开后
     // 日历明细仍可排障；老库存量行 NULL = 无记录）
     ensure_column(conn, "doubao_checkin_results", "message", "TEXT")?;
@@ -341,10 +352,17 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Re
         let mut stmt = conn
             .prepare(&format!("PRAGMA table_info({table})"))
             .map_err(|e| format!("table_info({table}) 失败: {e}"))?;
-        let mut rows = stmt.query([]).map_err(|e| format!("table_info({table}) 查询失败: {e}"))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| format!("table_info({table}) 查询失败: {e}"))?;
         let mut found = false;
-        while let Some(r) = rows.next().map_err(|e| format!("table_info({table}) 迭代失败: {e}"))? {
-            let name: String = r.get(1).map_err(|e| format!("table_info({table}) 读取失败: {e}"))?;
+        while let Some(r) = rows
+            .next()
+            .map_err(|e| format!("table_info({table}) 迭代失败: {e}"))?
+        {
+            let name: String = r
+                .get(1)
+                .map_err(|e| format!("table_info({table}) 读取失败: {e}"))?;
             if name == column {
                 found = true;
                 break;
@@ -360,7 +378,8 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Re
 }
 
 pub fn user_version(conn: &Connection) -> i32 {
-    conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0)
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap_or(0)
 }
 
 pub fn set_user_version(conn: &Connection, v: i32) {

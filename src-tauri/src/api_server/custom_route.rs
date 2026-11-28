@@ -90,7 +90,10 @@ fn send_request(
 }
 
 /// 主路径请求入口（custom 专用 agent）
-fn make_custom_request(cm: &CustomModel, body: &[u8]) -> Result<Box<dyn std::io::Read + Send>, (u16, String)> {
+fn make_custom_request(
+    cm: &CustomModel,
+    body: &[u8],
+) -> Result<Box<dyn std::io::Read + Send>, (u16, String)> {
     send_request(&custom_agent(), cm, body)
 }
 
@@ -138,13 +141,24 @@ fn classify_stage(core: &Value) -> &'static str {
     let Some(msgs) = core.get("messages").and_then(Value::as_array) else {
         return "unknown";
     };
-    match msgs.last().and_then(|m| m.get("role")).and_then(Value::as_str) {
+    match msgs
+        .last()
+        .and_then(|m| m.get("role"))
+        .and_then(Value::as_str)
+    {
         Some("tool") => "tool",
         Some("user") => {
             let has_history = msgs.iter().any(|m| {
-                matches!(m.get("role").and_then(Value::as_str), Some("assistant") | Some("tool"))
+                matches!(
+                    m.get("role").and_then(Value::as_str),
+                    Some("assistant") | Some("tool")
+                )
             });
-            if has_history { "main" } else { "main_first" }
+            if has_history {
+                "main"
+            } else {
+                "main_first"
+            }
         }
         _ => "unknown",
     }
@@ -170,7 +184,10 @@ fn content_text(content: &Value) -> String {
 /// 稳定不变。
 fn conversation_key(core: &Value) -> String {
     let empty: Vec<Value> = Vec::new();
-    let msgs = core.get("messages").and_then(Value::as_array).unwrap_or(&empty);
+    let msgs = core
+        .get("messages")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     let mut feed = String::new();
     for m in msgs.iter().take(2) {
         let role = m.get("role").and_then(Value::as_str).unwrap_or("");
@@ -189,7 +206,10 @@ fn conversation_key(core: &Value) -> String {
 /// 前 200 字符（与 qoder preview 口径一致）
 fn last_user_preview(core: &Value) -> String {
     let empty: Vec<Value> = Vec::new();
-    let msgs = core.get("messages").and_then(Value::as_array).unwrap_or(&empty);
+    let msgs = core
+        .get("messages")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     msgs.iter()
         .rev()
         .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
@@ -573,180 +593,324 @@ pub async fn custom_aggregate_chat(
     let model_outer = model.clone();
     // P2 修复：非流式聚合为长阻塞上游读取（首字超时 10s + 全量读入），
     // 与 WB/solo 聚合同口径迁入 stream_runtime 专用阻塞池，不占主池短任务槽
-    let result = super::stream_runtime().spawn_blocking(move || {
-        let _inflight = guard; // 随聚合完成释放（§4.5）
-        // 请求日志附带：API Key 展示名 + 自定义模型名（即"账号"，匿名 → "-"）
-        let key_name = super::api_keys::key_name_for(&state.data_dir, &key_id);
-        let prepared_core = parse_body_once(&body_vec);
-        let session_key = super::dispatch::pool_session_key(&prepared_core);
-        // issue #149 P1/P2：请求阶段分类 + 会话上下文（loop 外一次，全 attempt 共用）
-        let stage = classify_stage(&prepared_core);
-        let session_ctx = super::usage::CustomSessionCtx {
-            session_id: conversation_key(&prepared_core),
-            stage,
-            uid: key_id.clone(),
-            key_name: key_name.clone(),
-            preview: last_user_preview(&prepared_core),
-        };
-        let canonical = super::unified_catalog::canonical_id(&model);
-        let mut tried: HashSet<String> = HashSet::new();
-        let max_attempts = group.len().min(3);
-        let mut attempt = 0usize;
-        let mut last_err = String::from("自定义上游组内无可用条目");
-        // A1/M-2：命中 Key 的 custom 白名单 loop 外解析一次（constraints_for 缓存读）
-        let allowed = key_allowed_for_custom(&state, &key_id);
+    let result = super::stream_runtime()
+        .spawn_blocking(move || {
+            let _inflight = guard; // 随聚合完成释放（§4.5）
+                                   // 请求日志附带：API Key 展示名 + 自定义模型名（即"账号"，匿名 → "-"）
+            let key_name = super::api_keys::key_name_for(&state.data_dir, &key_id);
+            let prepared_core = parse_body_once(&body_vec);
+            let session_key = super::dispatch::pool_session_key(&prepared_core);
+            // issue #149 P1/P2：请求阶段分类 + 会话上下文（loop 外一次，全 attempt 共用）
+            let stage = classify_stage(&prepared_core);
+            let session_ctx = super::usage::CustomSessionCtx {
+                session_id: conversation_key(&prepared_core),
+                stage,
+                uid: key_id.clone(),
+                key_name: key_name.clone(),
+                preview: last_user_preview(&prepared_core),
+            };
+            let canonical = super::unified_catalog::canonical_id(&model);
+            let mut tried: HashSet<String> = HashSet::new();
+            let max_attempts = group.len().min(3);
+            let mut attempt = 0usize;
+            let mut last_err = String::from("自定义上游组内无可用条目");
+            // A1/M-2：命中 Key 的 custom 白名单 loop 外解析一次（constraints_for 缓存读）
+            let allowed = key_allowed_for_custom(&state, &key_id);
 
-        loop {
-            let Some(cm) = pick_next(&state, &group, &tried, session_key.as_ref(), &canonical, allowed.as_ref())
-            else {
-                // 组内全熔断/已试尽/白名单排除（pool_health 前置下理论不可达，防御性兜底）；
-                // [DEBUG] 排障行由 loop 后收尾统一落（此处 break 即达，不重复）
-                set_last_error(&state, format!("custom model={} group exhausted", model));
-                state.logger.log_request_stage(
-                    "custom", "POST", proto.log_path(), &model, stream, 503, "custom",
-                    start_ts.elapsed().as_millis() as u64, &key_name, "-", Some(stage), Some(&last_err),
-                );
-                break;
-            };
-            tried.insert(cm.id.clone());
-            let acct_name = acct_display(&cm);
-            let prepared = rebuild_body(&prepared_core, &cm);
+            loop {
+                let Some(cm) = pick_next(
+                    &state,
+                    &group,
+                    &tried,
+                    session_key.as_ref(),
+                    &canonical,
+                    allowed.as_ref(),
+                ) else {
+                    // 组内全熔断/已试尽/白名单排除（pool_health 前置下理论不可达，防御性兜底）；
+                    // [DEBUG] 排障行由 loop 后收尾统一落（此处 break 即达，不重复）
+                    set_last_error(&state, format!("custom model={} group exhausted", model));
+                    state.logger.log_request_stage(
+                        "custom",
+                        "POST",
+                        proto.log_path(),
+                        &model,
+                        stream,
+                        503,
+                        "custom",
+                        start_ts.elapsed().as_millis() as u64,
+                        &key_name,
+                        "-",
+                        Some(stage),
+                        Some(&last_err),
+                    );
+                    break;
+                };
+                tried.insert(cm.id.clone());
+                let acct_name = acct_display(&cm);
+                let prepared = rebuild_body(&prepared_core, &cm);
 
-            let reader = match make_custom_request(&cm, &prepared) {
-                Ok(r) => r,
-                Err((status, resp_body)) => {
-                    custom_lb::note_circuit_failure(&cm.id, classify_failure(status));
-                    let duration_ms = start_ts.elapsed().as_millis() as u64;
-                    state.record_usage_custom(&model, &key_id, false, stream, duration_ms, 0, 0, &session_ctx);
-                    let preview: String = resp_body.chars().take(200).collect();
-                    last_err = format!("自定义上游错误（status {}）：{}", status, preview);
-                    set_last_error(&state, format!("custom model={} status={} body={}", model, status, preview));
-                    state.logger.log_request_stage(
-                        "custom", "POST", proto.log_path(), &model, stream, status, "custom",
-                        duration_ms, &key_name, &acct_name, Some(stage), Some(&format!("upstream status={}", status)),
-                    );
-                    attempt += 1;
-                    if attempt >= max_attempts {
-                        break;
-                    }
-                    continue; // 换组内下一上游
-                }
-            };
-            // P2-2：tracked 行源 + 槽——聚合 EOF 掐断可识别，截断响应不得当成功交付
-            let read_slot = wb_upstream::new_read_err_slot();
-            let lines = match wb_upstream::lines_with_first_byte_timeout_tracked(reader, read_slot.clone()) {
-                Ok(l) => l,
-                Err(()) => {
-                    custom_lb::note_circuit_failure(&cm.id, FailKind::Server);
-                    let duration_ms = start_ts.elapsed().as_millis() as u64;
-                    state.record_usage_custom(&model, &key_id, false, stream, duration_ms, 0, 0, &session_ctx);
-                    state.logger.log_request_stage(
-                        "custom", "POST", proto.log_path(), &model, stream, 504, "custom",
-                        duration_ms, &key_name, &acct_name, Some(stage), Some("first byte timeout"),
-                    );
-                    last_err = "自定义上游 10 秒内未响应（首字超时）".into();
-                    attempt += 1;
-                    if attempt >= max_attempts {
-                        break;
-                    }
-                    continue;
-                }
-            };
-            let (resp, error_info) = wb_sse::aggregate(lines, &format!("chatcmpl-{}", now_ts()), None);
-            // P2-2：读错误槽合并——掐断丢弃部分响应，换组内下一上游。空完成
-            // 哨兵同样覆盖（审查修复，与 wb_route::aggregate_with_transport_cut
-            // 同口径：零内容掐断不得计入空完成指纹，否则轮换耗尽可误判
-            // CHANNEL_FINGERPRINT_BLOCK）；业务错误保留
-            let (resp, error_info) = match super::transport_cut_from_slot(&read_slot) {
-                Some(cut) => match error_info {
-                    None => (None, Some(cut)),
-                    Some((c, m)) if super::is_empty_completion(c, &m) => (None, Some(cut)),
-                    other => (resp, other),
-                },
-                None => (resp, error_info),
-            };
-            let duration_ms = start_ts.elapsed().as_millis() as u64;
-            match (resp, error_info) {
-                (Some(mut r), None) => {
-                    r["model"] = json!(model);
-                    // 宽口径提取（别名 + 字符串数字形态，审查 P2）
-                    let (pt, ct) = r.get("usage").map(wb_sse::u64_pair).unwrap_or((0, 0));
-                    // M4 审查修复：缓存读 tokens 旁路入账（未下发得 0 不入账）
-                    state.record_usage_cached(
-                        super::usage::UsageBucket::Custom,
-                        r.get("usage").map(wb_sse::cached_tokens_of).unwrap_or(0),
-                    );
-                    state.record_usage_custom(&model, &key_id, true, stream, duration_ms, pt, ct, &session_ctx);
-                    state.logger.log_request_stage(
-                        "custom", "POST", proto.log_path(), &model, stream, 200, "custom", duration_ms,
-                        &key_name, &acct_name, Some(stage), None,
-                    );
-                    // 成功：清熔断 + 记会话粘上游
-                    custom_lb::clear_circuit(&cm.id);
-                    if let Some(sk) = &session_key {
-                        custom_lb::record_sticky_upstream(&state, sk, &cm.id);
-                    }
-                    return Ok(r);
-                }
-                (None, Some((code, msg))) => {
-                    // P2-2：传输层掐断（账号无关传输故障）——不熔断该上游（模型
-                    // 服务本身健康）；丢弃部分响应（已在上方合并时置 None），
-                    // 换组内下一上游重试
-                    if super::is_transport_cut(code, &msg) {
-                        state.record_usage_custom(&model, &key_id, false, stream, duration_ms, 0, 0, &session_ctx);
-                        // 观测口径对齐业务错误分支（同流式掐断分支）
-                        set_last_error(&state, format!("custom model={} code={} msg={}", model, code, msg));
-                        state.logger.log_request_stage(
-                            "custom", "POST", proto.log_path(), &model, stream, 200, "custom",
-                            duration_ms, &key_name, &acct_name, Some(stage), Some(&msg),
+                let reader = match make_custom_request(&cm, &prepared) {
+                    Ok(r) => r,
+                    Err((status, resp_body)) => {
+                        custom_lb::note_circuit_failure(&cm.id, classify_failure(status));
+                        let duration_ms = start_ts.elapsed().as_millis() as u64;
+                        state.record_usage_custom(
+                            &model,
+                            &key_id,
+                            false,
+                            stream,
+                            duration_ms,
+                            0,
+                            0,
+                            &session_ctx,
                         );
-                        last_err = msg;
+                        let preview: String = resp_body.chars().take(200).collect();
+                        last_err = format!("自定义上游错误（status {}）：{}", status, preview);
+                        set_last_error(
+                            &state,
+                            format!("custom model={} status={} body={}", model, status, preview),
+                        );
+                        state.logger.log_request_stage(
+                            "custom",
+                            "POST",
+                            proto.log_path(),
+                            &model,
+                            stream,
+                            status,
+                            "custom",
+                            duration_ms,
+                            &key_name,
+                            &acct_name,
+                            Some(stage),
+                            Some(&format!("upstream status={}", status)),
+                        );
+                        attempt += 1;
+                        if attempt >= max_attempts {
+                            break;
+                        }
+                        continue; // 换组内下一上游
+                    }
+                };
+                // P2-2：tracked 行源 + 槽——聚合 EOF 掐断可识别，截断响应不得当成功交付
+                let read_slot = wb_upstream::new_read_err_slot();
+                let lines = match wb_upstream::lines_with_first_byte_timeout_tracked(
+                    reader,
+                    read_slot.clone(),
+                ) {
+                    Ok(l) => l,
+                    Err(()) => {
+                        custom_lb::note_circuit_failure(&cm.id, FailKind::Server);
+                        let duration_ms = start_ts.elapsed().as_millis() as u64;
+                        state.record_usage_custom(
+                            &model,
+                            &key_id,
+                            false,
+                            stream,
+                            duration_ms,
+                            0,
+                            0,
+                            &session_ctx,
+                        );
+                        state.logger.log_request_stage(
+                            "custom",
+                            "POST",
+                            proto.log_path(),
+                            &model,
+                            stream,
+                            504,
+                            "custom",
+                            duration_ms,
+                            &key_name,
+                            &acct_name,
+                            Some(stage),
+                            Some("first byte timeout"),
+                        );
+                        last_err = "自定义上游 10 秒内未响应（首字超时）".into();
                         attempt += 1;
                         if attempt >= max_attempts {
                             break;
                         }
                         continue;
                     }
-                    custom_lb::note_circuit_failure(&cm.id, FailKind::Server);
-                    state.record_usage_custom(&model, &key_id, false, stream, duration_ms, 0, 0, &session_ctx);
-                    set_last_error(&state, format!("custom model={} code={} msg={}", model, code, msg));
-                    state.logger.log_request_stage(
-                        "custom", "POST", proto.log_path(), &model, stream, 200, "custom",
-                        duration_ms, &key_name, &acct_name, Some(stage), Some(&msg),
-                    );
-                    // 本地聚合未向客户端产出任何字节 → 可安全轮换
-                    last_err = msg;
-                    attempt += 1;
-                    if attempt >= max_attempts {
-                        break;
+                };
+                let (resp, error_info) =
+                    wb_sse::aggregate(lines, &format!("chatcmpl-{}", now_ts()), None);
+                // P2-2：读错误槽合并——掐断丢弃部分响应，换组内下一上游。空完成
+                // 哨兵同样覆盖（审查修复，与 wb_route::aggregate_with_transport_cut
+                // 同口径：零内容掐断不得计入空完成指纹，否则轮换耗尽可误判
+                // CHANNEL_FINGERPRINT_BLOCK）；业务错误保留
+                let (resp, error_info) = match super::transport_cut_from_slot(&read_slot) {
+                    Some(cut) => match error_info {
+                        None => (None, Some(cut)),
+                        Some((c, m)) if super::is_empty_completion(c, &m) => (None, Some(cut)),
+                        other => (resp, other),
+                    },
+                    None => (resp, error_info),
+                };
+                let duration_ms = start_ts.elapsed().as_millis() as u64;
+                match (resp, error_info) {
+                    (Some(mut r), None) => {
+                        r["model"] = json!(model);
+                        // 宽口径提取（别名 + 字符串数字形态，审查 P2）
+                        let (pt, ct) = r.get("usage").map(wb_sse::u64_pair).unwrap_or((0, 0));
+                        // M4 审查修复：缓存读 tokens 旁路入账（未下发得 0 不入账）
+                        state.record_usage_cached(
+                            super::usage::UsageBucket::Custom,
+                            r.get("usage").map(wb_sse::cached_tokens_of).unwrap_or(0),
+                        );
+                        state.record_usage_custom(
+                            &model,
+                            &key_id,
+                            true,
+                            stream,
+                            duration_ms,
+                            pt,
+                            ct,
+                            &session_ctx,
+                        );
+                        state.logger.log_request_stage(
+                            "custom",
+                            "POST",
+                            proto.log_path(),
+                            &model,
+                            stream,
+                            200,
+                            "custom",
+                            duration_ms,
+                            &key_name,
+                            &acct_name,
+                            Some(stage),
+                            None,
+                        );
+                        // 成功：清熔断 + 记会话粘上游
+                        custom_lb::clear_circuit(&cm.id);
+                        if let Some(sk) = &session_key {
+                            custom_lb::record_sticky_upstream(&state, sk, &cm.id);
+                        }
+                        return Ok(r);
                     }
-                }
-                _ => {
-                    custom_lb::note_circuit_failure(&cm.id, FailKind::Server);
-                    state.record_usage_custom(&model, &key_id, false, stream, duration_ms, 0, 0, &session_ctx);
-                    state.logger.log_request_stage(
-                        "custom", "POST", proto.log_path(), &model, stream, 502, "custom",
-                        duration_ms, &key_name, &acct_name, Some(stage), Some("empty response"),
-                    );
-                    last_err = "自定义上游返回为空".into();
-                    attempt += 1;
-                    if attempt >= max_attempts {
-                        break;
+                    (None, Some((code, msg))) => {
+                        // P2-2：传输层掐断（账号无关传输故障）——不熔断该上游（模型
+                        // 服务本身健康）；丢弃部分响应（已在上方合并时置 None），
+                        // 换组内下一上游重试
+                        if super::is_transport_cut(code, &msg) {
+                            state.record_usage_custom(
+                                &model,
+                                &key_id,
+                                false,
+                                stream,
+                                duration_ms,
+                                0,
+                                0,
+                                &session_ctx,
+                            );
+                            // 观测口径对齐业务错误分支（同流式掐断分支）
+                            set_last_error(
+                                &state,
+                                format!("custom model={} code={} msg={}", model, code, msg),
+                            );
+                            state.logger.log_request_stage(
+                                "custom",
+                                "POST",
+                                proto.log_path(),
+                                &model,
+                                stream,
+                                200,
+                                "custom",
+                                duration_ms,
+                                &key_name,
+                                &acct_name,
+                                Some(stage),
+                                Some(&msg),
+                            );
+                            last_err = msg;
+                            attempt += 1;
+                            if attempt >= max_attempts {
+                                break;
+                            }
+                            continue;
+                        }
+                        custom_lb::note_circuit_failure(&cm.id, FailKind::Server);
+                        state.record_usage_custom(
+                            &model,
+                            &key_id,
+                            false,
+                            stream,
+                            duration_ms,
+                            0,
+                            0,
+                            &session_ctx,
+                        );
+                        set_last_error(
+                            &state,
+                            format!("custom model={} code={} msg={}", model, code, msg),
+                        );
+                        state.logger.log_request_stage(
+                            "custom",
+                            "POST",
+                            proto.log_path(),
+                            &model,
+                            stream,
+                            200,
+                            "custom",
+                            duration_ms,
+                            &key_name,
+                            &acct_name,
+                            Some(stage),
+                            Some(&msg),
+                        );
+                        // 本地聚合未向客户端产出任何字节 → 可安全轮换
+                        last_err = msg;
+                        attempt += 1;
+                        if attempt >= max_attempts {
+                            break;
+                        }
+                    }
+                    _ => {
+                        custom_lb::note_circuit_failure(&cm.id, FailKind::Server);
+                        state.record_usage_custom(
+                            &model,
+                            &key_id,
+                            false,
+                            stream,
+                            duration_ms,
+                            0,
+                            0,
+                            &session_ctx,
+                        );
+                        state.logger.log_request_stage(
+                            "custom",
+                            "POST",
+                            proto.log_path(),
+                            &model,
+                            stream,
+                            502,
+                            "custom",
+                            duration_ms,
+                            &key_name,
+                            &acct_name,
+                            Some(stage),
+                            Some("empty response"),
+                        );
+                        last_err = "自定义上游返回为空".into();
+                        attempt += 1;
+                        if attempt >= max_attempts {
+                            break;
+                        }
                     }
                 }
             }
-        }
-        // 组内全试完仍失败 → [DEBUG] 排障摘要（§8，对齐 Trae 耗尽 [DEBUG] 口径）
-        state.logger.log_debug_line(format!(
-            "[DEBUG] UPSTREAM_GROUP_EXHAUSTED tried={} pool=custom model={} stream={} last={}",
-            tried.len(),
-            model,
-            stream,
-            last_err,
-        ));
-        Err(last_err)
-    })
-    .await;
+            // 组内全试完仍失败 → [DEBUG] 排障摘要（§8，对齐 Trae 耗尽 [DEBUG] 口径）
+            state.logger.log_debug_line(format!(
+                "[DEBUG] UPSTREAM_GROUP_EXHAUSTED tried={} pool=custom model={} stream={} last={}",
+                tried.len(),
+                model,
+                stream,
+                last_err,
+            ));
+            Err(last_err)
+        })
+        .await;
 
     match result {
         Ok(Ok(resp)) => {
@@ -913,15 +1077,23 @@ mod tests {
         let resp = crate::api_server::routes::responses_api(
             axum::extract::State(state),
             None,
+            axum::http::HeaderMap::new(),
             axum::body::Bytes::from(
                 br#"{"model":"mock-model","input":"hi","stream":false}"#.to_vec(),
             ),
         )
         .await;
         let status = resp.status();
-        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        assert_eq!(status, StatusCode::OK, "body={}", String::from_utf8_lossy(&bytes));
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "body={}",
+            String::from_utf8_lossy(&bytes)
+        );
         assert_eq!(v["object"], serde_json::json!("response"));
         assert_eq!(
             v.pointer("/output/0/content/0/text"),
@@ -956,7 +1128,9 @@ mod tests {
         .await;
 
         let status = resp.status();
-        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         assert_eq!(
             status,
@@ -965,7 +1139,8 @@ mod tests {
             String::from_utf8_lossy(&bytes)
         );
         assert_eq!(
-            body.pointer("/choices/0/message/content").and_then(Value::as_str),
+            body.pointer("/choices/0/message/content")
+                .and_then(Value::as_str),
             Some("ok"),
             "客户端无感拿到第二上游内容"
         );

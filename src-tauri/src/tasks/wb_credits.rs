@@ -29,12 +29,19 @@ const MAX_FETCH_WORKERS: usize = 4;
 /// 刻意不打 `stale`——该字段是 F-59「刷新失败回退」语义，本处刷新只是转后台、并未失败。
 pub fn stale_reply(state: &AppState, user_id: Option<&str>) -> Option<Value> {
     let cache: Value = crate::store::db(&state.data_dir).kv_get("workbuddy_credits_cache");
-    let fetched_ts = cache.get("fetched_ts").and_then(Value::as_f64).unwrap_or(0.0);
+    let fetched_ts = cache
+        .get("fetched_ts")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     if fetched_ts <= 0.0 || now_secs() - fetched_ts < CACHE_TTL_SECS {
         return None;
     }
     let cached_accounts = cache.get("accounts").cloned().unwrap_or(json!([]));
-    if cached_accounts.as_array().map(|a| a.is_empty()).unwrap_or(true) {
+    if cached_accounts
+        .as_array()
+        .map(|a| a.is_empty())
+        .unwrap_or(true)
+    {
         return None;
     }
     let accounts = match user_id {
@@ -234,8 +241,14 @@ const CATEGORY_SUMMARY_NAMES: [&str; 4] =
 /// 顶层全缺时才降级 dig 深搜，保留「信封包裹的汇总行/包裹层」跳过能力（删深搜
 /// 会让包裹层漏判 → 重复计数复发，比误丢无顶层名的真实包更严重）。
 fn is_category_summary_row(item: &Value) -> bool {
-    const NAME_KEYS: [&str; 6] =
-        ["PackageName", "packageName", "Name", "name", "ProductCode", "description"];
+    const NAME_KEYS: [&str; 6] = [
+        "PackageName",
+        "packageName",
+        "Name",
+        "name",
+        "ProductCode",
+        "description",
+    ];
     let hit = NAME_KEYS
         .iter()
         .find_map(|k| item.get(*k))
@@ -298,7 +311,14 @@ fn packages_from(body: &Value) -> Vec<Value> {
         }
         let name = fs_utils::dig(
             item,
-            &["PackageName", "packageName", "Name", "name", "ProductCode", "description"],
+            &[
+                "PackageName",
+                "packageName",
+                "Name",
+                "name",
+                "ProductCode",
+                "description",
+            ],
         )
         .map(|v| match v {
             Value::String(s) => s.clone(),
@@ -452,9 +472,12 @@ fn shape_skeleton(v: &Value, depth: u32) -> Value {
             }
             Value::Object(o)
         }
-        Value::Array(a) => {
-            Value::Array(a.iter().take(2).map(|x| shape_skeleton(x, depth + 1)).collect())
-        }
+        Value::Array(a) => Value::Array(
+            a.iter()
+                .take(2)
+                .map(|x| shape_skeleton(x, depth + 1))
+                .collect(),
+        ),
         Value::Null => json!(null),
         Value::Bool(b) => json!(b),
         Value::Number(n) => json!(n),
@@ -472,8 +495,13 @@ fn shape_skeleton(v: &Value, depth: u32) -> Value {
 /// summary 顶层余额字段链（balance_from_summary 第一段出口的唯一键源，
 /// top_level_balance_hit 与之共用——两处各写一份将来漂移会让 message 判定
 /// 与余额实际来源失同步）
-const TOP_LEVEL_BALANCE_KEYS: [&str; 5] =
-    ["RemainingCapacity", "remaining", "TotalRemaining", "Balance", "balance"];
+const TOP_LEVEL_BALANCE_KEYS: [&str; 5] = [
+    "RemainingCapacity",
+    "remaining",
+    "TotalRemaining",
+    "Balance",
+    "balance",
+];
 
 /// summary 顶层余额字段链是否命中（balance_from_summary 第一段出口）。
 /// 「总分显示但包明细为空」时该标记区分两种根因：true = 余额读自顶层汇总字段
@@ -529,7 +557,9 @@ fn packages_diag(
 /// 修复前显示「正常」+ 积分包 0 + 最近到期「—」，用户无从分辨是数据真没了还是取数降级）
 fn empty_packages_message(source: &str, top_level_balance: bool) -> String {
     match source {
-        "local_quota" => "余额来自本机客户端兜底（云端积分包明细不可用，请检查凭证/网络后刷新）".into(),
+        "local_quota" => {
+            "余额来自本机客户端兜底（云端积分包明细不可用，请检查凭证/网络后刷新）".into()
+        }
         _ if top_level_balance => {
             "余额读自上游汇总字段，积分包明细未解析出（上游响应形状可能变化，详见 app.log）".into()
         }
@@ -637,7 +667,14 @@ fn fetch_round(
             true,
         ))
     } else if !codes.is_empty() && paid_status != 200 && free_status != 200 {
-        let mut d = packages_diag(None, status, codes.len(), paid_status, free_status, balance.is_some());
+        let mut d = packages_diag(
+            None,
+            status,
+            codes.len(),
+            paid_status,
+            free_status,
+            balance.is_some(),
+        );
         d["warn"] = json!("paid/free 到期回查全失败，包明细将无到期时间");
         Some(d)
     } else {
@@ -686,7 +723,8 @@ fn fetch_credits_once(
         //（原 refresh_token_once + 调用方 save，两步分离存在并发覆盖丢 token 面）
         if let (Some(nc), _, _) = wb_common::refresh_token_once_locked(state, agent, aid, creds) {
             let headers2 = wb_common::build_auth_headers(&nc, true);
-            let (p2, b2, _saw2, _nd2, d2) = fetch_round(agent, &headers2, (&summary_url, &paid_url, &free_url));
+            let (p2, b2, _saw2, _nd2, d2) =
+                fetch_round(agent, &headers2, (&summary_url, &paid_url, &free_url));
             pkgs = p2;
             balance = b2;
             diag = d2;
@@ -799,7 +837,11 @@ fn finalize_packages(pkgs: &mut [Value], now: i64) {
 
 /// 单账号取数 → 输出行（字段契约与 python fetch_account 一致）。
 fn fetch_account(state: &AppState, agent: &ureq::Agent, acct: &Value) -> Value {
-    let aid = acct.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let aid = acct
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let uid = acct.get("uid").and_then(Value::as_str).unwrap_or("");
     // python: nickname or uid[:8] or id
     let nick = acct.get("nickname").and_then(Value::as_str).unwrap_or("");
@@ -837,15 +879,13 @@ fn fetch_account(state: &AppState, agent: &ureq::Agent, acct: &Value) -> Value {
     }
     // ok=true 但包明细为空 → message 诚实标注（前端状态列透出；正常账号恒 null）
     let empty_msg = if pkgs.is_empty() && balance.is_some() {
-        json!(
-            empty_packages_message(
-                source,
-                diag.as_ref()
-                    .and_then(|d| d.get("top_level_balance"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            )
-        )
+        json!(empty_packages_message(
+            source,
+            diag.as_ref()
+                .and_then(|d| d.get("top_level_balance"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ))
     } else {
         Value::Null
     };
@@ -955,11 +995,18 @@ fn fetch_accounts_parallel(
 
 /// 积分查询主入口（对齐 python main）：缓存 → 全池/单账号取数 → stale-on-error →
 /// 回写缓存。返回值即原 python stdout 末行 JSON（credits.rs 消费契约）。
-pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Result<Value, String> {
+pub fn fetch_credits(
+    state: &AppState,
+    user_id: Option<&str>,
+    fresh: bool,
+) -> Result<Value, String> {
     let agent = http_agent(30);
     let store = crate::store::db(&state.data_dir);
     let cache: Value = store.kv_get("workbuddy_credits_cache");
-    let fetched_ts = cache.get("fetched_ts").and_then(Value::as_f64).unwrap_or(0.0);
+    let fetched_ts = cache
+        .get("fetched_ts")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     let cache_ok = fetched_ts > 0.0;
 
     if !fresh && cache_ok && now_secs() - fetched_ts < CACHE_TTL_SECS {
@@ -1053,7 +1100,10 @@ mod wb_credits_tests {
     #[test]
     fn to_ts_handles_timestamps_and_dates() {
         // 毫秒 → 秒
-        assert_eq!(to_ts(Some(&json!(1_700_000_000_000i64))), Some(1_700_000_000));
+        assert_eq!(
+            to_ts(Some(&json!(1_700_000_000_000i64))),
+            Some(1_700_000_000)
+        );
         // 秒
         assert_eq!(to_ts(Some(&json!(1_700_000_000i64))), Some(1_700_000_000));
         // 过小（剩余量）非时间戳
@@ -1099,7 +1149,10 @@ mod wb_credits_tests {
         assert_eq!(p.get("total").and_then(Value::as_f64), Some(100.0));
         assert_eq!(p.get("used").and_then(Value::as_f64), Some(62.5));
         // 毫秒时间戳 → expire_ts 有值，end_time 统一形态
-        assert_eq!(p.get("expire_ts").and_then(Value::as_i64), Some(1_700_000_000));
+        assert_eq!(
+            p.get("expire_ts").and_then(Value::as_i64),
+            Some(1_700_000_000)
+        );
         assert_eq!(
             p.get("end_time").and_then(Value::as_str),
             Some("2023-11-15 06:13:20")
@@ -1380,8 +1433,16 @@ mod wb_credits_tests {
                    "expire_ts": to_ts(Some(&json!("2026-11-05 00:00:00"))), "expire_soon": false}),
         ];
         finalize_packages(&mut pkgs, now);
-        assert_eq!(pkgs[0]["name"], json!("个人版国内运营裂变包"), "按纠正后的到期升序");
-        assert_eq!(pkgs[1]["expire_ts"], json!(next_month), "体验版到期改为次月 1 日 00:00");
+        assert_eq!(
+            pkgs[0]["name"],
+            json!("个人版国内运营裂变包"),
+            "按纠正后的到期升序"
+        );
+        assert_eq!(
+            pkgs[1]["expire_ts"],
+            json!(next_month),
+            "体验版到期改为次月 1 日 00:00"
+        );
         assert_eq!(pkgs[1]["expire_soon"], json!(false), "次月到期不算 7 日内");
         assert_eq!(pkgs[0]["expire_soon"], json!(true));
     }
@@ -1413,7 +1474,9 @@ mod wb_credits_tests {
     /// 顶层余额链命中判定：旧结构顶层字段 / 新结构内嵌小写键均命中；仅明细包响应不误报
     #[test]
     fn top_level_balance_hit_distinguishes_sources() {
-        assert!(top_level_balance_hit(&json!({"data": {"RemainingCapacity": 100}})));
+        assert!(top_level_balance_hit(
+            &json!({"data": {"RemainingCapacity": 100}})
+        ));
         assert!(top_level_balance_hit(&json!({"Balance": 5})));
         assert!(!top_level_balance_hit(&json!({
             "data": {"Packages": [{"PackageCode": "p", "CycleRemainCapacity": 10}]}
@@ -1428,10 +1491,18 @@ mod wb_credits_tests {
             {"PackageName": "平台奖励积分", "UsedCapacity": 3},
         ]}});
         let d = packages_diag(Some(&body), 200, 0, 0, 0, true);
-        assert_eq!(d["walk_dicts"], json!(2), "CapacitySize/UsedCapacity 均命中容量键集");
+        assert_eq!(
+            d["walk_dicts"],
+            json!(2),
+            "CapacitySize/UsedCapacity 均命中容量键集"
+        );
         assert_eq!(d["coded_dicts"], json!(1));
         assert_eq!(d["skipped_dicts"], json!(1), "黑名单汇总行被跳过");
-        assert_eq!(d["top_level_balance"], json!(false), "body 无顶层余额字段，不误报");
+        assert_eq!(
+            d["top_level_balance"],
+            json!(false),
+            "body 无顶层余额字段，不误报"
+        );
         let shape = d["shape"].to_string();
         assert!(shape.contains("SomeNewContainer"), "骨架暴露新容器名供定位");
         // 带顶层余额字段的形态（上游形状变化候选）：命中标记为 true
@@ -1457,7 +1528,8 @@ mod wb_credits_tests {
     // ── 并发取数 / SWR 缓存三态（2026-10-08 提速修订）────────────────────
 
     fn temp_state(tag: &str) -> AppState {
-        let dir = std::env::temp_dir().join(format!("aiwork_wbcredits_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aiwork_wbcredits_{tag}_{}", std::process::id()));
         let _ = std::fs::create_dir_all(dir.join("data"));
         AppState {
             data_dir: dir,

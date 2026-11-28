@@ -101,9 +101,17 @@ impl DeviceFlow {
             device_url.push_str(&format!("&client_id={cid}"));
         }
         // 直连 SSO 登录页，oauth_callback 全量百分号编码（跳过授权页损坏的重定向）
-        let auth_url =
-            format!("{SSO_LOGIN_BASE}?oauth_callback={}", urlencoding::encode(&device_url));
-        Self { nonce, verifier, machine_id, client_id, auth_url }
+        let auth_url = format!(
+            "{SSO_LOGIN_BASE}?oauth_callback={}",
+            urlencoding::encode(&device_url)
+        );
+        Self {
+            nonce,
+            verifier,
+            machine_id,
+            client_id,
+            auth_url,
+        }
     }
 }
 
@@ -123,7 +131,10 @@ pub fn poll_once(agent: &ureq::Agent, flow: &DeviceFlow) -> (u16, Option<Value>)
         urlencoding::encode(&flow.verifier)
     );
     let headers = vec![
-        ("User-Agent".to_string(), qoder_common::CLIENT_USER_AGENT.to_string()),
+        (
+            "User-Agent".to_string(),
+            qoder_common::CLIENT_USER_AGENT.to_string(),
+        ),
         ("Accept".to_string(), "application/json".to_string()),
     ];
     let (status, parsed, _raw) = qoder_common::get_json(agent, &url, &headers);
@@ -158,15 +169,17 @@ pub fn parse_poll_success(body: &Value, expected_nonce: &str) -> Option<(QoderCr
     //（原内联阈值 1e7 与 common 的 2_592_000 两套口径，中间值语义有歧义）
     let expires_at_ms = fs_utils::dig(body, &["expires_in", "expiresIn"])
         .and_then(|v| {
-            v.as_i64().or_else(|| v.as_str()?.trim().parse::<i64>().ok())
+            v.as_i64()
+                .or_else(|| v.as_str()?.trim().parse::<i64>().ok())
         })
         .map(|e| now_ms + qoder_common::normalize_expires_in(e));
-    let refresh_expires_at_ms = fs_utils::dig(
-        body,
-        &["refresh_token_expires_in", "refreshTokenExpiresIn"],
-    )
-    .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse::<i64>().ok()))
-    .map(|e| now_ms + qoder_common::normalize_expires_in(e));
+    let refresh_expires_at_ms =
+        fs_utils::dig(body, &["refresh_token_expires_in", "refreshTokenExpiresIn"])
+            .and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str()?.trim().parse::<i64>().ok())
+            })
+            .map(|e| now_ms + qoder_common::normalize_expires_in(e));
     let refresh_token = fs_utils::dig(body, &["refresh_token", "refreshToken"])
         .and_then(Value::as_str)
         .unwrap_or("")
@@ -199,12 +212,25 @@ mod tests {
         // auth_url 直连 SSO 登录页（issue #140），oauth_callback 全量编码且无顶层附加参数
         assert!(f1.auth_url.starts_with(SSO_LOGIN_BASE));
         let (_, cb) = f1.auth_url.split_once("?oauth_callback=").unwrap();
-        assert!(!cb.contains('&'), "oauth_callback 必须全量编码，SSO URL 不得有其他顶层参数");
+        assert!(
+            !cb.contains('&'),
+            "oauth_callback 必须全量编码，SSO URL 不得有其他顶层参数"
+        );
         let device_url = urlencoding::decode(cb).unwrap().into_owned();
         // 回调不得携带显式 :443 端口（issue #140 的 400 根因）
-        assert!(!device_url.contains(":443"), "oauth_callback 不得携带 :443 端口");
+        assert!(
+            !device_url.contains(":443"),
+            "oauth_callback 不得携带 :443 端口"
+        );
         // 回调 query 参数完整性（模拟授权页自身生成的形态，与真实客户端跳转参数集一致）
-        for key in ["challenge=", "challenge_method=S256", "nonce=", "machine_id=", "directLogin=true", "client_id="] {
+        for key in [
+            "challenge=",
+            "challenge_method=S256",
+            "nonce=",
+            "machine_id=",
+            "directLogin=true",
+            "client_id=",
+        ] {
             assert!(device_url.contains(key), "oauth_callback 缺少 {key}");
         }
         // 值绑定：URL 中必须是本会话 f1 的值（防参数互串回归）
@@ -222,7 +248,11 @@ mod tests {
             "oauth_callback client_id 必须为官方固定常量"
         );
         // directLogin 仅出现一次（2026-10-02 实测：重复参数被授权页判「参数无效」）
-        assert_eq!(device_url.matches("directLogin").count(), 1, "directLogin 只能出现一次");
+        assert_eq!(
+            device_url.matches("directLogin").count(),
+            1,
+            "directLogin 只能出现一次"
+        );
         // challenge 可由 verifier 复算（S256 绑定）
         let expect = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(f1.verifier.as_bytes()));
@@ -236,10 +266,11 @@ mod tests {
         assert!(f.client_id.is_none());
         let (_, cb) = f.auth_url.split_once("?oauth_callback=").unwrap();
         let device_url = urlencoding::decode(cb).unwrap().into_owned();
-        assert!(!device_url.contains("client_id="), "兼容模式不应携带 client_id");
         assert!(
-            device_url.contains("challenge=") && device_url.contains("challenge_method=S256")
+            !device_url.contains("client_id="),
+            "兼容模式不应携带 client_id"
         );
+        assert!(device_url.contains("challenge=") && device_url.contains("challenge_method=S256"));
         assert!(device_url.contains("nonce=") && device_url.contains("machine_id="));
         assert!(!device_url.contains(":443"));
         assert_eq!(device_url.matches("directLogin").count(), 1);
@@ -255,7 +286,8 @@ mod tests {
             r#"{"id":"01a0e03b-5f90-73b8-958e-443488ccf81e","token":"dt-placeholder","user_id":"01a0dff8-cc47-7b64-bd6d-d9cb2aea6792","code_challenge":"kiGczYiWCRH2Csra26Fx4NlhHp2n2CLT8QhMD678dqQ","code_challenge_method":"S256","nonce":"8872dcb1-d9c6-4453-bfb6-3bcbe9b0500b","expires_at":"2026-10-27T00:19:42Z","refresh_token_id":"01a0e03b-5f8f-7e4c-b112-1de3f25908cd","created_at":"2026-09-27T00:19:42Z","updated_at":"2026-09-27T00:19:42Z","refresh_token":"rt-placeholder","expires_in":2591999999,"refresh_token_expires_in":31103999999,"refresh_token_expires_at":"2027-09-22T00:19:42Z"}"#,
         )
         .unwrap();
-        let (creds, uid) = parse_poll_success(&body, "8872dcb1-d9c6-4453-bfb6-3bcbe9b0500b").unwrap();
+        let (creds, uid) =
+            parse_poll_success(&body, "8872dcb1-d9c6-4453-bfb6-3bcbe9b0500b").unwrap();
         assert_eq!(creds.access_token, "dt-placeholder");
         assert_eq!(creds.kind, "client");
         assert_eq!(uid, "01a0dff8-cc47-7b64-bd6d-d9cb2aea6792");
@@ -283,6 +315,9 @@ mod tests {
         )
         .unwrap();
         assert!(parse_poll_success(&body, "session-a").is_some());
-        assert!(parse_poll_success(&body, "session-b").is_none(), "nonce 不匹配必须拒绝");
+        assert!(
+            parse_poll_success(&body, "session-b").is_none(),
+            "nonce 不匹配必须拒绝"
+        );
     }
 }

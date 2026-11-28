@@ -43,7 +43,10 @@ pub fn validate(
     }
     if let Some(img) = image_b64 {
         if img.trim().is_empty() {
-            return Err((400, "image: 生图编辑请求必须提供图像（base64 或 data URL）".into()));
+            return Err((
+                400,
+                "image: 生图编辑请求必须提供图像（base64 或 data URL）".into(),
+            ));
         }
     }
     Ok(())
@@ -65,7 +68,11 @@ pub fn generate(c: &WbCreds, body: &Value) -> Result<Value, (u16, String)> {
         .timeout(std::time::Duration::from_secs(180));
     for (k, v) in build_chat_headers(c) {
         // 生图非流式：accept 覆盖为 JSON（build_chat_headers 默认 text/event-stream）
-        let v = if k.eq_ignore_ascii_case("accept") { "application/json".into() } else { v };
+        let v = if k.eq_ignore_ascii_case("accept") {
+            "application/json".into()
+        } else {
+            v
+        };
         req = req.set(k, &v);
     }
     let resp = match req.send_string(&payload.to_string()) {
@@ -80,8 +87,8 @@ pub fn generate(c: &WbCreds, body: &Value) -> Result<Value, (u16, String)> {
     resp.into_reader()
         .read_to_string(&mut text)
         .map_err(|e| (502u16, format!("上游生图响应读取失败: {e}")))?;
-    let up: Value = serde_json::from_str(&text)
-        .map_err(|e| (502u16, format!("上游生图响应非 JSON: {e}")))?;
+    let up: Value =
+        serde_json::from_str(&text).map_err(|e| (502u16, format!("上游生图响应非 JSON: {e}")))?;
     if let Some(err) = up.get("error") {
         let msg = err
             .get("message")
@@ -104,12 +111,16 @@ fn upstream_unsupported(status: u16, body: &str) -> (u16, String) {
     {
         return (
             501,
-            "上游 WorkBuddy/CodeBuddy 当前未提供生图端点（F-63 投影层已就绪，等待上游能力开放）".into(),
+            "上游 WorkBuddy/CodeBuddy 当前未提供生图端点（F-63 投影层已就绪，等待上游能力开放）"
+                .into(),
         );
     }
     (
         if status == 200 { 502 } else { status },
-        format!("上游生图错误（HTTP {status}）: {}", &body.chars().take(200).collect::<String>()),
+        format!(
+            "上游生图错误（HTTP {status}）: {}",
+            &body.chars().take(200).collect::<String>()
+        ),
     )
 }
 
@@ -182,7 +193,13 @@ mod tests {
         assert_eq!(validate(&c, "hy4", "ok", Some(" ")).unwrap_err().0, 400);
         // 支持图片的模型 + 正常 prompt 通过
         assert!(validate(&c, "hy4", "画一只猫", None).is_ok());
-        assert!(validate(&c, "kimi-k3-1", "画一只猫", Some("data:image/png;base64,AAA")).is_ok());
+        assert!(validate(
+            &c,
+            "kimi-k3-1",
+            "画一只猫",
+            Some("data:image/png;base64,AAA")
+        )
+        .is_ok());
     }
 
     #[test]
@@ -195,7 +212,10 @@ mod tests {
         assert_eq!(d[2]["url"], json!("https://y/b.png"));
         // images 数组形态
         let up2 = json!({"images":[{"url":"https://z/c.png"}]});
-        assert_eq!(normalize_images_response(&up2).unwrap()["data"][0]["url"], json!("https://z/c.png"));
+        assert_eq!(
+            normalize_images_response(&up2).unwrap()["data"][0]["url"],
+            json!("https://z/c.png")
+        );
         // 缺数组 → 明示错误
         assert!(normalize_images_response(&json!({"foo":1})).is_err());
     }

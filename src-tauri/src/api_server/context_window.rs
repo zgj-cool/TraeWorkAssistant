@@ -176,15 +176,19 @@ pub fn qoder_set(data_dir: &Path, model: &str, tokens: Option<u64>) -> Result<Op
             return Err(format!("模型 {id} 不在 Qoder 目录中，设置不会生效"));
         }
     }
-    update_table(data_dir, QODER_KV_KEY, |map: &mut BTreeMap<String, u64>| match tokens {
-        Some(n) => {
-            if !map.contains_key(&id) && map.len() >= MAX_ENTRIES {
-                return Err(format!("上下文长度设置已达上限 {MAX_ENTRIES} 条"));
+    update_table(
+        data_dir,
+        QODER_KV_KEY,
+        |map: &mut BTreeMap<String, u64>| match tokens {
+            Some(n) => {
+                if !map.contains_key(&id) && map.len() >= MAX_ENTRIES {
+                    return Err(format!("上下文长度设置已达上限 {MAX_ENTRIES} 条"));
+                }
+                Ok(map.insert(id, n) != Some(n))
             }
-            Ok(map.insert(id, n) != Some(n))
-        }
-        None => Ok(map.remove(&id).is_some()),
-    })?;
+            None => Ok(map.remove(&id).is_some()),
+        },
+    )?;
     Ok(tokens)
 }
 
@@ -244,7 +248,10 @@ mod tests {
     fn qoder_set_lookup_clear_roundtrip() {
         let dir = tmp_dir("qoder_roundtrip");
         assert_eq!(qoder_target(&dir, "glm-5.3"), None, "未设置 = 跟随上游");
-        assert_eq!(qoder_set(&dir, " GLM-5.3 ", Some(1_000_000)).unwrap(), Some(1_000_000));
+        assert_eq!(
+            qoder_set(&dir, " GLM-5.3 ", Some(1_000_000)).unwrap(),
+            Some(1_000_000)
+        );
         // canonical 归一：大小写/空白变体命中同一条
         assert_eq!(qoder_target(&dir, "glm-5.3"), Some(1_000_000));
         assert_eq!(qoder_target(&dir, "Glm-5.3"), Some(1_000_000));
@@ -265,9 +272,19 @@ mod tests {
         assert!(qoder_set(&dir, "m", Some(200)).is_err(), "K 单位遗漏");
         assert!(qoder_set(&dir, "m", Some(QODER_MAX_TOKENS + 1)).is_err());
         // 目录门控（审查 Medium）：目录外模型写入整体拒绝、不落库；清除不受门控
-        assert!(qoder_set(&dir, "no-such-model", Some(128_000)).is_err(), "目录外写入被拒");
-        assert!(crate::store::db(&dir).kv_get_raw(QODER_KV_KEY).is_none(), "门控拒绝后不落库");
-        assert_eq!(qoder_set(&dir, "no-such-model", None).unwrap(), None, "清除不受门控");
+        assert!(
+            qoder_set(&dir, "no-such-model", Some(128_000)).is_err(),
+            "目录外写入被拒"
+        );
+        assert!(
+            crate::store::db(&dir).kv_get_raw(QODER_KV_KEY).is_none(),
+            "门控拒绝后不落库"
+        );
+        assert_eq!(
+            qoder_set(&dir, "no-such-model", None).unwrap(),
+            None,
+            "清除不受门控"
+        );
         // 模型 ID 长度上限（审查 Low）：trae/qoder 双入口写入同拒
         let long_id = "a".repeat(MAX_MODEL_ID_LEN + 1);
         assert!(qoder_set(&dir, &long_id, Some(128_000)).is_err());
@@ -276,13 +293,19 @@ mod tests {
         assert_eq!(qoder_set(&dir, &long_id, None).unwrap(), None);
         assert!(!trae_set(&dir, &long_id, false).unwrap());
         assert!(crate::store::db(&dir).kv_get_raw(TRAE_KV_KEY).is_none());
-        assert!(crate::store::db(&dir).kv_get_raw(QODER_KV_KEY).is_none(), "拒绝后不落库");
+        assert!(
+            crate::store::db(&dir).kv_get_raw(QODER_KV_KEY).is_none(),
+            "拒绝后不落库"
+        );
         // 清除不存在的条目：不报错、不落库
         assert_eq!(qoder_set(&dir, "m", None).unwrap(), None);
         assert!(crate::store::db(&dir).kv_get_raw(QODER_KV_KEY).is_none());
         // 库里残留目录外条目（手工改库 / 模型下架）→ 清除不受门控，仍可清理
         crate::store::db(&dir)
-            .kv_set(QODER_KV_KEY, &BTreeMap::from([("legacy-model".to_string(), 128_000u64)]))
+            .kv_set(
+                QODER_KV_KEY,
+                &BTreeMap::from([("legacy-model".to_string(), 128_000u64)]),
+            )
             .unwrap();
         crate::api_server::config_cache::invalidate(&dir, QODER_KV_KEY);
         assert_eq!(qoder_set(&dir, "legacy-model", None).unwrap(), None);
@@ -313,15 +336,24 @@ mod tests {
     #[test]
     fn trae_rejects_unsupported_model() {
         let dir = tmp_dir("trae_unsupported");
-        assert!(trae_set(&dir, "doubao-seed-code", true).is_err(), "支持表外不可开启");
+        assert!(
+            trae_set(&dir, "doubao-seed-code", true).is_err(),
+            "支持表外不可开启"
+        );
         assert!(trae_set(&dir, "  ", true).is_err());
-        assert!(crate::store::db(&dir).kv_get_raw(TRAE_KV_KEY).is_none(), "拒绝后不落库");
+        assert!(
+            crate::store::db(&dir).kv_get_raw(TRAE_KV_KEY).is_none(),
+            "拒绝后不落库"
+        );
         // 关闭表外/不存在条目：不报错、不落库
         assert!(!trae_set(&dir, "doubao-seed-code", false).unwrap());
         assert!(crate::store::db(&dir).kv_get_raw(TRAE_KV_KEY).is_none());
         // 库里残留表外条目（手工改库 / 支持表收缩）→ 出站不注入
         crate::store::db(&dir)
-            .kv_set(TRAE_KV_KEY, &BTreeSet::from(["doubao-seed-code".to_string()]))
+            .kv_set(
+                TRAE_KV_KEY,
+                &BTreeSet::from(["doubao-seed-code".to_string()]),
+            )
             .unwrap();
         crate::api_server::config_cache::invalidate(&dir, TRAE_KV_KEY);
         assert!(!trae_wants_max(&dir, "doubao-seed-code"));
@@ -333,7 +365,11 @@ mod tests {
         // 同一模型：Trae 开长上下文不影响 Qoder，Qoder 设数值不影响 Trae
         let dir = tmp_dir("isolated");
         trae_set(&dir, "glm-5.3", true).unwrap();
-        assert_eq!(qoder_target(&dir, "glm-5.3"), None, "Trae 开关不外溢到 Qoder");
+        assert_eq!(
+            qoder_target(&dir, "glm-5.3"),
+            None,
+            "Trae 开关不外溢到 Qoder"
+        );
         assert!(qoder_list(&dir).is_empty());
 
         qoder_set(&dir, "glm-5.2", Some(1_000_000)).unwrap();
@@ -357,7 +393,10 @@ mod tests {
         let dir = tmp_dir("noop");
         assert!(!trae_wants_max(&dir, "glm-5.3"));
         assert_eq!(qoder_target(&dir, "qwen3.8-max"), None);
-        assert!(!dir.join("logs").join("app.log").exists(), "未设置时不落任何日志");
+        assert!(
+            !dir.join("logs").join("app.log").exists(),
+            "未设置时不落任何日志"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -412,7 +451,11 @@ mod tests {
         let expected: Vec<String> = qoder_ids.iter().map(|id| canonical_id(id)).collect();
         assert_eq!(map.len(), expected.len(), "并发保存后每条设置都在：{map:?}");
         for (idx, key) in expected.iter().enumerate() {
-            assert_eq!(map.get(key), Some(&(128_000 + idx as u64)), "条目 {key} 值不符");
+            assert_eq!(
+                map.get(key),
+                Some(&(128_000 + idx as u64)),
+                "条目 {key} 值不符"
+            );
         }
         assert_eq!(trae_list(&dir).len(), trae_ids.len().min(20));
         let _ = std::fs::remove_dir_all(&dir);
@@ -445,10 +488,21 @@ mod tests {
             .copied()
         });
         loaded_rx.recv().unwrap();
-        assert_eq!(qoder_set(&dir, "glm-5.3", Some(1_000_000)).unwrap(), Some(1_000_000));
+        assert_eq!(
+            qoder_set(&dir, "glm-5.3", Some(1_000_000)).unwrap(),
+            Some(1_000_000)
+        );
         go_tx.send(()).unwrap();
-        assert_eq!(reader.join().unwrap(), Some(128_000), "挂起的读返回其读到的旧表");
-        assert_eq!(qoder_target(&dir, "glm-5.3"), Some(1_000_000), "set 返回后不得再读到旧值");
+        assert_eq!(
+            reader.join().unwrap(),
+            Some(128_000),
+            "挂起的读返回其读到的旧表"
+        );
+        assert_eq!(
+            qoder_target(&dir, "glm-5.3"),
+            Some(1_000_000),
+            "set 返回后不得再读到旧值"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

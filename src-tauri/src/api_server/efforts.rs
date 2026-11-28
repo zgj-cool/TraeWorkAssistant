@@ -226,14 +226,20 @@ mod tests {
     /// 降级链：≤ 请求值的最大支持档位，否则最低档（自 wb resolve_effort 泛化）
     #[test]
     fn t04_downgrade_chain() {
-        let sup: Vec<String> = ["low", "medium", "high"].iter().map(|s| s.to_string()).collect();
+        let sup: Vec<String> = ["low", "medium", "high"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(downgrade_by("xhigh", &sup, unified_rank), "high");
         assert_eq!(downgrade_by("medium", &sup, unified_rank), "medium");
         // 请求值低于全部支持档位 → 最低档
         assert_eq!(downgrade_by("minimal", &sup, unified_rank), "low");
         let hi: Vec<String> = ["high"].iter().map(|s| s.to_string()).collect();
         assert_eq!(downgrade_by("low", &hi, unified_rank), "high"); // 兜底最低档
-        let wire: Vec<String> = ["light", "high", "extra_high"].iter().map(|s| s.to_string()).collect();
+        let wire: Vec<String> = ["light", "high", "extra_high"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(downgrade_by("extra_high", &wire, trae_rank), "extra_high");
         assert_eq!(downgrade_by("high", &wire, trae_rank), "high");
     }
@@ -241,12 +247,21 @@ mod tests {
     /// 出口转换：未请求 / 无实证 → None；支持 → 原值；medium 降级 light
     #[test]
     fn t05_trae_request_wire() {
-        let sup: Vec<String> = ["light", "high", "extra_high"].iter().map(|s| s.to_string()).collect();
+        let sup: Vec<String> = ["light", "high", "extra_high"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(trae_request_wire(None, &sup), None);
         assert_eq!(trae_request_wire(Some("  "), &sup), None);
         assert_eq!(trae_request_wire(Some("high"), &sup), Some("high".into()));
-        assert_eq!(trae_request_wire(Some("xhigh"), &sup), Some("extra_high".into()));
-        assert_eq!(trae_request_wire(Some("medium"), &sup), Some("light".into()));
+        assert_eq!(
+            trae_request_wire(Some("xhigh"), &sup),
+            Some("extra_high".into())
+        );
+        assert_eq!(
+            trae_request_wire(Some("medium"), &sup),
+            Some("light".into())
+        );
         assert_eq!(trae_request_wire(Some("low"), &sup), Some("light".into()));
         // 无实证模型不走降级链（合成默认不下发；显式源走 t08 填充默认）
         assert_eq!(trae_request_wire(Some("high"), &[]), None);
@@ -259,9 +274,15 @@ mod tests {
         assert_eq!(trae_request_wire_fill(None), None);
         assert_eq!(trae_request_wire_fill(Some("  ")), None);
         assert_eq!(trae_request_wire_fill(Some("high")), Some("high".into()));
-        assert_eq!(trae_request_wire_fill(Some("xhigh")), Some("extra_high".into()));
+        assert_eq!(
+            trae_request_wire_fill(Some("xhigh")),
+            Some("extra_high".into())
+        );
         assert_eq!(trae_request_wire_fill(Some("medium")), Some("light".into()));
-        assert_eq!(trae_request_wire_fill(Some(" MAX ")), Some("extra_high".into()));
+        assert_eq!(
+            trae_request_wire_fill(Some(" MAX ")),
+            Some("extra_high".into())
+        );
         // 显式关闭空串 → None
         assert_eq!(trae_request_wire_fill(Some("")), None);
     }

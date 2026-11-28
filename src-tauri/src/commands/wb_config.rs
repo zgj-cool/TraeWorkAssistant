@@ -55,7 +55,9 @@ fn validate_route_config(config: &Value) -> Result<(), String> {
     }
     serde_json::from_value::<WbRouteFile>(config.clone())
         .map(|_| ())
-        .map_err(|e| format!("模型路由配置格式不正确（aliases 应为映射，rules/suffixes 应为对象数组）: {e}"))
+        .map_err(|e| {
+            format!("模型路由配置格式不正确（aliases 应为映射，rules/suffixes 应为对象数组）: {e}")
+        })
 }
 
 // ==================== 审核模板映射（SQLite kv，按档位分区：wb / buddy-ai） ====================
@@ -96,11 +98,14 @@ fn template_map_get_at(data_dir: &std::path::Path, tier: Option<&str>) -> Result
     let key = template_kv_key(tier)?;
     let file: TemplateMapFile = crate::store::db(data_dir).kv_get(key);
     if file.templates.is_empty() {
-        let templates: Vec<serde_json::Value> = crate::api_server::wb_payload::default_template_map()
-            .into_iter()
-            .map(|(from, to)| serde_json::json!({"from": from, "to": to}))
-            .collect();
-        return Ok(serde_json::json!({ "templates": templates, "updated_at": null, "builtin": true }));
+        let templates: Vec<serde_json::Value> =
+            crate::api_server::wb_payload::default_template_map()
+                .into_iter()
+                .map(|(from, to)| serde_json::json!({"from": from, "to": to}))
+                .collect();
+        return Ok(
+            serde_json::json!({ "templates": templates, "updated_at": null, "builtin": true }),
+        );
     }
     let mut v = serde_json::to_value(&file).map_err(|e| format!("序列化审核模板映射失败: {e}"))?;
     if let Some(obj) = v.as_object_mut() {
@@ -121,8 +126,9 @@ fn template_map_set_at(
     if !map.is_object() {
         return Err("审核模板映射必须是 JSON 对象（含 templates 数组）".into());
     }
-    serde_json::from_value::<TemplateMapFile>(map.clone())
-        .map_err(|e| format!("审核模板映射格式不正确（templates[].from 必填，to 可为字符串/空串/null）: {e}"))?;
+    serde_json::from_value::<TemplateMapFile>(map.clone()).map_err(|e| {
+        format!("审核模板映射格式不正确（templates[].from 必填，to 可为字符串/空串/null）: {e}")
+    })?;
     crate::store::db(data_dir).kv_set(key, map)
 }
 
@@ -177,8 +183,8 @@ fn tool_alias_map_set_at(data_dir: &std::path::Path, map: &Value) -> Result<(), 
     if !map.is_object() {
         return Err("工具别名表必须是 JSON 对象（含 rules 数组）".into());
     }
-    let file: crate::api_server::wb_payload::ToolAliasFile =
-        serde_json::from_value(map.clone()).map_err(|e| {
+    let file: crate::api_server::wb_payload::ToolAliasFile = serde_json::from_value(map.clone())
+        .map_err(|e| {
             format!("工具别名表格式不正确（rules[].from 必填，to 可为字符串/null）: {e}")
         })?;
     let mut seen = std::collections::HashSet::new();
@@ -229,8 +235,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn tmp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("wb_config_test_{tag}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wb_config_test_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -241,7 +246,9 @@ mod tests {
     fn route_config_validation_rejects_malformed() {
         assert!(validate_route_config(&json!({"aliases": ["a"]})).is_err());
         assert!(validate_route_config(&json!({"rules": [{"pattern": "x"}]})).is_err());
-        assert!(validate_route_config(&json!({"suffixes": [{"suffix": "-t", "effort": 1}]})).is_err());
+        assert!(
+            validate_route_config(&json!({"suffixes": [{"suffix": "-t", "effort": 1}]})).is_err()
+        );
         assert!(validate_route_config(&json!("not an object")).is_err());
         // 合法最小结构放行（各字段均可缺省）
         assert!(validate_route_config(&json!({})).is_ok());
@@ -256,7 +263,9 @@ mod tests {
         assert!(template_map_set_at(&dir, None, &json!({"templates": [{"to": "b"}]})).is_err());
         assert!(template_map_set_at(&dir, None, &json!([1, 2])).is_err());
         // 拒绝后不得落库
-        assert!(crate::store::db(&dir).kv_get_raw("wb_template_map").is_none());
+        assert!(crate::store::db(&dir)
+            .kv_get_raw("wb_template_map")
+            .is_none());
         // to 缺省 = 停用规则（合法）
         assert!(template_map_set_at(&dir, None, &json!({"templates": [{"from": "a"}]})).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
@@ -268,7 +277,9 @@ mod tests {
         let dir = tmp_dir("tpl_roundtrip");
         let map = json!({"templates": [{"from": "a", "to": "b"}], "updated_at": 123});
         template_map_set_at(&dir, None, &map).unwrap();
-        assert!(crate::store::db(&dir).kv_get_raw("wb_template_map").is_some());
+        assert!(crate::store::db(&dir)
+            .kv_get_raw("wb_template_map")
+            .is_some());
         let got = template_map_get_at(&dir, None).unwrap();
         assert_eq!(got["templates"][0]["from"], json!("a"));
         assert_eq!(got["templates"][0]["to"], json!("b"));
@@ -286,7 +297,12 @@ mod tests {
         assert!(!arr.is_empty(), "内置默认规则非空");
         assert!(arr[0]["from"].is_string() && arr[0]["to"].is_string());
         // 自定义后 builtin 翻转为 false
-        template_map_set_at(&dir, None, &json!({"templates": [{"from": "x", "to": "y"}]})).unwrap();
+        template_map_set_at(
+            &dir,
+            None,
+            &json!({"templates": [{"from": "x", "to": "y"}]}),
+        )
+        .unwrap();
         let got2 = template_map_get_at(&dir, None).unwrap();
         assert_eq!(got2["builtin"], json!(false));
         assert_eq!(got2["templates"].as_array().unwrap().len(), 1);
@@ -299,8 +315,16 @@ mod tests {
     fn template_map_set_empty_restores_builtin_defaults() {
         let dir = tmp_dir("tpl_reset");
         // 先写一份自定义
-        template_map_set_at(&dir, None, &json!({"templates": [{"from": "x", "to": "y"}]})).unwrap();
-        assert_eq!(template_map_get_at(&dir, None).unwrap()["builtin"], json!(false));
+        template_map_set_at(
+            &dir,
+            None,
+            &json!({"templates": [{"from": "x", "to": "y"}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            template_map_get_at(&dir, None).unwrap()["builtin"],
+            json!(false)
+        );
         // 保存空数组 = 恢复默认（FingerprintSanitizePanel::resetToBuiltin 的落盘形状）
         template_map_set_at(&dir, None, &json!({"templates": [], "updated_at": 1})).unwrap();
         let got = template_map_get_at(&dir, None).unwrap();
@@ -318,7 +342,12 @@ mod tests {
     #[test]
     fn template_map_tombstone_roundtrip() {
         let dir = tmp_dir("tpl_tombstone");
-        template_map_set_at(&dir, None, &json!({"templates": [{"from": "a", "to": null}]})).unwrap();
+        template_map_set_at(
+            &dir,
+            None,
+            &json!({"templates": [{"from": "a", "to": null}]}),
+        )
+        .unwrap();
         let got = template_map_get_at(&dir, None).unwrap();
         assert_eq!(got["builtin"], json!(false));
         assert_eq!(got["templates"][0]["from"], json!("a"));
@@ -342,7 +371,10 @@ mod tests {
         assert_eq!(intl["builtin"], json!(false));
         assert_eq!(intl["templates"][0]["from"], json!("a"));
         // wb 键不受影响（仍 builtin 回显）
-        assert_eq!(template_map_get_at(&dir, None).unwrap()["builtin"], json!(true));
+        assert_eq!(
+            template_map_get_at(&dir, None).unwrap()["builtin"],
+            json!(true)
+        );
         // tier 缺省与显式 "wb" 同键
         template_map_set_at(
             &dir,
@@ -374,9 +406,13 @@ mod tests {
         assert!(tool_alias_map_set_at(&dir, &json!({"rules": [{"from": "a", "to": ""}]})).is_err());
         assert!(tool_alias_map_set_at(&dir, &json!([1, 2])).is_err());
         // 拒绝后不得落库
-        assert!(crate::store::db(&dir).kv_get_raw("tool_alias_map").is_none());
+        assert!(crate::store::db(&dir)
+            .kv_get_raw("tool_alias_map")
+            .is_none());
         // to 缺省/null = 停用规则（合法）
-        assert!(tool_alias_map_set_at(&dir, &json!({"rules": [{"from": "a", "to": null}]})).is_ok());
+        assert!(
+            tool_alias_map_set_at(&dir, &json!({"rules": [{"from": "a", "to": null}]})).is_ok()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -384,9 +420,12 @@ mod tests {
     #[test]
     fn tool_alias_map_set_then_get_roundtrip() {
         let dir = tmp_dir("alias_roundtrip");
-        let map = json!({"rules": [{"from": "ask_user_question", "to": "ask_user"}], "updated_at": 123});
+        let map =
+            json!({"rules": [{"from": "ask_user_question", "to": "ask_user"}], "updated_at": 123});
         tool_alias_map_set_at(&dir, &map).unwrap();
-        assert!(crate::store::db(&dir).kv_get_raw("tool_alias_map").is_some());
+        assert!(crate::store::db(&dir)
+            .kv_get_raw("tool_alias_map")
+            .is_some());
         let got = tool_alias_map_get_at(&dir).unwrap();
         assert_eq!(got["rules"][0]["from"], json!("ask_user_question"));
         assert_eq!(got["rules"][0]["to"], json!("ask_user"));
@@ -403,10 +442,16 @@ mod tests {
         let got = tool_alias_map_get_at(&dir).unwrap();
         assert_eq!(got["builtin"], json!(true));
         let n = got["rules"].as_array().expect("默认规则数组").len();
-        assert_eq!(n, crate::api_server::wb_payload::default_tool_alias_rules().len());
+        assert_eq!(
+            n,
+            crate::api_server::wb_payload::default_tool_alias_rules().len()
+        );
         // 自定义后 builtin 翻转 false；保存空数组 = 恢复默认
         tool_alias_map_set_at(&dir, &json!({"rules": [{"from": "x", "to": "y"}]})).unwrap();
-        assert_eq!(tool_alias_map_get_at(&dir).unwrap()["builtin"], json!(false));
+        assert_eq!(
+            tool_alias_map_get_at(&dir).unwrap()["builtin"],
+            json!(false)
+        );
         tool_alias_map_set_at(&dir, &json!({"rules": [], "updated_at": 1})).unwrap();
         let got2 = tool_alias_map_get_at(&dir).unwrap();
         assert_eq!(got2["builtin"], json!(true));
@@ -425,7 +470,9 @@ mod tests {
         let dir = tmp_dir("route_roundtrip");
         let cfg = json!({"aliases": {"claude-x": "glm-5.3"}, "rules": [], "suffixes": []});
         route_config_set_at(&dir, &cfg).unwrap();
-        assert!(crate::store::db(&dir).kv_get_raw("wb_model_route").is_some());
+        assert!(crate::store::db(&dir)
+            .kv_get_raw("wb_model_route")
+            .is_some());
         let got = route_config_get_at(&dir).unwrap();
         assert_eq!(got["aliases"]["claude-x"], json!("glm-5.3"));
 

@@ -52,10 +52,9 @@ pub fn ccswitch_status() -> CcSwitchStatus {
     st.installed = db.is_file();
     st.db_path = db.display().to_string();
     if st.installed {
-        if let Ok(conn) = Connection::open_with_flags(
-            &db,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ) {
+        if let Ok(conn) =
+            Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        {
             for (prefix, (claude_field, codex_field)) in [
                 (
                     PROVIDER_ID_PREFIX,
@@ -114,12 +113,13 @@ pub fn ccswitch_register(
         return Err("无法定位用户主目录（USERPROFILE / HOME 均未设置），中止注册".into());
     };
     if !db.is_file() {
-        return Err("未检测到 CC Switch（~/.cc-switch/cc-switch.db 不存在），请先安装 CC Switch".into());
+        return Err(
+            "未检测到 CC Switch（~/.cc-switch/cc-switch.db 不存在），请先安装 CC Switch".into(),
+        );
     }
     // 端口缺省与网关启动同源（gateway_settings，§8.2）：避免注册条目指向旧端口
-    let port = port.unwrap_or_else(|| {
-        crate::api_server::gateway_settings::load(&state.data_dir).port
-    });
+    let port =
+        port.unwrap_or_else(|| crate::api_server::gateway_settings::load(&state.data_dir).port);
     let model = model
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())
@@ -137,7 +137,8 @@ pub fn ccswitch_register(
         Some(k) => (k, String::new()),
         None => (
             ensure_ccswitch_key(&state.data_dir)?,
-            "网关鉴权使用「CC Switch 专用」Key（不限每日配额，可在 API 管理·子 Key 查看）。".to_string(),
+            "网关鉴权使用「CC Switch 专用」Key（不限每日配额，可在 API 管理·子 Key 查看）。"
+                .to_string(),
         ),
     };
 
@@ -208,12 +209,24 @@ pub fn ccswitch_register(
     };
     let name = format!(
         "{}（{}）",
-        if is_wb { "WorkBuddy 网关" } else { "AI Work 助手网关" },
-        if app == "claude" { "Anthropic" } else { "Codex" }
+        if is_wb {
+            "WorkBuddy 网关"
+        } else {
+            "AI Work 助手网关"
+        },
+        if app == "claude" {
+            "Anthropic"
+        } else {
+            "Codex"
+        }
     );
     let notes = format!(
         "{}本地网关注入（自动生成，可安全删除；base=http://127.0.0.1:{}，写入时间 {}）",
-        if is_wb { "WorkBuddy 上游 " } else { "AI Work 助手 " },
+        if is_wb {
+            "WorkBuddy 上游 "
+        } else {
+            "AI Work 助手 "
+        },
         port,
         crate::fs_utils::now_iso()
     );
@@ -246,9 +259,11 @@ pub fn ccswitch_register(
         .map_err(|e| format!("更新条目失败: {e}"))?;
     if updated == 0 {
         let max_sort: i64 = conn
-            .query_row("SELECT COALESCE(MAX(CAST(sort_index AS INTEGER)), -1) FROM providers", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT COALESCE(MAX(CAST(sort_index AS INTEGER)), -1) FROM providers",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(-1);
         // 列级兼容：cc-switch main（SCHEMA_VERSION=19）基线 providers 已无
         // cost_multiplier 列，固定列名 INSERT 在新库上报 no such column；旧库可能
@@ -270,8 +285,20 @@ pub fn ccswitch_register(
             rusqlite::types::Value::Integer((ts * 1000) as i64), // CC Switch created_at 为毫秒时间戳
             (max_sort + 1).to_string().into(),
             notes.into(),
-            (if app == "claude" { "anthropic" } else { "openai" }).to_string().into(),
-            (if app == "claude" { "#D4915D" } else { "#10A37F" }).to_string().into(),
+            (if app == "claude" {
+                "anthropic"
+            } else {
+                "openai"
+            })
+            .to_string()
+            .into(),
+            (if app == "claude" {
+                "#D4915D"
+            } else {
+                "#10A37F"
+            })
+            .to_string()
+            .into(),
             meta_str.into(),
         ];
         let sql = if has_cost_multiplier {
@@ -293,7 +320,11 @@ pub fn ccswitch_register(
 数据库已备份至 {}。\
 重启 CC Switch 后在对应应用下即可看到并切换该条目。{}",
         name,
-        if app == "claude" { "/v1/messages" } else { "/v1/responses" },
+        if app == "claude" {
+            "/v1/messages"
+        } else {
+            "/v1/responses"
+        },
         port,
         backup_path.display(),
         key_note
@@ -317,11 +348,7 @@ fn ensure_ccswitch_key(data_dir: &std::path::Path) -> Result<String, String> {
     if let Some((enabled, key)) = existing {
         if !enabled {
             // 被手动禁用过：注册是显式使用意图，恢复启用
-            if let Some(e) = file
-                .keys
-                .iter_mut()
-                .find(|k| k.name == CC_SWITCH_KEY_NAME)
-            {
+            if let Some(e) = file.keys.iter_mut().find(|k| k.name == CC_SWITCH_KEY_NAME) {
                 e.enabled = true;
             }
             crate::api_server::api_keys::save(data_dir, &file);
@@ -416,7 +443,11 @@ fn toml_escape(s: &str) -> String {
 /// "Model provider `custom` not found"（issue #20）。两侧 DB 条目 id 仍不同，
 /// 切换为整体替换 config.toml，互不覆盖。
 fn codex_settings_config(port: u16, model: &str, key: &str, is_wb: bool) -> serde_json::Value {
-    let provider_name = if is_wb { "WorkBuddy 网关" } else { "AI Work 助手网关" };
+    let provider_name = if is_wb {
+        "WorkBuddy 网关"
+    } else {
+        "AI Work 助手网关"
+    };
     let toml = format!(
         "model_provider = \"custom\"\n\
          model = \"{model_esc}\"\n\
@@ -460,7 +491,11 @@ mod tests {
         let k2 = ensure_ccswitch_key(&dir).unwrap();
         assert_eq!(k1, k2, "同名专用 Key 必须复用");
         let f = crate::api_server::api_keys::load(&dir);
-        let dedicated: Vec<_> = f.keys.iter().filter(|k| k.name == CC_SWITCH_KEY_NAME).collect();
+        let dedicated: Vec<_> = f
+            .keys
+            .iter()
+            .filter(|k| k.name == CC_SWITCH_KEY_NAME)
+            .collect();
         assert_eq!(dedicated.len(), 1);
         assert!(dedicated[0].enabled);
         assert_eq!(dedicated[0].daily_limit, 0);
@@ -476,10 +511,19 @@ mod tests {
             cfg["env"]["ANTHROPIC_BASE_URL"],
             serde_json::json!("http://127.0.0.1:8899")
         );
-        assert_eq!(cfg["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"], serde_json::json!("glm-5.3"));
-        assert_eq!(cfg["env"]["ANTHROPIC_AUTH_TOKEN"], serde_json::json!("sk-test"));
+        assert_eq!(
+            cfg["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+            serde_json::json!("glm-5.3")
+        );
+        assert_eq!(
+            cfg["env"]["ANTHROPIC_AUTH_TOKEN"],
+            serde_json::json!("sk-test")
+        );
         let s = cfg.to_string();
-        assert!(!s.contains("/v1\""), "base 不带 /v1（Claude Code 自行拼接 /v1/messages）");
+        assert!(
+            !s.contains("/v1\""),
+            "base 不带 /v1（Claude Code 自行拼接 /v1/messages）"
+        );
     }
 
     #[test]
@@ -495,7 +539,11 @@ mod tests {
     #[test]
     fn codex_config_toml_has_wire_api_and_base_v1() {
         let cfg = codex_settings_config(8899, "hy4", "", false);
-        assert_eq!(cfg["auth"]["OPENAI_API_KEY"], serde_json::json!("aiwork-local"), "空 Key 用占位");
+        assert_eq!(
+            cfg["auth"]["OPENAI_API_KEY"],
+            serde_json::json!("aiwork-local"),
+            "空 Key 用占位"
+        );
         let toml = cfg["config"].as_str().unwrap();
         assert!(toml.contains("base_url = \"http://127.0.0.1:8899/v1\""));
         assert!(toml.contains("wire_api = \"responses\""));
@@ -511,10 +559,16 @@ mod tests {
         let cfg = codex_settings_config(8899, "hy4", "", true);
         let toml = cfg["config"].as_str().unwrap();
         // 两侧 DB 条目 id 不同，但 TOML 内 provider id 统一固定为 CC Switch 常量 custom
-        assert!(toml.contains("model_provider = \"custom\""), "WB 侧同样使用固定 id custom");
+        assert!(
+            toml.contains("model_provider = \"custom\""),
+            "WB 侧同样使用固定 id custom"
+        );
         assert!(toml.contains("[model_providers.custom]"));
         assert!(toml.contains("WorkBuddy 网关"), "WB 侧以 name 区分");
-        assert!(!toml.contains("aiwork"), "TOML 内不得残留 aiwork provider id");
+        assert!(
+            !toml.contains("aiwork"),
+            "TOML 内不得残留 aiwork provider id"
+        );
     }
 
     #[test]

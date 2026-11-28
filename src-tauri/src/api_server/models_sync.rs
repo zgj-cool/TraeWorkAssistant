@@ -99,7 +99,10 @@ pub fn default_models() -> Vec<ModelOption> {
 /// 部分模型仅在 solo_agent 下可用，其余走 Trae Work 模式的默认 function
 pub fn function_for_model(model_lower: &str) -> &'static str {
     match model_lower {
-        "doubao-seed-code" | "glm-5.3-flash" | "qwen3.8-flash" | "deepseek-v4.1-flash"
+        "doubao-seed-code"
+        | "glm-5.3-flash"
+        | "qwen3.8-flash"
+        | "deepseek-v4.1-flash"
         | "kimi-k2.8-preview" => "solo_agent",
         _ => super::FUNCTION,
     }
@@ -138,9 +141,7 @@ fn backfill_functions(mut list: Vec<ModelOption>) -> (Vec<ModelOption>, bool) {
 /// 替代原 mtime 解析缓存；旧根路径兼容迁移由启动迁移器完成）。
 pub fn load_models(data_dir: &Path) -> Vec<ModelOption> {
     // 热路径缓存（批次 A）：resolve_target / 目录聚合每请求读取
-    super::config_cache::get_or_load(data_dir, "api_models", || {
-        load_models_uncached(data_dir)
-    })
+    super::config_cache::get_or_load(data_dir, "api_models", || load_models_uncached(data_dir))
 }
 
 fn load_models_uncached(data_dir: &Path) -> Vec<ModelOption> {
@@ -291,7 +292,10 @@ pub fn fetch_official(data_dir: &Path, accounts: AccountsFile) -> Result<Vec<Mod
         // 报错，2026-09-19 消融探针实证：剥前缀后同请求 200）。对齐 pool.rs 入池
         // 时的 strip_prefix 行为。
         let jwt_raw = account.jwt.trim();
-        let jwt_clean = jwt_raw.strip_prefix("Cloud-IDE-JWT ").unwrap_or(jwt_raw).trim();
+        let jwt_clean = jwt_raw
+            .strip_prefix("Cloud-IDE-JWT ")
+            .unwrap_or(jwt_raw)
+            .trim();
         let resp = agent
             .post("https://api5-normal.mchost.guru/api/ide/v1/batch_get_detail_param")
             .set("Content-Type", "application/json")
@@ -334,7 +338,10 @@ pub fn fetch_official(data_dir: &Path, accounts: AccountsFile) -> Result<Vec<Mod
             Err(ureq::Error::Status(code, r)) => {
                 // 401 等：换下一个账号重试
                 let detail = into_string(r).unwrap_or_default();
-                last_err = format!("HTTP {code}: {}", detail.chars().take(160).collect::<String>());
+                last_err = format!(
+                    "HTTP {code}: {}",
+                    detail.chars().take(160).collect::<String>()
+                );
             }
             Err(e) => last_err = format!("请求失败: {e}"),
         }
@@ -365,29 +372,33 @@ pub fn fetch_official(data_dir: &Path, accounts: AccountsFile) -> Result<Vec<Mod
 }
 
 fn into_string(r: ureq::Response) -> Result<String, String> {
-    r.into_string()
-        .map_err(|e| format!("读取响应失败: {e}"))
+    r.into_string().map_err(|e| format!("读取响应失败: {e}"))
 }
 
 /// 宽容取值：候选键逐个探测（数值），任一命中即返回（L2 字段名待抓包确认 §3.2）
 fn dig_f64(v: &Value, keys: &[&str]) -> Option<f64> {
     keys.iter().find_map(|k| {
-        v.get(*k)
-            .and_then(|x| x.as_f64())
-            .or_else(|| v.get(*k).and_then(|x| x.as_str()).and_then(|s| s.parse().ok()))
+        v.get(*k).and_then(|x| x.as_f64()).or_else(|| {
+            v.get(*k)
+                .and_then(|x| x.as_str())
+                .and_then(|s| s.parse().ok())
+        })
     })
 }
 
 fn dig_u64(v: &Value, keys: &[&str]) -> Option<u64> {
     keys.iter().find_map(|k| {
-        v.get(*k)
-            .and_then(|x| x.as_u64())
-            .or_else(|| v.get(*k).and_then(|x| x.as_str()).and_then(|s| s.parse().ok()))
+        v.get(*k).and_then(|x| x.as_u64()).or_else(|| {
+            v.get(*k)
+                .and_then(|x| x.as_str())
+                .and_then(|s| s.parse().ok())
+        })
     })
 }
 
 fn dig_bool(v: &Value, keys: &[&str]) -> Option<bool> {
-    keys.iter().find_map(|k| v.get(*k).and_then(|x| x.as_bool()))
+    keys.iter()
+        .find_map(|k| v.get(*k).and_then(|x| x.as_bool()))
 }
 
 fn dig_strs(v: &Value, keys: &[&str]) -> Vec<String> {
@@ -426,7 +437,13 @@ fn effort_rank(e: &str) -> usize {
 /// 返回 (rate, context_length=dev, context_length_max=max, efforts, supports_image)
 fn extract_meta(
     ci: &Value,
-) -> (Option<f64>, Option<u64>, Option<u64>, Vec<String>, Option<bool>) {
+) -> (
+    Option<f64>,
+    Option<u64>,
+    Option<u64>,
+    Vec<String>,
+    Option<bool>,
+) {
     let contact: Value = ci
         .get("display_contact_config")
         .and_then(|v| v.as_str())
@@ -441,7 +458,12 @@ fn extract_meta(
     let context_length_max = ctx.and_then(|c| dig_u64(c, &["max"]));
     let mut efforts = dig_strs(
         ci,
-        &["efforts", "supported_efforts", "supportedEfforts", "thinking_modes"],
+        &[
+            "efforts",
+            "supported_efforts",
+            "supportedEfforts",
+            "thinking_modes",
+        ],
     )
     .into_iter()
     .map(|e| e.to_lowercase())
@@ -479,7 +501,8 @@ const CONTEXT_MAX_MIN: u64 = 250_000;
 /// 即上游 llm_utils_chat 接受的请求值）——官方新上架模型路由免改代码的数据来源；
 /// 带 __dev 内部名的条目视为「可调用实证」，替换分支以提供最终胜出条目的视图为准
 fn parse_official(text: &str) -> Result<Vec<ModelOption>, String> {
-    let root: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("解析失败: {e}"))?;
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("解析失败: {e}"))?;
     let fcs = root
         .get("function_configs")
         .and_then(|v| v.as_array())
@@ -503,7 +526,11 @@ fn parse_official(text: &str) -> Result<Vec<ModelOption>, String> {
         };
         let fname = fc.get("function").and_then(|f| f.as_str()).unwrap_or("");
         for ci in items {
-            let id = ci.get("config_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let id = ci
+                .get("config_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if id.is_empty() || is_internal(id) {
                 continue;
             }
@@ -520,7 +547,11 @@ fn parse_official(text: &str) -> Result<Vec<ModelOption>, String> {
             {
                 continue;
             }
-            if ci.get("is_invisible_to_user").and_then(|v| v.as_bool()).unwrap_or(false) {
+            if ci
+                .get("is_invisible_to_user")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
                 continue;
             }
             if ci.get("config_switch").and_then(|v| v.as_bool()) == Some(false) {
@@ -610,7 +641,10 @@ mod tests {
         assert_eq!(function_for_model("deepseek-v4.1-flash"), "solo_agent");
         assert_eq!(function_for_model("kimi-k2.8-preview"), "solo_agent");
         assert_eq!(function_for_model("glm-5.2"), super::super::FUNCTION);
-        assert_eq!(function_for_model("deepseek-v4-flash"), super::super::FUNCTION);
+        assert_eq!(
+            function_for_model("deepseek-v4-flash"),
+            super::super::FUNCTION
+        );
     }
 
     /// 查表优先：表内 function 非空则直接采用（官方新上架免改代码），
@@ -640,20 +674,35 @@ mod tests {
                 function: String::new(),
             },
         ];
-        assert_eq!(function_for_model_in(&list, "brand-new-model"), "solo_agent");
+        assert_eq!(
+            function_for_model_in(&list, "brand-new-model"),
+            "solo_agent"
+        );
         // id 大小写不敏感：表内 id 官方原样（如 Doubao-Seed-Code）也按小写命中
         assert_eq!(
             function_for_model_in(&list, &"BRAND-NEW-MODEL".to_lowercase()),
             "solo_agent"
         );
         // 视图为空 → 硬编码
-        assert_eq!(function_for_model_in(&list, "deepseek-v4.1-flash"), "solo_agent");
+        assert_eq!(
+            function_for_model_in(&list, "deepseek-v4.1-flash"),
+            "solo_agent"
+        );
         // 表外已知模型 → 硬编码；表外未知模型 → 默认 function
         assert_eq!(function_for_model_in(&list, "glm-5.3-flash"), "solo_agent");
-        assert_eq!(function_for_model_in(&list, "glm-5.2"), super::super::FUNCTION);
-        assert_eq!(function_for_model_in(&list, "totally-unknown"), super::super::FUNCTION);
+        assert_eq!(
+            function_for_model_in(&list, "glm-5.2"),
+            super::super::FUNCTION
+        );
+        assert_eq!(
+            function_for_model_in(&list, "totally-unknown"),
+            super::super::FUNCTION
+        );
         // 空表 → 全部硬编码回退
-        assert_eq!(function_for_model_in(&[], "brand-new-model"), super::super::FUNCTION);
+        assert_eq!(
+            function_for_model_in(&[], "brand-new-model"),
+            super::super::FUNCTION
+        );
     }
 
     /// 历史数据兼容：无 function 的存量条目按硬编码实测映射回填（与旧路由
@@ -741,7 +790,9 @@ mod tests {
         // summary 被过滤；glm-5.3 去重取 solo_agent 主语境 __dev 版本展示名；
         // 隐藏的 glm-5.2 不出现
         assert_eq!(
-            list.iter().map(|m| (m.id.as_str(), m.label.as_str())).collect::<Vec<_>>(),
+            list.iter()
+                .map(|m| (m.id.as_str(), m.label.as_str()))
+                .collect::<Vec<_>>(),
             vec![("glm-5.3", "GLM-5.3"), ("qwen-3.7-plus", "Qwen3.7-Plus")]
         );
         // 来源视图落库：solo_agent 优先级最高（code_reviewer 视图同模型被跳过）
@@ -798,7 +849,11 @@ mod tests {
         // plain V4-Flash(200k)/Seed-2.0-Code(184k) 全部剔除
         assert_eq!(
             list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            vec!["glm-5.2", "DeepSeek-V4-Flash-Official", "Doubao-Seed-2.1-Turbo"]
+            vec![
+                "glm-5.2",
+                "DeepSeek-V4-Flash-Official",
+                "Doubao-Seed-2.1-Turbo"
+            ]
         );
     }
 
@@ -859,9 +914,36 @@ mod tests {
     #[test]
     fn normalize_order_inserts_builtins_and_sorts() {
         let fetched = vec![
-            ModelOption { id: "brand-new-model".into(), label: "Brand New".into(), rate: None, context_length: None, context_length_max: None, efforts: Vec::new(), supports_image: None, function: String::new() },
-            ModelOption { id: "glm-5.3".into(), label: "GLM-5.3".into(), rate: None, context_length: None, context_length_max: None, efforts: Vec::new(), supports_image: None, function: String::new() },
-            ModelOption { id: "qwen3.8-max".into(), label: "Qwen3.8-Max".into(), rate: None, context_length: None, context_length_max: None, efforts: Vec::new(), supports_image: None, function: String::new() },
+            ModelOption {
+                id: "brand-new-model".into(),
+                label: "Brand New".into(),
+                rate: None,
+                context_length: None,
+                context_length_max: None,
+                efforts: Vec::new(),
+                supports_image: None,
+                function: String::new(),
+            },
+            ModelOption {
+                id: "glm-5.3".into(),
+                label: "GLM-5.3".into(),
+                rate: None,
+                context_length: None,
+                context_length_max: None,
+                efforts: Vec::new(),
+                supports_image: None,
+                function: String::new(),
+            },
+            ModelOption {
+                id: "qwen3.8-max".into(),
+                label: "Qwen3.8-Max".into(),
+                rate: None,
+                context_length: None,
+                context_length_max: None,
+                efforts: Vec::new(),
+                supports_image: None,
+                function: String::new(),
+            },
         ];
         let list = normalize_order(fetched);
         let ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();

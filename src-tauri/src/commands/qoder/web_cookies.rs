@@ -122,7 +122,9 @@ mod win {
         let url = url.to_string();
         window
             .with_webview(move |pw| unsafe {
-                let Some(manager) = cookie_manager(&pw) else { return };
+                let Some(manager) = cookie_manager(&pw) else {
+                    return;
+                };
                 let handler = GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
                     let mut out: Vec<CookieRec> = Vec::new();
                     if hr.is_ok() {
@@ -165,7 +167,9 @@ mod win {
         let cookies: Vec<CookieRec> = cookies.to_vec();
         window
             .with_webview(move |pw| unsafe {
-                let Some(manager) = cookie_manager(&pw) else { return };
+                let Some(manager) = cookie_manager(&pw) else {
+                    return;
+                };
                 for c in &cookies {
                     let Ok(cookie) = manager.CreateCookie(
                         &HSTRING::from(c.name.as_str()),

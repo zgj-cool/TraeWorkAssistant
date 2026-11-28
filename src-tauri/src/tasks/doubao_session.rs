@@ -49,8 +49,8 @@ fn dpapi_unprotect(_data: &[u8]) -> Result<Vec<u8>, String> {
 fn load_aes_key(user_data: &Path) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
     let ls_path = user_data.join("Local State");
-    let raw = std::fs::read_to_string(&ls_path)
-        .map_err(|e| format!("Local State 读取失败: {e}"))?;
+    let raw =
+        std::fs::read_to_string(&ls_path).map_err(|e| format!("Local State 读取失败: {e}"))?;
     let ls: Value = serde_json::from_str(&raw).map_err(|e| format!("Local State 解析失败: {e}"))?;
     let enc_key = ls
         .get("os_crypt")
@@ -89,7 +89,11 @@ pub(crate) fn chromium_profiles(user_data: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(user_data) else {
         return vec![];
     };
-    let mut out: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| is_profile_dir(p)).collect();
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_profile_dir(p))
+        .collect();
     out.sort();
     out
 }
@@ -159,33 +163,29 @@ fn read_profile_target_cookies(prof: &Path, key: &[u8]) -> HashMap<String, Strin
     let Ok((tmp_db, td)) = copy_cookies_db(prof) else {
         return out;
     };
-    let opened = rusqlite::Connection::open_with_flags(
-        &tmp_db,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .and_then(|conn| {
-        let mut stmt =
-            conn.prepare("SELECT name, encrypted_value FROM cookies WHERE host_key LIKE '%doubao.com'")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
-            ))
-        })?;
-        let mut out = HashMap::new();
-        for r in rows.flatten() {
-            let (name, enc) = r;
-            if !TARGET_COOKIES.contains(&name.as_str()) {
-                continue;
-            }
-            if let Some(val) = decrypt_cookie_blob(&enc, key) {
-                if !val.is_empty() {
-                    out.insert(name, val);
+    let opened =
+        rusqlite::Connection::open_with_flags(&tmp_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT name, encrypted_value FROM cookies WHERE host_key LIKE '%doubao.com'",
+                )?;
+                let rows = stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })?;
+                let mut out = HashMap::new();
+                for r in rows.flatten() {
+                    let (name, enc) = r;
+                    if !TARGET_COOKIES.contains(&name.as_str()) {
+                        continue;
+                    }
+                    if let Some(val) = decrypt_cookie_blob(&enc, key) {
+                        if !val.is_empty() {
+                            out.insert(name, val);
+                        }
+                    }
                 }
-            }
-        }
-        Ok(out)
-    });
+                Ok(out)
+            });
     let _ = std::fs::remove_dir_all(&td);
     out.extend(opened.unwrap_or_default());
     out
@@ -291,7 +291,10 @@ fn api_probe(agent: &ureq::Agent, sid: &str, url: &str) -> (String, String) {
                     "expired".into(),
                     "code=710012001（登录态失效，会话已被服务端吊销或过期）".into(),
                 ),
-                Some(c) => ("unknown".into(), format!("code={c}（业务拒绝，无法判定会话状态）")),
+                Some(c) => (
+                    "unknown".into(),
+                    format!("code={c}（业务拒绝，无法判定会话状态）"),
+                ),
             }
         }
         Err(ureq::Error::Status(code, r)) => {
@@ -301,7 +304,10 @@ fn api_probe(agent: &ureq::Agent, sid: &str, url: &str) -> (String, String) {
             } else if code == 401 {
                 ("expired".into(), "HTTP 401".into())
             } else {
-                ("error".into(), format!("HTTP {code} {}", truncate(&loc, 80)))
+                (
+                    "error".into(),
+                    format!("HTTP {code} {}", truncate(&loc, 80)),
+                )
             }
         }
         Err(e) => ("error".into(), truncate(&e.to_string(), 160)),
@@ -313,7 +319,11 @@ fn truncate(s: &str, n: usize) -> String {
 }
 
 /// 携带 cookie GET 保活端点。返回 (status, new_cookies, detail)，status ∈ ok|expired|error
-fn renew_probe(agent: &ureq::Agent, sid: &str, url: &str) -> (String, HashMap<String, String>, String) {
+fn renew_probe(
+    agent: &ureq::Agent,
+    sid: &str,
+    url: &str,
+) -> (String, HashMap<String, String>, String) {
     let resp = agent
         .get(url)
         .set("Cookie", &auth_headers(sid))
@@ -341,14 +351,26 @@ fn renew_probe(agent: &ureq::Agent, sid: &str, url: &str) -> (String, HashMap<St
         Err(ureq::Error::Status(code, r)) => {
             let loc = r.header("Location").unwrap_or("").to_string();
             if (301..=308).contains(&code) && loc.to_lowercase().contains("passport") {
-                ("expired".into(), HashMap::new(), format!("302 → {}", truncate(&loc, 120)))
+                (
+                    "expired".into(),
+                    HashMap::new(),
+                    format!("302 → {}", truncate(&loc, 120)),
+                )
             } else if code == 401 {
                 ("expired".into(), HashMap::new(), "HTTP 401".into())
             } else {
-                ("error".into(), HashMap::new(), format!("HTTP {code} {}", truncate(&loc, 80)))
+                (
+                    "error".into(),
+                    HashMap::new(),
+                    format!("HTTP {code} {}", truncate(&loc, 80)),
+                )
             }
         }
-        Err(e) => ("error".into(), HashMap::new(), truncate(&e.to_string(), 160)),
+        Err(e) => (
+            "error".into(),
+            HashMap::new(),
+            truncate(&e.to_string(), 160),
+        ),
     }
 }
 
@@ -380,7 +402,14 @@ fn parse_sid_guard(value: &str) -> Option<String> {
 /// 返回 {status: ok|expired|unknown, detail, source}（JSON 契约对齐 python stdout 单行）
 pub fn probe_slot_session(user_data: &Path, uid: &str, url: &str) -> Value {
     let agent = probe_agent();
-    let sid = if uid.is_empty() { String::new() } else { read_multi_sids(user_data).get(uid).cloned().unwrap_or_default() };
+    let sid = if uid.is_empty() {
+        String::new()
+    } else {
+        read_multi_sids(user_data)
+            .get(uid)
+            .cloned()
+            .unwrap_or_default()
+    };
     let mut source = "local_state_multi_sids";
     let mut sid = sid;
     if sid.is_empty() {
@@ -419,19 +448,27 @@ fn sync_cookie_state(state: &AppState, logs: &mut Vec<String>) -> Value {
         #[cfg(windows)]
         let res = read_doubao_cookies(ud).map(|c| {
             let ascii_n = c.values().filter(|v| v.is_ascii()).count();
-            (c.len(), Some(ascii_n), c.keys().cloned().collect::<Vec<_>>())
+            (
+                c.len(),
+                Some(ascii_n),
+                c.keys().cloned().collect::<Vec<_>>(),
+            )
         });
         #[cfg(not(windows))]
-        let res: Result<(usize, Option<usize>, Vec<String>), String> =
-            Err("仅支持 Windows".into());
+        let res: Result<(usize, Option<usize>, Vec<String>), String> = Err("仅支持 Windows".into());
         match res {
             Err(e) => {
                 logs.push(format!("{label} 解密失败：{e}"));
-                sources.push(json!({"source": label, "decryptable": false, "detail": truncate(&e, 120)}));
+                sources.push(
+                    json!({"source": label, "decryptable": false, "detail": truncate(&e, 120)}),
+                );
             }
             Ok((0, _, _)) => {
-                logs.push(format!("{label} 未解出目标 cookie（豆包可能未登录或布局变化）"));
-                sources.push(json!({"source": label, "decryptable": false, "detail": "no cookies"}));
+                logs.push(format!(
+                    "{label} 未解出目标 cookie（豆包可能未登录或布局变化）"
+                ));
+                sources
+                    .push(json!({"source": label, "decryptable": false, "detail": "no cookies"}));
             }
             Ok((n, ascii_n, keys)) => {
                 let ascii_n = ascii_n.unwrap_or(0);
@@ -455,7 +492,9 @@ fn sync_cookie_state(state: &AppState, logs: &mut Vec<String>) -> Value {
             .map(|it| {
                 it.flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()) != Some("last"))
+                    .filter(|p| {
+                        p.is_dir() && p.file_name().and_then(|n| n.to_str()) != Some("last")
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -496,7 +535,11 @@ fn run_renewal(state: &AppState, renew_url: &str, probe_url: &str) -> Value {
     let (mut ok_n, mut expired_n, mut error_n, mut skipped_n) = (0usize, 0usize, 0usize, 0usize);
 
     for mut acc in accounts {
-        let uid = acc.get("user_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let uid = acc
+            .get("user_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let sid = acc
             .get("session_id")
             .and_then(Value::as_str)
@@ -507,7 +550,7 @@ fn run_renewal(state: &AppState, renew_url: &str, probe_url: &str) -> Value {
             continue; // 无凭据账号无变更，不参与回写（最新池中保持原样）
         }
         let acc_before = acc.clone(); // 供回写段 diff：只合并本轮真正变更的字段
-        // ① 权威判定：已登录 JSON 端点（code=0 有效 / 710012001 失效）
+                                      // ① 权威判定：已登录 JSON 端点（code=0 有效 / 710012001 失效）
         let (first_status, first_detail) = api_probe(&agent, &sid, probe_url);
         let (status, detail, new_cookies) = match first_status.as_str() {
             "ok" => {
@@ -573,7 +616,10 @@ fn run_renewal(state: &AppState, renew_url: &str, probe_url: &str) -> Value {
     // 两阶段短临界区：持锁重读最新池按 uid 合并 diff——巡检窗口内新入池账号保留、
     // 被删账号不复活；字段级合并避免覆盖并发方的其他字段更新
     if !changes.is_empty() {
-        let _guard = state.doubao_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .doubao_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut latest: Value =
             serde_json::to_value(crate::commands::doubao::load_pool(state)).unwrap_or(json!({}));
         if !latest.is_object() {
@@ -678,7 +724,10 @@ mod tests {
     use super::*;
 
     fn temp_state(tag: &str) -> AppState {
-        let dir = std::env::temp_dir().join(format!("aiwork_doubao_renew_test_{tag}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "aiwork_doubao_renew_test_{tag}_{}",
+            std::process::id()
+        ));
         let _ = std::fs::create_dir_all(dir.join("data"));
         AppState {
             data_dir: dir,
@@ -698,16 +747,24 @@ mod tests {
         let state = temp_state("fields");
         // SQLite 化（P3）：种子走 doubao_accounts 表
         let seed: crate::commands::doubao::DoubaoAccountPool = serde_json::from_value(json!({
-            "accounts":[
-                {"user_id":"1001","name":"甲","session_id":"sid-AAA","ttwid":"tw1","sid_guard":"g1"},
-                {"user_id":"1002","name":"乙","session_id":"sid-BBB"},
-                {"user_id":"1003","name":"丙（无凭据）"}
-            ]}))
+        "accounts":[
+            {"user_id":"1001","name":"甲","session_id":"sid-AAA","ttwid":"tw1","sid_guard":"g1"},
+            {"user_id":"1002","name":"乙","session_id":"sid-BBB"},
+            {"user_id":"1003","name":"丙（无凭据）"}
+        ]}))
         .unwrap();
         crate::commands::doubao::save_pool(&state, &seed).unwrap();
         // 双端点均不可达 → 带凭据账号确定性走 error（不依赖真实网络，离线可复现）
-        let summary = run_renewal(&state, "http://127.0.0.1:1/renew", "http://127.0.0.1:1/probe");
-        assert_eq!(summary["error"].as_u64(), Some(2), "两个带 sid 账号应走 error");
+        let summary = run_renewal(
+            &state,
+            "http://127.0.0.1:1/renew",
+            "http://127.0.0.1:1/probe",
+        );
+        assert_eq!(
+            summary["error"].as_u64(),
+            Some(2),
+            "两个带 sid 账号应走 error"
+        );
         assert_eq!(summary["skipped"].as_u64(), Some(1));
 
         let pool: Value = serde_json::to_value(crate::commands::doubao::load_pool(&state)).unwrap();
@@ -746,7 +803,10 @@ mod tests {
                 ],
             ),
             // 1002：巡检期间被删除 → 不得复活
-            ("1002".to_string(), vec![("expired".to_string(), json!(true))]),
+            (
+                "1002".to_string(),
+                vec![("expired".to_string(), json!(true))],
+            ),
         ];
         let merged = merge_diffs_into_pool(&mut latest, &changes);
         assert_eq!(merged, 1, "被删账号不参与合并，merged 只计仍存在账号");

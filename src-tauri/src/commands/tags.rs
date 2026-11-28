@@ -63,7 +63,14 @@ pub fn tags_list(state: State<AppState>) -> Vec<TagView> {
         .map(|t| {
             let uids = uid_by_tag.remove(&t.id).unwrap_or_default();
             let count = uids.len();
-            TagView { id: t.id, name: t.name, color: t.color, order: t.order, count, uids }
+            TagView {
+                id: t.id,
+                name: t.name,
+                color: t.color,
+                order: t.order,
+                count,
+                uids,
+            }
         })
         .collect()
 }
@@ -117,7 +124,9 @@ fn heal_orphan_bindings(state: &AppState, store: &crate::store::Store, bound_uid
     }
     let orphans: Vec<String> = bound_uids
         .into_iter()
-        .filter(|u| !trae.contains(u) && !wb.contains(u) && !qoder.contains(u) && !buddy_ai.contains(u))
+        .filter(|u| {
+            !trae.contains(u) && !wb.contains(u) && !qoder.contains(u) && !buddy_ai.contains(u)
+        })
         .collect();
     if orphans.is_empty() {
         return;
@@ -148,13 +157,25 @@ fn create_inner(state: &AppState, name: String, color: String) -> Result<String,
     // 「load→改→save」须整体互斥——仅靠 docs::tags_save 内部锁只串行化写库，
     // 两并发创建均在锁外 load 同一旧快照、后写覆盖先写丢新标签（与 B1 修的
     // groups 丢写完全同构）
-    let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut defs = defs_load(state);
     let name = validate_name(&defs, &name, None)?;
     let rand = uuid::Uuid::new_v4().simple().to_string();
-    let id = format!("tag_{}{}", chrono::Local::now().timestamp_millis(), &rand[..4]);
+    let id = format!(
+        "tag_{}{}",
+        chrono::Local::now().timestamp_millis(),
+        &rand[..4]
+    );
     let order = (defs.len() as i32) + 1;
-    defs.push(Tag { id: id.clone(), name, color, order });
+    defs.push(Tag {
+        id: id.clone(),
+        name,
+        color,
+        order,
+    });
     defs_save(state, &defs)?;
     Ok(id)
 }
@@ -172,7 +193,10 @@ fn update_inner(
     order: Option<i32>,
 ) -> Result<(), String> {
     // 持 group_defs_lock：RMW 整体互斥（同 create_inner）
-    let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut defs = defs_load(state);
     let new_name = match name.as_deref() {
         Some(n) => Some(validate_name(&defs, n, Some(&id))?),
@@ -216,7 +240,10 @@ fn delete_inner(
     // 并发 set 在「绑定已清、定义未删」窗口通过校验写回已删标签 → 幽灵绑定复活。
     // 锁序 group_defs_lock → org_defs_lock（docs 层内部锁），单向无死锁
     {
-        let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .group_defs_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // ① 清绑定
         crate::store::docs::account_tags_remove_tag(&store, id)?;
         // ② 删定义
@@ -287,12 +314,19 @@ pub fn tags_delete(
 /// 校验 tag_id 存在；uid 跨池全局唯一（Trae 数字 / wb- / qd- 前缀）。
 /// uid 存在性由调用方负责（前端仅从各池账号列表取值）；账号删除路径经
 /// account_tags_remove_account 清理绑定，不会产生孤儿行。
-pub(crate) fn account_tags_set_inner(state: &AppState, uid: &str, tag_ids: &[String]) -> Result<(), String> {
+pub(crate) fn account_tags_set_inner(
+    state: &AppState,
+    uid: &str,
+    tag_ids: &[String],
+) -> Result<(), String> {
     let store = crate::store::db(&state.data_dir);
     // tag_id 必须存在（防幽灵标签）。校验与写入纳入同一 group_defs_lock 临界区：
     // 锁外校验存在 TOCTOU——校验后、写入前标签可被并发删除（delete_inner 同锁
     // 清绑定），写入即复活幽灵绑定
-    let _guard = state.group_defs_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .group_defs_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let defs = defs_load(state);
     for t in tag_ids {
         if !defs.iter().any(|d| &d.id == t) {
@@ -382,7 +416,10 @@ mod tests {
         let (dir, state) = tmp_state("crud");
         let t1 = create_inner(&state, "高积分".into(), "#0f0".into()).unwrap();
         assert!(t1.starts_with("tag_"));
-        assert!(create_inner(&state, "高积分".into(), "#f00".into()).is_err(), "重名拒绝");
+        assert!(
+            create_inner(&state, "高积分".into(), "#f00".into()).is_err(),
+            "重名拒绝"
+        );
         update_inner(&state, t1.clone(), Some("优质".into()), None, None).unwrap();
 
         // 绑定：跨池 uid（Trae 数字 + wb- + qd-）
@@ -405,7 +442,10 @@ mod tests {
         account_tags_set_inner(&state, "wb-abc", &[t1.clone()]).unwrap();
         delete_inner(&state, &runtime, &t1).unwrap();
         let map = crate::store::docs::account_tags_map(&crate::store::db(&state.data_dir));
-        assert!(map.get("wb-abc").map(|v| v.is_empty()).unwrap_or(true), "绑定应被清理");
+        assert!(
+            map.get("wb-abc").map(|v| v.is_empty()).unwrap_or(true),
+            "绑定应被清理"
+        );
         assert!(defs_load(&state).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

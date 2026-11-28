@@ -204,7 +204,9 @@ impl Session {
 #[cfg(test)]
 pub(crate) fn test_io_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner())
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 // ── 进度通道 ────────────────────────────────────────────────────────────────
@@ -253,7 +255,11 @@ fn step_line(stage: &str, status: StepStatus, message: &str) -> String {
 /// PS 358 显式 New-Item，OpenOptions create 不建父目录，缺失时日志会静默丢失）
 fn append_switcher_log(log_file: &Path, stage: &str, message: &str) {
     let _ = std::fs::create_dir_all(log_file.parent().unwrap_or_else(|| Path::new(".")));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_file) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_file)
+    {
         use std::io::Write as _;
         let _ = writeln!(f, "[{}] [{}] {}", fs_utils::now_ts(), stage, message);
     }
@@ -275,7 +281,11 @@ impl TauriSink {
     /// event: "switch-progress" / "save-login-progress" / "profile-progress" /
     /// "device-reset-progress" / "keepalive-progress"
     pub fn new(app: &AppHandle, event: &'static str, data_dir: &Path) -> TauriSink {
-        TauriSink { app: app.clone(), event, log_file: log_file_of(data_dir) }
+        TauriSink {
+            app: app.clone(),
+            event,
+            log_file: log_file_of(data_dir),
+        }
     }
 }
 
@@ -287,7 +297,10 @@ impl ProgressSink for TauriSink {
             append_switcher_log(
                 &self.log_file,
                 "emit-error",
-                &format!("事件 {} 发送失败（前端可能收不到进度/结束信号）: {e}", self.event),
+                &format!(
+                    "事件 {} 发送失败（前端可能收不到进度/结束信号）: {e}",
+                    self.event
+                ),
             );
         }
         append_switcher_log(&self.log_file, stage, message);
@@ -301,7 +314,9 @@ pub struct CliSink {
 
 impl CliSink {
     pub fn new(data_dir: &Path) -> CliSink {
-        CliSink { log_file: log_file_of(data_dir) }
+        CliSink {
+            log_file: log_file_of(data_dir),
+        }
     }
 }
 
@@ -373,7 +388,11 @@ enum CurrentWriteback {
     SkipMismatch,
 }
 
-fn classify_current_writeback(probed_uid: &str, not_logged_in: bool, cur: &str) -> CurrentWriteback {
+fn classify_current_writeback(
+    probed_uid: &str,
+    not_logged_in: bool,
+    cur: &str,
+) -> CurrentWriteback {
     if not_logged_in {
         return CurrentWriteback::SkipNotLoggedIn;
     }
@@ -390,12 +409,7 @@ fn classify_current_writeback(probed_uid: &str, not_logged_in: bool, cur: &str) 
 pub fn get_current_account(sess: &Session) -> Option<String> {
     std::fs::read_to_string(sess.prof.current_account_file())
         .ok()
-        .map(|s| {
-            s.trim()
-                .trim_start_matches('\u{feff}')
-                .trim()
-                .to_string()
-        })
+        .map(|s| s.trim().trim_start_matches('\u{feff}').trim().to_string())
         .filter(|s| !s.is_empty())
 }
 
@@ -411,7 +425,13 @@ pub fn set_current_account(sess: &Session, uid: &str) {
     // 「标记 vs 证据谁更新」（见 trae_apps::current_cloud_uid_hybrid）。
     // 新增文件不改动既有 current_account.txt 格式，快照/标记零迁移红线不破。
     let meta = dir.join("current_account.meta.json");
-    let _ = std::fs::write(&meta, format!("{{\"switchedAtMs\":{}}}", chrono::Utc::now().timestamp_millis()));
+    let _ = std::fs::write(
+        &meta,
+        format!(
+            "{{\"switchedAtMs\":{}}}",
+            chrono::Utc::now().timestamp_millis()
+        ),
+    );
 }
 
 // ── 终态行构造 ──────────────────────────────────────────────────────────────
@@ -626,7 +646,10 @@ fn restore_profile(sess: &mut Session, slot: &str, sink: &dyn ProgressSink) -> R
 
 /// icube 布局的 state.vscdb 路径（F-68 合并目标）
 fn icube_vscdb_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("User").join("globalStorage").join("state.vscdb")
+    data_dir
+        .join("User")
+        .join("globalStorage")
+        .join("state.vscdb")
 }
 
 // ── Action 编排 ─────────────────────────────────────────────────────────────
@@ -691,7 +714,12 @@ pub fn run_action(args: RunArgs, sink: &dyn ProgressSink) -> Result<String, Stri
 
     // PS 的 init 行 targetApp=$TargetApp（字符串形态），此处对齐为档案字符串
     let r = match args.action {
-        Action::Switch => switch_flow(&mut sess, uid.trim(), args.expected_current_uid.trim(), sink),
+        Action::Switch => switch_flow(
+            &mut sess,
+            uid.trim(),
+            args.expected_current_uid.trim(),
+            sink,
+        ),
         Action::SaveCurrentLogin => {
             proc::stop_app(&mut sess, sink)?;
             // 审查修复（W10）：save/backup 失败 `?` 直接传播会把停在关机状态的
@@ -772,7 +800,11 @@ pub fn run_action(args: RunArgs, sink: &dyn ProgressSink) -> Result<String, Stri
             // 审查修复（L11）：恢复已完成，start_app 失败不应 `?` 整体报错掩盖恢复
             // 成果——对齐 SaveCurrentLogin/BackupCurrent Ok 分支：Warn 提示手动打开
             if let Err(se) = proc::start_app(&mut sess, sink) {
-                sink.step("start", StepStatus::Warn, &format!("客户端重启失败，请手动打开: {se}"));
+                sink.step(
+                    "start",
+                    StepStatus::Warn,
+                    &format!("客户端重启失败，请手动打开: {se}"),
+                );
             }
             done(
                 sink,
@@ -839,7 +871,10 @@ fn post_restore_missing(sess: &Session) -> Vec<String> {
             if sess.last_restored_count <= 0 {
                 m.push("（快照为空或损坏，0 项恢复）".to_string());
             } else {
-                for f in ["User\\globalStorage\\storage.json", "User\\globalStorage\\state.vscdb"] {
+                for f in [
+                    "User\\globalStorage\\storage.json",
+                    "User\\globalStorage\\state.vscdb",
+                ] {
                     if !sess.prof.data_dir.join(f).exists() {
                         m.push(f.to_string());
                     }
@@ -1132,7 +1167,11 @@ fn switch_flow(
         // 审查修复（L11）：回滚已完成，start_app 失败不应 `?` 短路丢失回滚上下文
         //——Warn 后继续原 fatal 收尾（回滚结果不掩盖，失败详情仍然可见）
         if let Err(se) = proc::start_app(sess, sink) {
-            sink.step("start", StepStatus::Warn, &format!("客户端重启失败，请手动打开: {se}"));
+            sink.step(
+                "start",
+                StepStatus::Warn,
+                &format!("客户端重启失败，请手动打开: {se}"),
+            );
         }
         let msg = format!(
             "恢复账号 {uid} 登录态失败，已回滚到切换前状态并重启客户端；请重试或重新「保存当前登录态」: {e}"
@@ -1197,7 +1236,11 @@ fn switch_flow(
         // 审查修复（L11）：回滚已完成，start_app 失败不应 `?` 短路丢失回滚上下文
         //——Warn 后继续原 fatal 收尾（回滚结果不掩盖，失败详情仍然可见）
         if let Err(se) = proc::start_app(sess, sink) {
-            sink.step("start", StepStatus::Warn, &format!("客户端重启失败，请手动打开: {se}"));
+            sink.step(
+                "start",
+                StepStatus::Warn,
+                &format!("客户端重启失败，请手动打开: {se}"),
+            );
         }
         let msg = format!(
             "账号 {uid} 的快照无效（{}），已回滚到切换前状态。请在客户端手动登录账号 {uid}\
@@ -1372,15 +1415,18 @@ mod tests {
     }
     impl MemSink {
         fn new() -> MemSink {
-            MemSink { steps: std::sync::Mutex::new(Vec::new()) }
+            MemSink {
+                steps: std::sync::Mutex::new(Vec::new()),
+            }
         }
     }
     impl ProgressSink for MemSink {
         fn step(&self, stage: &str, status: StepStatus, message: &str) {
-            self.steps
-                .lock()
-                .unwrap()
-                .push((stage.to_string(), status.as_str().to_string(), message.to_string()));
+            self.steps.lock().unwrap().push((
+                stage.to_string(),
+                status.as_str().to_string(),
+                message.to_string(),
+            ));
         }
     }
 
@@ -1408,7 +1454,10 @@ mod tests {
         save_identity_guard(&mut sess, "qd-x", &MemSink::new()).unwrap();
         assert_eq!(sess.detected_live_uid.as_deref(), Some("qd-x"));
         // fail-open：expected_current_uid 为空（RunArgs 未预探测到登录账号）
-        let args2 = RunArgs { expected_current_uid: String::new(), ..args };
+        let args2 = RunArgs {
+            expected_current_uid: String::new(),
+            ..args
+        };
         let mut sess2 = Session::new(&args2);
         let sink = MemSink::new();
         save_identity_guard(&mut sess2, "qd-x", &sink).unwrap();
@@ -1493,7 +1542,10 @@ mod tests {
         let b = Path::new("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\ETC\\HOSTS");
         assert!(path_eq(a, b));
         // 双侧不存在：回退小写字符串比较
-        assert!(path_eq(Path::new("D:\\No\\Such\\File.EXE"), Path::new("d:\\no\\such\\file.exe")));
+        assert!(path_eq(
+            Path::new("D:\\No\\Such\\File.EXE"),
+            Path::new("d:\\no\\such\\file.exe")
+        ));
         assert!(!path_eq(Path::new("D:\\A.txt"), Path::new("D:\\B.txt")));
     }
 
@@ -1502,7 +1554,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sw-mod-test-{}", std::process::id()));
         let prof_dir = dir.join("data").join("profiles_trae");
         std::fs::create_dir_all(&prof_dir).unwrap();
-        std::fs::write(prof_dir.join("current_account.txt"), "\u{feff}4487568582777872").unwrap();
+        std::fs::write(
+            prof_dir.join("current_account.txt"),
+            "\u{feff}4487568582777872",
+        )
+        .unwrap();
         let mut args = RunArgs {
             action: Action::KeepAlive,
             target_app: TargetApp::Trae,
@@ -1515,10 +1571,16 @@ mod tests {
         };
         args.target_app = TargetApp::Trae;
         let sess = Session::new(&args);
-        assert_eq!(get_current_account(&sess).as_deref(), Some("4487568582777872"));
+        assert_eq!(
+            get_current_account(&sess).as_deref(),
+            Some("4487568582777872")
+        );
         // 无 BOM 正常读取
         std::fs::write(prof_dir.join("current_account.txt"), "2117003799429594").unwrap();
-        assert_eq!(get_current_account(&sess).as_deref(), Some("2117003799429594"));
+        assert_eq!(
+            get_current_account(&sess).as_deref(),
+            Some("2117003799429594")
+        );
         // 空文件 → None
         std::fs::write(prof_dir.join("current_account.txt"), "").unwrap();
         assert_eq!(get_current_account(&sess), None);
@@ -1546,7 +1608,10 @@ mod tests {
         );
         assert!(r.is_err());
         let steps = sink.steps.lock().unwrap();
-        assert_eq!(steps[0], ("init".into(), "error".into(), "缺少 -UserId 参数".into()));
+        assert_eq!(
+            steps[0],
+            ("init".into(), "error".into(), "缺少 -UserId 参数".into())
+        );
         assert_eq!(r.as_ref().unwrap_err(), "缺少 -UserId 参数");
     }
 
@@ -1593,7 +1658,10 @@ mod tests {
     #[test]
     fn parse_未知值返回err且不设traework别名() {
         assert!(matches!(TargetApp::parse("Trae"), Ok(TargetApp::Trae)));
-        assert!(matches!(TargetApp::parse("QoderWork"), Ok(TargetApp::QoderWork)));
+        assert!(matches!(
+            TargetApp::parse("QoderWork"),
+            Ok(TargetApp::QoderWork)
+        ));
         // 合并退役：不允许 "TraeWork" 兼容别名，未知值一律 Err
         assert!(TargetApp::parse("TraeWork").is_err());
         assert!(TargetApp::parse("trae").is_err());
@@ -1750,13 +1818,8 @@ mod tests {
         let boot_uid = bootstrap_snapshot_from_token_store(&sess, BOOT_SLOT, &MemSink::new());
         assert_eq!(boot_uid.as_deref(), Some("real-uuid-1"));
         let meta: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(
-                sess.prof
-                    .profiles_dir
-                    .join(BOOT_SLOT)
-                    .join("meta.json"),
-            )
-            .unwrap(),
+            &std::fs::read_to_string(sess.prof.profiles_dir.join(BOOT_SLOT).join("meta.json"))
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(meta["uid"], "real-uuid-1");

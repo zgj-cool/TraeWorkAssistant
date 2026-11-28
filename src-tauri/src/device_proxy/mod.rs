@@ -3,6 +3,7 @@
 //! 模块：ca 证书签发 / logger 请求日志 / upstream 上游连接 / handler MITM 改写 / ws 桥接。
 //! 本文件：代理生命周期（ProxyServer）+ 主循环（accept → CONNECT 分流 / 明文转发）。
 
+pub mod bypass;
 pub mod ca;
 #[cfg(test)]
 mod e2e;
@@ -11,7 +12,6 @@ pub mod local_capture;
 pub mod logger;
 pub mod upstream;
 pub mod ws;
-pub mod bypass;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -36,7 +36,7 @@ use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 use crate::device_proxy::ca::{ensure_ca, CaAuthority};
-use crate::device_proxy::handler::{serve_mitm, HOP_BY_HOP_REQ, PIN_MIN_FAILS, ProxyCtx};
+use crate::device_proxy::handler::{serve_mitm, ProxyCtx, HOP_BY_HOP_REQ, PIN_MIN_FAILS};
 use crate::device_proxy::logger::{ProxyLog, RequestLogger};
 use crate::device_proxy::upstream::{
     connect_direct, connect_via_upstream, host_matches_domain, UpstreamConnector, UpstreamProxy,
@@ -91,8 +91,9 @@ fn tunnel_breaker_open(host: &str, port: u16) -> bool {
             || now.duration_since(*logged) < TUNNEL_IDLE_EVICT
     });
     let key = format!("{host}:{port}");
-    m.get(&key)
-        .is_some_and(|(f, opened, _)| *f >= TUNNEL_FAIL_THRESHOLD && opened.elapsed() < TUNNEL_COOLDOWN)
+    m.get(&key).is_some_and(|(f, opened, _)| {
+        *f >= TUNNEL_FAIL_THRESHOLD && opened.elapsed() < TUNNEL_COOLDOWN
+    })
 }
 
 /// 记录一次直连建连失败；返回是否应记日志（首次达阈值必记一条，之后每分钟一条）。
@@ -102,8 +103,7 @@ fn tunnel_breaker_fail(host: &str, port: u16) -> bool {
     let mut m = TUNNEL_BREAKER.lock().unwrap_or_else(|e| e.into_inner());
     let e = m.entry(key).or_insert((0, now, now));
     e.0 = e.0.saturating_add(1);
-    let should_log =
-        e.0 == TUNNEL_FAIL_THRESHOLD || now.duration_since(e.2) >= TUNNEL_LOG_THROTTLE;
+    let should_log = e.0 == TUNNEL_FAIL_THRESHOLD || now.duration_since(e.2) >= TUNNEL_LOG_THROTTLE;
     // 冷却起点：首次达阈值，或旧冷却已过期后再次失败（重新进入冷却）
     if e.0 == TUNNEL_FAIL_THRESHOLD || now.duration_since(e.1) >= TUNNEL_COOLDOWN {
         e.1 = now;
@@ -117,7 +117,10 @@ fn tunnel_breaker_fail(host: &str, port: u16) -> bool {
 /// 建连成功（任一路径）后清除熔断计数
 fn tunnel_breaker_ok(host: &str, port: u16) {
     let key = format!("{host}:{port}");
-    TUNNEL_BREAKER.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    TUNNEL_BREAKER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&key);
 }
 
 /// 代理实例启动时清空熔断状态（审查修复 I4）：TUNNEL_BREAKER 为进程级 static，
@@ -171,12 +174,8 @@ pub const DEFAULT_TARGETS: &[&str] = &[
 /// 实测依据（2026-09-30）：qoder 各域经上游 VPN（7890）全挂（IDE chat「无法连接
 /// 服务器」），关闭系统代理直连即恢复——这些是国内域，VPN 分流反而破坏出口路径。
 /// 可用环境变量 `UPSTREAM_BYPASS_DOMAINS`（逗号分隔）覆盖默认值。
-pub const DEFAULT_UPSTREAM_BYPASS_DOMAINS: &[&str] = &[
-    "qoder.com.cn",
-    "qoder.sh",
-    "qoder.cn",
-    "qoder.ai",
-];
+pub const DEFAULT_UPSTREAM_BYPASS_DOMAINS: &[&str] =
+    &["qoder.com.cn", "qoder.sh", "qoder.cn", "qoder.ai"];
 
 /// 解析直连白名单域：环境变量 `UPSTREAM_BYPASS_DOMAINS`（逗号分隔）优先，
 /// 未设置/为空用 [`DEFAULT_UPSTREAM_BYPASS_DOMAINS`]
@@ -187,7 +186,10 @@ fn resolve_direct_domains() -> Vec<String> {
             .map(|d| d.trim().to_ascii_lowercase())
             .filter(|d| !d.is_empty())
             .collect(),
-        _ => DEFAULT_UPSTREAM_BYPASS_DOMAINS.iter().map(|s| s.to_string()).collect(),
+        _ => DEFAULT_UPSTREAM_BYPASS_DOMAINS
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
     }
 }
 
@@ -226,7 +228,10 @@ pub struct ProxyServer {
 
 impl ProxyServer {
     /// 启动进程内代理（对齐 Python `main()`：ensure_ca → 设备标识同步 → 独占绑定 → accept 循环）
-    pub async fn start(cfg: ProxyConfig, app: Option<tauri::AppHandle>) -> Result<ProxyServer, String> {
+    pub async fn start(
+        cfg: ProxyConfig,
+        app: Option<tauri::AppHandle>,
+    ) -> Result<ProxyServer, String> {
         // 审查修复：熔断状态跨代理重启残留（I4）——新实例启动时清空，从零探测
         tunnel_breaker_reset();
         // CA 证书：兼容已有 Python 版 RSA CA；缺失则生成（数据目录布局不变）
@@ -267,10 +272,20 @@ impl ProxyServer {
         ));
         let list: Vec<String> = ctx.targets.iter().map(|d| format!("*.{d}")).collect();
         log.log(&format!("监听 TRAE 域名: {}", list.join(", ")));
-        log.log("  → 命中上述域名的请求会在面板中以 [TRAE] 标记；JWT 捕获不限 host（兼容未列出的子域）");
+        log.log(
+            "  → 命中上述域名的请求会在面板中以 [TRAE] 标记；JWT 捕获不限 host（兼容未列出的子域）",
+        );
         log.log("  → 未在监听域名列表中的请求将透明转发（不记录日志），不影响其他 App 正常上网");
-        log.log(&format!("accounts: {}", cfg.data_dir.join("accounts（SQLite accounts 表）").display()));
-        log.log(&format!("代理请求日志: {} (100MB 滚动)", cfg.req_log_dir.display()));
+        log.log(&format!(
+            "accounts: {}",
+            cfg.data_dir
+                .join("accounts（SQLite accounts 表）")
+                .display()
+        ));
+        log.log(&format!(
+            "代理请求日志: {} (100MB 滚动)",
+            cfg.req_log_dir.display()
+        ));
         log.log(&format!(
             "自动捕获 JWT 写回 accounts.json: {}",
             if cfg.auto_capture_jwt { "开" } else { "关" }
@@ -295,7 +310,13 @@ impl ProxyServer {
             accept_loop(listener, ctx, ca, cfg.upstream.clone(), shutdown_rx).await;
             let _ = exit_tx.send(true);
         });
-        Ok(ProxyServer { port: cfg.port, captured, shutdown_tx, exit_rx, task })
+        Ok(ProxyServer {
+            port: cfg.port,
+            captured,
+            shutdown_tx,
+            exit_rx,
+            task,
+        })
     }
 
     /// 主动停止：accept 循环退出并中止所有在途连接任务
@@ -333,13 +354,21 @@ async fn accept_loop(
     // 例外（p3-2e）：直连白名单域（direct_domains，默认 qoder 各域）跳过上游——
     // 该组国内域经 VPN 实测全挂、直连恢复（IDE chat 链路 2026-09-30）。
     // 两个 Client 仅连接池隔离（明文/解密流量互不挤占 keep-alive 连接）。
-    let plain_client: Client<UpstreamConnector, Full<Bytes>> = Client::builder(TokioExecutor::new())
-        .build(UpstreamConnector::new(upstream.clone(), ctx.log.clone(), Arc::clone(&ctx.direct_domains)));
+    let plain_client: Client<UpstreamConnector, Full<Bytes>> =
+        Client::builder(TokioExecutor::new()).build(UpstreamConnector::new(
+            upstream.clone(),
+            ctx.log.clone(),
+            Arc::clone(&ctx.direct_domains),
+        ));
     // MITM 解密后的上游转发 Client（进程级共享）：跨连接复用 hyper 连接池
     // （TCP/TLS keep-alive）。原实现在 serve_mitm 内每连接新建 Client，连接池
     // 无法跨连接复用——桌面客户端高频请求下每请求都重新建连，显著拖慢转发。
     let mitm_client: Client<UpstreamConnector, Full<Bytes>> = Client::builder(TokioExecutor::new())
-        .build(UpstreamConnector::new(upstream.clone(), ctx.log.clone(), Arc::clone(&ctx.direct_domains)));
+        .build(UpstreamConnector::new(
+            upstream.clone(),
+            ctx.log.clone(),
+            Arc::clone(&ctx.direct_domains),
+        ));
     let mut conns: Vec<JoinHandle<()>> = Vec::new();
     // [overload] 日志节流锚点（Unix 秒）
     let mut last_overload_log: u64 = 0;
@@ -423,7 +452,10 @@ async fn handle_conn(
             return;
         }
         Err(_) => {
-            ctx.log.log(&format!("[client] {peer} 读头超时 ({}s)", CONN_TIMEOUT.as_secs()));
+            ctx.log.log(&format!(
+                "[client] {peer} 读头超时 ({}s)",
+                CONN_TIMEOUT.as_secs()
+            ));
             return;
         }
     };
@@ -448,7 +480,15 @@ async fn handle_conn(
             // Charles「SSL Proxying Locations」/ mitmproxy「--ignore-hosts」同款语义。
             // 隧道路由与其他路径一致：上游优先、失败回退直连；白名单域直连例外
             //（p3-2e，见 tunnel_raw 注释）。
-            tunnel_raw(client, &host, port, &upstream, &ctx.log, &ctx.direct_domains).await;
+            tunnel_raw(
+                client,
+                &host,
+                port,
+                &upstream,
+                &ctx.log,
+                &ctx.direct_domains,
+            )
+            .await;
             return;
         }
         let matched = ctx
@@ -459,10 +499,16 @@ async fn handle_conn(
             .unwrap_or("?");
         // 先握手后记日志（与 Python 一致）：避免日志/证书等任何异常把 CONNECT
         // 握手拖死导致客户端 EOF（issue #7）
-        if client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.is_err() {
+        if client
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .await
+            .is_err()
+        {
             return;
         }
-        ctx.log.log(&format!("CONNECT {host}:{port}  [TRAE/MITM] 匹配域名: {matched}"));
+        ctx.log.log(&format!(
+            "CONNECT {host}:{port}  [TRAE/MITM] 匹配域名: {matched}"
+        ));
         // 审查修复：叶子证书签发失败（如畸形 host）不再 panic，记日志后关闭该连接
         let acceptor = match ca.gen_server_config(&host) {
             Ok(c) => TlsAcceptor::from(c),
@@ -554,7 +600,9 @@ async fn tunnel_raw<S>(
         // 直连白名单域（p3-2e）：先直连，失败回退上游兜底
         match connect_direct(host, port).await {
             Ok(s) => {
-                log.log(&format!("  [raw-tunnel] 直连白名单域建立隧道 {host}:{port}"));
+                log.log(&format!(
+                    "  [raw-tunnel] 直连白名单域建立隧道 {host}:{port}"
+                ));
                 pre = Some(s);
             }
             Err(e) => {
@@ -600,7 +648,10 @@ async fn tunnel_raw<S>(
     } else if let Some(up) = upstream {
         match connect_via_upstream(host, port, up).await {
             Ok(s) => {
-                log.log(&format!("  [raw-tunnel] 经上游代理 {} 建立隧道 {host}:{port}", up.addr()));
+                log.log(&format!(
+                    "  [raw-tunnel] 经上游代理 {} 建立隧道 {host}:{port}",
+                    up.addr()
+                ));
                 pre = Some(s);
             }
             Err(e) => log.log(&format!("  [raw-tunnel] 上游代理连接失败({e})，回退直连")),
@@ -624,7 +675,11 @@ async fn tunnel_raw<S>(
     };
     tunnel_breaker_ok(host, port);
     // 完成 CONNECT 握手：先回 200，客户端随后才会发送 TLS ClientHello
-    if client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.is_err() {
+    if client
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .await
+        .is_err()
+    {
         return;
     }
     // 双向裸转发（copy_bidirectional 自带半关闭传播，对齐 Python pipe + shutdown(SHUT_WR)）
@@ -642,7 +697,12 @@ async fn handle_plain(
 ) {
     // 分发阶段已读取的字节作为初始缓冲注入（可能含 body 前缀）
     let init = bytes::BytesMut::from(&head[..]);
-    let Some(req) = (match timeout(CONN_TIMEOUT, handler::read_raw_request_buf(&mut stream, init)).await {
+    let Some(req) = (match timeout(
+        CONN_TIMEOUT,
+        handler::read_raw_request_buf(&mut stream, init),
+    )
+    .await
+    {
         Ok(Ok(Some(r))) => Some(r),
         _ => None,
     }) else {
@@ -666,14 +726,19 @@ async fn handle_plain(
         .unwrap_or_else(|| "/".to_string());
     let is_target = ctx.host_in_targets(&host);
     if is_target {
-        ctx.log.log(&format!("  [plain] {} {scheme}://{host}:{port}{path}", req.method));
+        ctx.log.log(&format!(
+            "  [plain] {} {scheme}://{host}:{port}{path}",
+            req.method
+        ));
     }
     // 上游路由（2026-09-15 重构）：与其他路径一致，上游优先、失败回退直连
     //（连接器内置；连接器按 scheme 自动选择绝对形式/CONNECT 隧道，见 upstream.rs）
     let client = plain_client;
 
     // 组装上游请求：过滤跳过头（host/content-length 由 hyper 依 URI/body 重写）
-    let mut builder = Request::builder().method(req.method.as_str()).uri(uri.clone());
+    let mut builder = Request::builder()
+        .method(req.method.as_str())
+        .uri(uri.clone());
     for (k, v) in &req.headers {
         if HOP_BY_HOP_REQ.iter().any(|h| k.eq_ignore_ascii_case(h)) {
             continue;
@@ -683,17 +748,26 @@ async fn handle_plain(
         }
     }
     // Python：GET 请求不带 body
-    let body = if req.method.eq_ignore_ascii_case("GET") { Bytes::new() } else { req.body.clone() };
-    let request = builder.body(Full::new(body)).expect("plain upstream request build");
+    let body = if req.method.eq_ignore_ascii_case("GET") {
+        Bytes::new()
+    } else {
+        req.body.clone()
+    };
+    let request = builder
+        .body(Full::new(body))
+        .expect("plain upstream request build");
 
     let resp = match timeout(PLAIN_TIMEOUT, client.request(request)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             if is_target {
-                ctx.log
-                    .log(&format!("  [plain] 错误: {} (host={host}, path={path})", handler::error_chain(&e)));
+                ctx.log.log(&format!(
+                    "  [plain] 错误: {} (host={host}, path={path})",
+                    handler::error_chain(&e)
+                ));
             }
-            let _ = handler::send_response(&mut stream, 502, "Bad Gateway", &[], b"Bad Gateway").await;
+            let _ =
+                handler::send_response(&mut stream, 502, "Bad Gateway", &[], b"Bad Gateway").await;
             return;
         }
         Err(_) => {
@@ -703,7 +777,14 @@ async fn handle_plain(
                     PLAIN_TIMEOUT.as_secs()
                 ));
             }
-            let _ = handler::send_response(&mut stream, 504, "Gateway Timeout", &[], b"Gateway Timeout").await;
+            let _ = handler::send_response(
+                &mut stream,
+                504,
+                "Gateway Timeout",
+                &[],
+                b"Gateway Timeout",
+            )
+            .await;
             return;
         }
     };
@@ -713,12 +794,20 @@ async fn handle_plain(
     let resp_pairs: Vec<(String, String)> = resp
         .headers()
         .iter()
-        .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).to_string()))
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                String::from_utf8_lossy(v.as_bytes()).to_string(),
+            )
+        })
         .collect();
     // 非流式整体缓冲：Limited 上限 + 逐帧空闲超时（差异修复：对齐 Python handle_plain
     // 30s socket timeout 的逐读语义，防 trickling body 挂住连接）
     match crate::device_proxy::handler::collect_body_with_idle_timeout(
-        Limited::new(resp.into_body(), crate::device_proxy::handler::MAX_RESP_BODY),
+        Limited::new(
+            resp.into_body(),
+            crate::device_proxy::handler::MAX_RESP_BODY,
+        ),
         PLAIN_TIMEOUT,
     )
     .await
@@ -753,9 +842,12 @@ async fn handle_plain(
         }
         Err(e) => {
             if is_target {
-                ctx.log.log(&format!("  [plain] 错误: 读上游响应失败: {e} (host={host}, path={path})"));
+                ctx.log.log(&format!(
+                    "  [plain] 错误: 读上游响应失败: {e} (host={host}, path={path})"
+                ));
             }
-            let _ = handler::send_response(&mut stream, 502, "Bad Gateway", &[], b"Bad Gateway").await;
+            let _ =
+                handler::send_response(&mut stream, 502, "Bad Gateway", &[], b"Bad Gateway").await;
         }
     }
 }
@@ -781,7 +873,11 @@ struct PrefixedStream<S> {
 
 impl<S> PrefixedStream<S> {
     fn new(inner: S, prefix: Vec<u8>) -> Self {
-        Self { inner, prefix, pos: 0 }
+        Self {
+            inner,
+            prefix,
+            pos: 0,
+        }
     }
 }
 
@@ -803,7 +899,11 @@ impl<S: AsyncRead + Unpin> AsyncRead for PrefixedStream<S> {
 }
 
 impl<S: AsyncWrite + Unpin> AsyncWrite for PrefixedStream<S> {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
     }
 
@@ -820,9 +920,12 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PrefixedStream<S> {
 ///（对齐 Python `sync_account_devices`：升级历史记录中由旧算法生成的假占位符
 /// device_id 全 '2' / session_id 全 '5'；仅当字段确实变化时才写盘）
 pub fn sync_account_devices(ctx: &ProxyCtx) {
-    let _g = handler::accounts_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _g = handler::accounts_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // SQLite 化（P3）：accounts 表 raw 读写（保留扩展字段与数字 uid 兼容语义）
-    let mut cfg: serde_json::Value = crate::store::docs::accounts_load_raw(&crate::store::db(&ctx.data_dir));
+    let mut cfg: serde_json::Value =
+        crate::store::docs::accounts_load_raw(&crate::store::db(&ctx.data_dir));
     if !cfg.get("accounts").map(|a| a.is_array()).unwrap_or(false) {
         return;
     }
@@ -879,9 +982,10 @@ fn bind_exclusive(port: u16) -> Result<std::net::TcpListener, String> {
     unsafe {
         use std::os::windows::io::FromRawSocket;
         use windows_sys::Win32::Networking::WinSock::{
-            bind as ws_bind, closesocket, listen as ws_listen, setsockopt, WSAGetLastError, WSASocketW,
-            AF_INET, IN_ADDR, IN_ADDR_0, IN_ADDR_0_0, INVALID_SOCKET, IPPROTO_TCP, SOCKADDR, SOCKADDR_IN,
-            SOCK_STREAM, SO_EXCLUSIVEADDRUSE, SOL_SOCKET, WSA_FLAG_OVERLAPPED,
+            bind as ws_bind, closesocket, listen as ws_listen, setsockopt, WSAGetLastError,
+            WSASocketW, AF_INET, INVALID_SOCKET, IN_ADDR, IN_ADDR_0, IN_ADDR_0_0, IPPROTO_TCP,
+            SOCKADDR, SOCKADDR_IN, SOCK_STREAM, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            WSA_FLAG_OVERLAPPED,
         };
         let sock = WSASocketW(
             AF_INET as i32,
@@ -892,7 +996,10 @@ fn bind_exclusive(port: u16) -> Result<std::net::TcpListener, String> {
             WSA_FLAG_OVERLAPPED,
         );
         if sock == INVALID_SOCKET {
-            return Err(format!("创建监听 socket 失败: WSA错误 {}", WSAGetLastError()));
+            return Err(format!(
+                "创建监听 socket 失败: WSA错误 {}",
+                WSAGetLastError()
+            ));
         }
         // 独占绑定：多个 socket 绑定同一端口将明确失败（Python 版同款修复）
         let on: u32 = 1;
@@ -913,7 +1020,12 @@ fn bind_exclusive(port: u16) -> Result<std::net::TcpListener, String> {
             sin_port: port.to_be(),
             sin_addr: IN_ADDR {
                 S_un: IN_ADDR_0 {
-                    S_un_b: IN_ADDR_0_0 { s_b1: 127, s_b2: 0, s_b3: 0, s_b4: 1 },
+                    S_un_b: IN_ADDR_0_0 {
+                        s_b1: 127,
+                        s_b2: 0,
+                        s_b3: 0,
+                        s_b4: 1,
+                    },
                 },
             },
             sin_zero: [0; 8],
@@ -961,7 +1073,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("aiwork_proxy_test_{}_{}", tag, std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("aiwork_proxy_test_{}_{}", tag, std::process::id()));
         let _ = std::fs::create_dir_all(&d);
         d
     }
@@ -1046,8 +1159,7 @@ mod tests {
         )
         .unwrap();
         sync_account_devices(&ctx);
-        let cfg: serde_json::Value =
-            crate::store::docs::accounts_load_raw(&crate::store::db(&dir));
+        let cfg: serde_json::Value = crate::store::docs::accounts_load_raw(&crate::store::db(&dir));
         let acc = &cfg["accounts"];
         let dev = crate::commands::accounts::derive_device("4487568582777872");
         assert_eq!(acc[0]["device_id"].as_str().unwrap(), dev.device_id);
@@ -1058,8 +1170,12 @@ mod tests {
         );
         // 二次同步应无变化（幂等：设备字段不再变化）
         sync_account_devices(&ctx);
-        let after: serde_json::Value = crate::store::docs::accounts_load_raw(&crate::store::db(&dir));
-        assert_eq!(cfg["accounts"][0]["device_id"], after["accounts"][0]["device_id"]);
+        let after: serde_json::Value =
+            crate::store::docs::accounts_load_raw(&crate::store::db(&dir));
+        assert_eq!(
+            cfg["accounts"][0]["device_id"],
+            after["accounts"][0]["device_id"]
+        );
     }
 
     /// 缺 accounts 数组 / 空表时静默返回，不报错不写库
@@ -1086,7 +1202,10 @@ mod tests {
     /// head 之后的超读字节必须完整提取（空 head / 无超读 / 带超读三态）
     #[test]
     fn head_after_head_end_extracts_overflow() {
-        assert_eq!(head_after_head_end(b"CONNECT a.com:443 HTTP/1.1\r\n\r\n"), b"");
+        assert_eq!(
+            head_after_head_end(b"CONNECT a.com:443 HTTP/1.1\r\n\r\n"),
+            b""
+        );
         assert_eq!(
             head_after_head_end(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nEXTRA-BYTES"),
             b"EXTRA-BYTES"

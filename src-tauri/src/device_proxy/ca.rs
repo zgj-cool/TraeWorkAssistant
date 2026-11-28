@@ -19,12 +19,12 @@ use std::sync::{Arc, Mutex};
 
 use rcgen::{CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose};
 use time::{Duration, OffsetDateTime};
+use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::{
-    ServerConfig,
     crypto::CryptoProvider,
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    ServerConfig,
 };
-use tokio_rustls::rustls::pki_types::pem::PemObject;
 
 /// 叶子证书 ServerConfig 缓存上限（Python 版为 50，内存内缓存无临时文件可放宽）
 const LEAF_CACHE_MAX: usize = 512;
@@ -58,7 +58,12 @@ impl CaAuthority {
     /// 审查修复：改返回 Result——畸形 host 导致的签发失败不再 per-connection panic，
     /// 上抛由调用方记日志并关闭该连接。
     pub fn gen_server_config(&self, host: &str) -> Result<Arc<ServerConfig>, String> {
-        if let Some(cfg) = self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(host) {
+        if let Some(cfg) = self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(host)
+        {
             return Ok(Arc::clone(cfg));
         }
         let cfg = Arc::new(self.build_server_config(host)?);
@@ -123,8 +128,7 @@ pub fn installed_in_windows_root() -> bool {
 fn root_store_has_subject(subject: &str) -> bool {
     use windows_sys::Win32::Security::Cryptography::{
         CertCloseStore, CertFindCertificateInStore, CertFreeCertificateContext,
-        CertOpenSystemStoreW, CERT_FIND_SUBJECT_STR_W, PKCS_7_ASN_ENCODING,
-        X509_ASN_ENCODING,
+        CertOpenSystemStoreW, CERT_FIND_SUBJECT_STR_W, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
     };
     // PCWSTR / CERT_FIND_SUBJECT_STR_W 的 pvFindPara 均需 null 结尾宽串
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
@@ -176,8 +180,8 @@ pub fn ensure_ca(certs_dir: &std::path::Path) -> Result<CaAuthority, String> {
         self_heal_acl_if_needed(certs_dir, &[&cert_pem_path, &key_pem_path])?;
         let cert_pem = std::fs::read_to_string(&cert_pem_path)
             .map_err(|e| format!("读取 CA 证书失败: {e}"))?;
-        let key_pem = std::fs::read_to_string(&key_pem_path)
-            .map_err(|e| format!("读取 CA 私钥失败: {e}"))?;
+        let key_pem =
+            std::fs::read_to_string(&key_pem_path).map_err(|e| format!("读取 CA 私钥失败: {e}"))?;
         let issuer = load_issuer(&cert_pem, &key_pem)?;
         // ca.cer 缺失则从 ca.crt(PEM) 补导出 DER：老版本/异常过程可能只留下
         // ca.crt+ca.key，certutil 安装依赖 ca.cer，缺失会在 UAC 后立即失败（闪退）
@@ -208,7 +212,12 @@ pub fn ensure_ca(certs_dir: &std::path::Path) -> Result<CaAuthority, String> {
         .map_err(|e| format!("生成叶子证书密钥失败: {e}"))?;
 
     let provider = Arc::new(load_crypto_provider());
-    Ok(CaAuthority { issuer, leaf_key, provider, cache: Mutex::new(HashMap::new()) })
+    Ok(CaAuthority {
+        issuer,
+        leaf_key,
+        provider,
+        cache: Mutex::new(HashMap::new()),
+    })
 }
 
 struct GeneratedCa {
@@ -241,7 +250,12 @@ fn generate_ca() -> Result<GeneratedCa, String> {
     let cert_der = cert.der().to_vec();
     let issuer = Issuer::from_ca_cert_pem(&cert_pem, key_pair)
         .map_err(|e| format!("构建 CA 签发器失败: {e}"))?;
-    Ok(GeneratedCa { issuer, cert_pem, key_pem, cert_der })
+    Ok(GeneratedCa {
+        issuer,
+        cert_pem,
+        key_pem,
+        cert_der,
+    })
 }
 
 /// 从 PEM 加载已有 CA（Python cryptography 生成的 RSA PKCS#1 私钥可直接解析）。
@@ -283,7 +297,9 @@ fn load_crypto_provider() -> CryptoProvider {
 
 /// 启动时清扫历史残留：Python 版叶子证书临时文件（leaf_*.crt/.key）私钥曾落盘，全部删除
 fn sweep_legacy_leaf_files(certs_dir: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(certs_dir) else { return };
+    let Ok(entries) = std::fs::read_dir(certs_dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -485,6 +501,8 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn root_store_未命中主题返回false() {
-        assert!(!root_store_has_subject("DefinitelyNotARealCA-0xC0000142-Test"));
+        assert!(!root_store_has_subject(
+            "DefinitelyNotARealCA-0xC0000142-Test"
+        ));
     }
 }

@@ -128,10 +128,9 @@ fn vscdb_uid_evidence(app_kind: &str) -> HashMap<String, UidEvidence> {
     else {
         return out;
     };
-    let Ok(conn) = rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ) else {
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
         return out;
     };
     // 简化：直接查询全部键值
@@ -210,7 +209,16 @@ fn select_cloud_uid(evidence: HashMap<String, UidEvidence>) -> Option<(String, i
     let fallback_ts = chrono::Utc::now().timestamp_millis() - 90 * 24 * 3600 * 1000;
     evidence
         .into_iter()
-        .max_by_key(|(_, e)| (if e.latest_ts_ms > 0 { e.latest_ts_ms } else { fallback_ts }, e.count))
+        .max_by_key(|(_, e)| {
+            (
+                if e.latest_ts_ms > 0 {
+                    e.latest_ts_ms
+                } else {
+                    fallback_ts
+                },
+                e.count,
+            )
+        })
         .map(|(uid, e)| (uid, e.latest_ts_ms))
 }
 
@@ -357,7 +365,11 @@ fn pool_uid_set(accounts: &crate::models::AccountsFile) -> std::collections::Has
 /// user_id 直配优先；仅 JWT data.id 命中 = 账号 user_id 与 JWT 归属不一致
 ///（「扫描显示已入池但列表找不到同号账号」的土壤之一）。
 fn pool_match_for(accounts: &crate::models::AccountsFile, uid: &str) -> Option<(String, bool)> {
-    if let Some(a) = accounts.accounts.iter().find(|a| a.user_id.as_deref() == Some(uid)) {
+    if let Some(a) = accounts
+        .accounts
+        .iter()
+        .find(|a| a.user_id.as_deref() == Some(uid))
+    {
         return Some((a.name.clone(), false));
     }
     accounts.accounts.iter().find_map(|a| {
@@ -557,7 +569,9 @@ pub fn accounts_backfill_dc_ids(state: State<AppState>) -> usize {
         crate::store::docs::accounts_load(&crate::store::db(&state.data_dir));
     let mut n = 0usize;
     for a in &accounts.accounts {
-        let Some(uid) = a.user_id.clone() else { continue };
+        let Some(uid) = a.user_id.clone() else {
+            continue;
+        };
         if a.dc_id.is_some() {
             continue;
         }
@@ -756,7 +770,11 @@ fn query_pay_status(jwt: &str, dev: &crate::models::DeviceEntry) -> Result<PaySt
         .ok_or_else(|| {
             format!(
                 "套餐响应异常（缺少 user_pay_identity_str）：{}",
-                serde_json::to_string(&body).unwrap_or_default().chars().take(120).collect::<String>()
+                serde_json::to_string(&body)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(120)
+                    .collect::<String>()
             )
         })?;
     let identity = crate::fs_utils::dig(&body, &["user_pay_identity"])
@@ -783,14 +801,17 @@ fn query_pay_status(jwt: &str, dev: &crate::models::DeviceEntry) -> Result<PaySt
 #[tauri::command(async)]
 pub fn refresh_pay_status(state: State<AppState>) -> Result<usize, String> {
     let accounts = crate::vault::load_accounts(&state);
-    let mut file: PayStatusFile = crate::store::docs::pay_status_load(&crate::store::db(&state.data_dir));
+    let mut file: PayStatusFile =
+        crate::store::docs::pay_status_load(&crate::store::db(&state.data_dir));
     let mut ok = 0usize;
     for a in &accounts.accounts {
         // 无 JWT 的占位账号（自动发现入池）跳过
         if a.jwt.trim().is_empty() {
             continue;
         }
-        let Some(uid) = a.user_id.clone() else { continue };
+        let Some(uid) = a.user_id.clone() else {
+            continue;
+        };
         let dev = crate::commands::accounts::resolve_device(&state, &uid);
         match query_pay_status(&a.jwt, &dev) {
             Ok(entry) => {
@@ -838,11 +859,9 @@ mod tests {
         )
         .unwrap();
         // 桥标记指向另一账号（hybrid 会选它）：sidecar 远未来 → 证据恒输
-        let prof_dir = crate::switcher::profile::profile_for(
-            crate::switcher::TargetApp::Trae,
-            &base,
-        )
-        .profiles_dir;
+        let prof_dir =
+            crate::switcher::profile::profile_for(crate::switcher::TargetApp::Trae, &base)
+                .profiles_dir;
         std::fs::create_dir_all(&prof_dir).unwrap();
         std::fs::write(prof_dir.join("current_account.txt"), "2011463847263801").unwrap();
         std::fs::write(

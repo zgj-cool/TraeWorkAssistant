@@ -15,8 +15,8 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
-use tokio_rustls::server::TlsStream;
 use tokio_rustls::client::TlsStream as ClientTlsStream;
+use tokio_rustls::server::TlsStream;
 
 use crate::device_proxy::handler::RawRequest;
 use crate::device_proxy::logger::ProxyLog;
@@ -31,7 +31,12 @@ const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const WS_RESP_MAX: usize = 16 * 1024;
 
 /// WS 升级请求专用跳过头（对齐 Python _WS_SKIP）
-const WS_SKIP: &[&str] = &["proxy-connection", "proxy-authorization", "content-length", "keep-alive"];
+const WS_SKIP: &[&str] = &[
+    "proxy-connection",
+    "proxy-authorization",
+    "content-length",
+    "keep-alive",
+];
 
 fn op_name(opcode: u8) -> String {
     match opcode {
@@ -72,13 +77,22 @@ where
     F: FnMut(u8, &[u8], Option<Vec<u8>>),
 {
     fn new(on_message: F) -> Self {
-        Self { buf: Vec::new(), frag_opcode: None, frag_data: Vec::new(), deco: None, on_message }
+        Self {
+            buf: Vec::new(),
+            frag_opcode: None,
+            frag_data: Vec::new(),
+            deco: None,
+            on_message,
+        }
     }
 
     fn feed(&mut self, data: &[u8]) -> Result<(), String> {
         self.buf.extend_from_slice(data);
         if self.buf.len() > WS_BUF_MAX {
-            return Err(format!("WS 解析缓冲超限 ({} > {WS_BUF_MAX})，断开连接", self.buf.len()));
+            return Err(format!(
+                "WS 解析缓冲超限 ({} > {WS_BUF_MAX})，断开连接",
+                self.buf.len()
+            ));
         }
         while let Some((opcode, raw)) = self.try_parse()? {
             // 仅 text/binary 参与 permessage-deflate（审查修复：控制帧恒不压缩，
@@ -136,7 +150,9 @@ where
         }
         // 声明长度超限：不等数据到齐直接拒绝（畸形帧防内存打爆，对齐 Python 校验）
         if length > WS_BUF_MAX as u64 {
-            return Err(format!("WS 帧声明长度超限 ({length} > {WS_BUF_MAX})，断开连接"));
+            return Err(format!(
+                "WS 帧声明长度超限 ({length} > {WS_BUF_MAX})，断开连接"
+            ));
         }
         let mut mask = [0u8; 4];
         if masked {
@@ -196,13 +212,22 @@ where
         if raw.is_empty() {
             return None;
         }
-        let dec = self.deco.get_or_insert_with(|| flate2::Decompress::new(false));
+        let dec = self
+            .deco
+            .get_or_insert_with(|| flate2::Decompress::new(false));
         let mut out = Vec::with_capacity(raw.len() * 4);
-        if dec.decompress_vec(raw, &mut out, flate2::FlushDecompress::None).is_err() {
+        if dec
+            .decompress_vec(raw, &mut out, flate2::FlushDecompress::None)
+            .is_err()
+        {
             return None;
         }
         // 尾冲出失败容忍（对齐 Python try/except）
-        let _ = dec.decompress_vec(&[0x00, 0x00, 0xff, 0xff], &mut out, flate2::FlushDecompress::Sync);
+        let _ = dec.decompress_vec(
+            &[0x00, 0x00, 0xff, 0xff],
+            &mut out,
+            flate2::FlushDecompress::Sync,
+        );
         if out.is_empty() {
             None
         } else {
@@ -260,7 +285,9 @@ where
     loop {
         match src.read(&mut chunk).await {
             Ok(0) => {
-                log.log(&format!("  {ws_tag} {direction} 连接关闭 (已转发 {total} bytes)"));
+                log.log(&format!(
+                    "  {ws_tag} {direction} 连接关闭 (已转发 {total} bytes)"
+                ));
                 break;
             }
             Ok(n) => {
@@ -347,13 +374,21 @@ pub async fn forward_websocket<S: AsyncRead + AsyncWrite + Unpin>(
         "  {ws_tag} 关键头: Upgrade={} Connection={} Sec-WebSocket-Key={}...",
         req.hget("upgrade").unwrap_or("?"),
         req.hget("connection").unwrap_or("?"),
-        req.hget("sec-websocket-key").unwrap_or("").chars().take(16).collect::<String>(),
+        req.hget("sec-websocket-key")
+            .unwrap_or("")
+            .chars()
+            .take(16)
+            .collect::<String>(),
     ));
     let mut req_data = req_lines.into_bytes();
     req_data.extend_from_slice(b"\r\n");
     req_data.extend_from_slice(&req.body);
-    ctx.log
-        .log(&format!("  {ws_tag} 发送升级请求: {} {} ({} bytes)", req.method, req.path, req_data.len()));
+    ctx.log.log(&format!(
+        "  {ws_tag} 发送升级请求: {} {} ({} bytes)",
+        req.method,
+        req.path,
+        req_data.len()
+    ));
 
     if let Err(e) = upstream.write_all(&req_data).await {
         ctx.log.log(&format!("  {ws_tag} 发送升级请求失败: {e}"));
@@ -408,8 +443,10 @@ pub async fn forward_websocket<S: AsyncRead + AsyncWrite + Unpin>(
     let first_line = String::from_utf8_lossy(resp_buf.split(|&b| b == b'\n').next().unwrap_or(b""))
         .trim_end()
         .to_string();
-    ctx.log
-        .log(&format!("  {ws_tag} 收到上游响应: {first_line} ({} bytes)", resp_buf.len()));
+    ctx.log.log(&format!(
+        "  {ws_tag} 收到上游响应: {first_line} ({} bytes)",
+        resp_buf.len()
+    ));
     if let Err(e) = client_io.write_all(&resp_buf).await {
         ctx.log.log(&format!("  {ws_tag} 响应转发客户端失败: {e}"));
         return;
@@ -421,14 +458,26 @@ pub async fn forward_websocket<S: AsyncRead + AsyncWrite + Unpin>(
         ctx.log.log(&format!("  {ws_tag} 升级失败: {first_line}"));
         return;
     }
-    ctx.log.log(&format!("  {ws_tag} 升级成功 (101 Switching Protocols), 开始双向隧道"));
+    ctx.log.log(&format!(
+        "  {ws_tag} 升级成功 (101 Switching Protocols), 开始双向隧道"
+    ));
     ctx.req_logger.log_websocket(host, &req.path, &req.headers);
 
     // 双向隧道：每方向独立帧解析器（join! 同作用域运行，无 'static 约束）
     let (c_r, c_w) = tokio::io::split(client_io);
     let (u_r, u_w) = tokio::io::split(upstream);
-    let p1 = WsMessageParser::new(frame_logger("client_to_up", host.to_string(), req.path.clone(), ctx.log.clone()));
-    let p2 = WsMessageParser::new(frame_logger("up_to_client", host.to_string(), req.path.clone(), ctx.log.clone()));
+    let p1 = WsMessageParser::new(frame_logger(
+        "client_to_up",
+        host.to_string(),
+        req.path.clone(),
+        ctx.log.clone(),
+    ));
+    let p2 = WsMessageParser::new(frame_logger(
+        "up_to_client",
+        host.to_string(),
+        req.path.clone(),
+        ctx.log.clone(),
+    ));
     let (up_bytes, down_bytes) = tokio::join!(
         ws_pipe(c_r, u_w, "client_to_up", p1, &ws_tag, &ctx.log),
         ws_pipe(u_r, c_w, "up_to_client", p2, &ws_tag, &ctx.log),
@@ -500,10 +549,7 @@ mod tests {
         data.extend(frame(true, 0x9, b"ping")); // ping 穿插在分帧之间
         data.extend(frame(true, 0x0, b"cd"));
         let msgs = parse_all(&data);
-        assert_eq!(
-            msgs,
-            vec![(0x9, b"ping".to_vec()), (0x1, b"abcd".to_vec())]
-        );
+        assert_eq!(msgs, vec![(0x9, b"ping".to_vec()), (0x1, b"abcd".to_vec())]);
     }
 
     #[test]
@@ -542,7 +588,9 @@ mod tests {
     fn fragmented_accumulation_capped() {
         let mut p = WsMessageParser::new(|_, _, _| {});
         // 首片：帧总字节数（含 10 字节帧头）恰不超单次 feed 缓冲上限
-        assert!(p.feed(&big_frame(false, 0x1, &vec![0u8; WS_BUF_MAX - 11])).is_ok());
+        assert!(p
+            .feed(&big_frame(false, 0x1, &vec![0u8; WS_BUF_MAX - 11]))
+            .is_ok());
         assert!(p.feed(&big_frame(false, 0x0, b"x")).is_ok());
         assert!(
             p.feed(&big_frame(true, 0x0, &[0u8; 16])).is_err(),
@@ -580,8 +628,14 @@ mod tests {
             }
             s
         };
-        assert!(!content.contains("secret-jwt-value"), "WS 帧凭证必须脱敏:\n{content}");
-        assert!(content.contains("***"), "掩码行应在轮询预算内落盘:\n{content}");
+        assert!(
+            !content.contains("secret-jwt-value"),
+            "WS 帧凭证必须脱敏:\n{content}"
+        );
+        assert!(
+            content.contains("***"),
+            "掩码行应在轮询预算内落盘:\n{content}"
+        );
     }
 
     #[test]

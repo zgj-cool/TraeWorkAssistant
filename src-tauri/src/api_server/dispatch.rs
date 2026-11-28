@@ -195,7 +195,9 @@ impl Default for DispatchPolicy {
 /// SQLite 化（P2）：kv 文档直读（单行 SELECT+解析 µs 级，替代原 mtime 解析缓存）。
 pub fn load_policy(data_dir: &Path) -> DispatchPolicy {
     // 热路径缓存（批次 A）：resolve_target 每请求读取；写路径 save_policy 显式失效
-    super::config_cache::get_or_load(data_dir, "dispatch_policy", || load_policy_uncached(data_dir))
+    super::config_cache::get_or_load(data_dir, "dispatch_policy", || {
+        load_policy_uncached(data_dir)
+    })
 }
 
 fn load_policy_uncached(data_dir: &Path) -> DispatchPolicy {
@@ -206,7 +208,11 @@ fn load_policy_uncached(data_dir: &Path) -> DispatchPolicy {
         .iter()
         .filter_map(|s| TargetPool::parse(s).map(|t| t.as_str().to_string()))
         .collect();
-    p.priority = if valid.is_empty() { default_priority() } else { valid };
+    p.priority = if valid.is_empty() {
+        default_priority()
+    } else {
+        valid
+    };
     // 防御：保留积分阈值负值归零（0 = 关闭过滤）
     p.reserve_credits = p.reserve_credits.max(0.0);
     // 池级覆盖同样过滤非法池名（未知池名保留但不会被消费，仍按池名原样清洗
@@ -215,7 +221,14 @@ fn load_policy_uncached(data_dir: &Path) -> DispatchPolicy {
         .reserve_credits_by_pool
         .drain()
         .filter(|(k, _)| TargetPool::parse(k).is_some())
-        .map(|(k, v)| (TargetPool::parse(&k).map(|t| t.as_str().to_string()).unwrap_or(k), v.max(0.0)))
+        .map(|(k, v)| {
+            (
+                TargetPool::parse(&k)
+                    .map(|t| t.as_str().to_string())
+                    .unwrap_or(k),
+                v.max(0.0),
+            )
+        })
         .collect();
     // per_model 键统一 canonical_id（与目录归并/元数据覆盖层同语义），
     // 值过滤非法池名
@@ -367,9 +380,7 @@ impl ModelSources {
         // buddy-ai 与 buddy 平级计数（同一 wb 目录源、独立池/开关）；仅 Intl
         // 专属或 CN+Intl 双收录模型计入（审查修复 第2项：CN 专属模型不得静默
         // 路由国际池，智能调度/换号回退闸门与 available 同口径）
-        if self.buddy.is_some()
-            && buddy_ai_enabled
-            && (self.buddy_intl_only || self.buddy_in_both)
+        if self.buddy.is_some() && buddy_ai_enabled && (self.buddy_intl_only || self.buddy_in_both)
         {
             n += 1;
         }
@@ -432,7 +443,13 @@ impl ModelSources {
 /// 审查修复（中等项）：60s 节流——同因回退逐请求落盘会刷爆 app 日志（上游
 /// 故障期间每个请求都触发）；二审细化：按 model|reason 分键限流，
 /// 不同模型/不同因的回退互不抑制，避免观测盲区
-fn log_fallback(state: &ApiSharedState, model: &str, preferred: TargetPool, actual: TargetPool, reason: FallbackReason) {
+fn log_fallback(
+    state: &ApiSharedState,
+    model: &str,
+    preferred: TargetPool,
+    actual: TargetPool,
+    reason: FallbackReason,
+) {
     const FALLBACK_LOG_THROTTLE_MS: i64 = 60_000;
     /// 键上限：模型组合再多也有限（按 model|reason 组合增长），
     /// 超限整表清理，防极端场景下无界增长
@@ -665,7 +682,11 @@ pub fn resolve_target(
     // Anthropic 协议经 anthropic_to_openai 重建请求对象会丢弃直传字段，不可用
     // Trae 模型列表一次加载（config_cache 缓存），③ 段剥离守卫与 trae_hit 判定共用
     let trae_list = models_sync::load_models(&state.data_dir);
-    let in_trae = |n: &str| trae_list.iter().any(|m| canonical_id(&m.id) == canonical_id(n));
+    let in_trae = |n: &str| {
+        trae_list
+            .iter()
+            .any(|m| canonical_id(&m.id) == canonical_id(n))
+    };
     // ③⁻ Qoder 源判定（p3-3）前移：③ 段后缀剥离需先知道 Qoder 是否命中，防
     // 「Qoder 目录收录形如 xxx-max 的模型、基名恰在 Trae 列表」时被 -max 剥离
     // 劫持到 Trae 池（审查 m1）。resolve 先 CN 区后 Global 区——v1 恒以 CN 网关
@@ -684,8 +705,8 @@ pub fn resolve_target(
             // （剥离只服务 WB/Trae 侧机制，此处剥离会把 Qoder 专属模型改写为
             // 基名误路由 Trae）
             (trae_name.clone(), None, false)
-        } else if let Some((base, hint)) = wb_model_route::strip_route_suffix(&trae_name, &cfg)
-            .filter(|(base, _)| in_trae(base))
+        } else if let Some((base, hint)) =
+            wb_model_route::strip_route_suffix(&trae_name, &cfg).filter(|(base, _)| in_trae(base))
         {
             (base, hint, false)
         } else if let Some(base) =
@@ -753,7 +774,10 @@ pub fn resolve_target(
             .fallback_log_last_ms
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if last_map.get(&key).map_or(true, |&t| now_ms - t >= ALIAS_LOG_THROTTLE_MS) {
+        if last_map
+            .get(&key)
+            .map_or(true, |&t| now_ms - t >= ALIAS_LOG_THROTTLE_MS)
+        {
             if last_map.len() >= 256 {
                 last_map.clear();
             }
@@ -852,8 +876,20 @@ pub fn resolve_target(
         };
         if let Some(pool) = sticky_pool {
             if bind.map_or(true, |b| pool.as_str() == b)
-                && sources.available(pool, trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled)
-                && pool_healthy(state, pool, &sources, wb_enabled, key_allowed_for(pool).as_ref())
+                && sources.available(
+                    pool,
+                    trae_enabled,
+                    wb_enabled,
+                    qoder_enabled,
+                    buddy_ai_enabled,
+                )
+                && pool_healthy(
+                    state,
+                    pool,
+                    &sources,
+                    wb_enabled,
+                    key_allowed_for(pool).as_ref(),
+                )
             {
                 // 审查 A-3：粘性命中也构建跨池回退链——粘性池耗尽后可移交下一池，
                 // 而非直接 503。链序与主循环同构（fallback 开启才建链；bind 绑定序 /
@@ -885,8 +921,20 @@ pub fn resolve_target(
                     for p in order {
                         if p == pool
                             || sticky_chain.iter().any(|c| c.pool == p)
-                            || !sources.available(p, trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled)
-                            || !pool_healthy(state, p, &sources, wb_enabled, key_allowed_for(p).as_ref())
+                            || !sources.available(
+                                p,
+                                trae_enabled,
+                                wb_enabled,
+                                qoder_enabled,
+                                buddy_ai_enabled,
+                            )
+                            || !pool_healthy(
+                                state,
+                                p,
+                                &sources,
+                                wb_enabled,
+                                key_allowed_for(p).as_ref(),
+                            )
                         {
                             continue;
                         }
@@ -941,7 +989,8 @@ pub fn resolve_target(
     // ④+ 智能调度（strategy=smart）：可用源 ≥2 且无 per_model 显式覆盖时，
     // 按请求模型对候选池重排（倍率，差 ≤20% 视为并列 → 到期 → 积分多；
     // 全并列保持优先级序）。有绑定/前缀锁定时跳过（绑定序/单池即最终候选序）
-    if forced_pool.is_none() && bind.is_none()
+    if forced_pool.is_none()
+        && bind.is_none()
         && policy.strategy == DispatchStrategy::Smart
         && policy.per_model.get(&canonical).is_none()
         && sources.available_count(trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled) >= 2
@@ -949,10 +998,15 @@ pub fn resolve_target(
         order = smart_pool_order(state, &order, &canonical, &catalog, &sources);
     }
 
-    let preferred = order
-        .iter()
-        .copied()
-        .find(|p| sources.available(*p, trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled));
+    let preferred = order.iter().copied().find(|p| {
+        sources.available(
+            *p,
+            trae_enabled,
+            wb_enabled,
+            qoder_enabled,
+            buddy_ai_enabled,
+        )
+    });
 
     let mut fallback_from: Option<(TargetPool, FallbackReason)> = None;
     // issue #136 逐池归因：记录候选序中每个池的失败原因（unavailable / 账号不健康 /
@@ -964,15 +1018,31 @@ pub fn resolve_target(
     let mut win: Option<(TargetPool, String, Option<String>, bool)> = None;
     let mut chain: Vec<PoolCandidate> = Vec::new();
     for (i, pool) in order.iter().copied().enumerate() {
-        if !sources.available(pool, trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled) {
+        if !sources.available(
+            pool,
+            trae_enabled,
+            wb_enabled,
+            qoder_enabled,
+            buddy_ai_enabled,
+        ) {
             // 审查 F-3 修复：原 unavailable 二义（「上游开关未启用」与「该池无此
             // 模型源」混用），用户无从判断该开开关还是换模型——细分为
             // switch_off（源存在，去开开关）/ no_source（该池目录不含此模型）
-            let kind = if sources.has_source(pool) { "switch_off" } else { "no_source" };
+            let kind = if sources.has_source(pool) {
+                "switch_off"
+            } else {
+                "no_source"
+            };
             pool_reasons.push(format!("{}={kind}", pool.as_str()));
             continue;
         }
-        match pool_health(state, pool, &sources, wb_enabled, key_allowed_for(pool).as_ref()) {
+        match pool_health(
+            state,
+            pool,
+            &sources,
+            wb_enabled,
+            key_allowed_for(pool).as_ref(),
+        ) {
             Ok(()) => {
                 // F-81：首个健康池 = 正式胜出者（日志/sticky 语义不变）；
                 // 后续健康池仅收进跨池回退链（fallback 开 && 非前缀锁定）
@@ -1037,11 +1107,22 @@ pub fn resolve_target(
                 // 改为可用源计数 ≥2——同目录模型的 buddy/buddy-ai 是两个独立失败域
                 //（§3.1），姊妹池回退应放行；available_count 只数可用源，语义更精确
                 //（旧 is_dual 把已停用池也计入家族数）
-                let has_next = order[i + 1..]
-                    .iter()
-                    .any(|p| sources.available(*p, trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled));
+                let has_next = order[i + 1..].iter().any(|p| {
+                    sources.available(
+                        *p,
+                        trae_enabled,
+                        wb_enabled,
+                        qoder_enabled,
+                        buddy_ai_enabled,
+                    )
+                });
                 let can_fallback = policy.fallback
-                    && sources.available_count(trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled) >= 2
+                    && sources.available_count(
+                        trae_enabled,
+                        wb_enabled,
+                        qoder_enabled,
+                        buddy_ai_enabled,
+                    ) >= 2
                     && has_next;
                 if !can_fallback {
                     // issue #136：提前终止（无更多回退目标）同样落逐池归因——实证
@@ -1053,15 +1134,21 @@ pub fn resolve_target(
                         // 本就按池独立（CN=wb 视图 / Intl=intl 视图 / qoder 独立表）
                         (TargetPool::Buddy, FallbackReason::ModelCooldown) => {
                             let view = super::wb_route::WbView::wb(state.clone());
-                            let secs = super::wb_route::model_cooling_remaining(&view, &final_buddy_model(&sources))
-                                .unwrap_or(0);
+                            let secs = super::wb_route::model_cooling_remaining(
+                                &view,
+                                &final_buddy_model(&sources),
+                            )
+                            .unwrap_or(0);
                             DispatchError::ModelCooling(secs, TargetPool::Buddy)
                         }
                         // buddy-ai 模型级冷却同构映射（独立冷却表：同名模型跨区不混轮）
                         (TargetPool::BuddyAi, FallbackReason::ModelCooldown) => {
                             let view = super::wb_route::WbView::intl(state.clone());
-                            let secs = super::wb_route::model_cooling_remaining(&view, &final_buddy_model(&sources))
-                                .unwrap_or(0);
+                            let secs = super::wb_route::model_cooling_remaining(
+                                &view,
+                                &final_buddy_model(&sources),
+                            )
+                            .unwrap_or(0);
                             DispatchError::ModelCooling(secs, TargetPool::BuddyAi)
                         }
                         // Qoder 模型级冷却同构映射（审查修复）：单源排队冷却显式 429
@@ -1130,8 +1217,8 @@ fn log_dispatch_exhausted(
     );
     static LAST: std::sync::OnceLock<std::sync::Mutex<(String, std::time::Instant)>> =
         std::sync::OnceLock::new();
-    let cell = LAST
-        .get_or_init(|| std::sync::Mutex::new((String::new(), std::time::Instant::now())));
+    let cell =
+        LAST.get_or_init(|| std::sync::Mutex::new((String::new(), std::time::Instant::now())));
     if let Ok(mut g) = cell.lock() {
         let dedup_key = format!("{}\u{1}{}", state.data_dir.display(), line);
         if g.0 == dedup_key && g.1.elapsed() < std::time::Duration::from_secs(60) {
@@ -1352,9 +1439,12 @@ fn pool_health(
             }
             // issue #206：账号级 until 不再钉 429——改按账号×模型冷却对判定，
             // 部分账号 (uid, model) 冷却不影响其他账号可用性
-            if !state.wb_pool.has_selectable_matching(allowed, false, &|uid| {
-                super::wb_route::account_model_cooling_remaining(&view, uid, &model).is_none()
-            }) {
+            if !state
+                .wb_pool
+                .has_selectable_matching(allowed, false, &|uid| {
+                    super::wb_route::account_model_cooling_remaining(&view, uid, &model).is_none()
+                })
+            {
                 return Err(FallbackReason::NoHealthyAccount);
             }
             Ok(())
@@ -1367,9 +1457,12 @@ fn pool_health(
                 return Err(FallbackReason::ModelCooldown);
             }
             // issue #206：同构账号×模型冷却判定（独立冷却表）
-            if !state.buddy_ai_pool.has_selectable_matching(allowed, false, &|uid| {
-                super::wb_route::account_model_cooling_remaining(&view, uid, &model).is_none()
-            }) {
+            if !state
+                .buddy_ai_pool
+                .has_selectable_matching(allowed, false, &|uid| {
+                    super::wb_route::account_model_cooling_remaining(&view, uid, &model).is_none()
+                })
+            {
                 return Err(FallbackReason::NoHealthyAccount);
             }
             Ok(())
@@ -1420,14 +1513,10 @@ fn pool_health(
         // 排除组内全部健康条目时判不健康走 fallback，避免执行侧 pick_next 返回
         // None 才 503 exhausted、丢失本可成功的跨池回退）
         TargetPool::Custom => {
-            if sources
-                .custom
-                .iter()
-                .any(|cm| {
-                    !super::custom_lb::circuit_open(&cm.id)
-                        && allowed.map_or(true, |set| set.contains(&cm.id))
-                })
-            {
+            if sources.custom.iter().any(|cm| {
+                !super::custom_lb::circuit_open(&cm.id)
+                    && allowed.map_or(true, |set| set.contains(&cm.id))
+            }) {
                 Ok(())
             } else {
                 Err(FallbackReason::NoHealthyAccount)
@@ -1467,7 +1556,9 @@ fn final_model_for(pool: TargetPool, sources: &ModelSources, request_model: &str
 
 fn effort_for(pool: TargetPool, sources: &ModelSources) -> Option<String> {
     match pool {
-        TargetPool::Buddy | TargetPool::BuddyAi => sources.buddy.as_ref().and_then(|(_, h)| h.clone()),
+        TargetPool::Buddy | TargetPool::BuddyAi => {
+            sources.buddy.as_ref().and_then(|(_, h)| h.clone())
+        }
         // Trae：路由级 effort 提示同样随池携带（routes 层统一档位 → wire 转换下发）
         TargetPool::Trae => sources.trae_final.1.clone(),
         // Qoder：v1 无路由级 effort 通道（思考档位由执行路径按目录条目解析）
@@ -1565,7 +1656,11 @@ mod tests {
     /// （None 表示不写 wb_model_catalog.json → wb_catalog::load 会落盘内置 15 模型；
     /// 注意 wb_catalog 语义"空文件=缺失"，显式空目录不可表达——
     /// 需要"无 WB 干扰"时传一个不相关模型，如 Some(&["hy4"])）
-    fn fixture(trae_models: &[&str], wb_models: Option<&[&str]>, policy: Option<&DispatchPolicy>) -> Fixture {
+    fn fixture(
+        trae_models: &[&str],
+        wb_models: Option<&[&str]>,
+        policy: Option<&DispatchPolicy>,
+    ) -> Fixture {
         let dir = std::env::temp_dir().join(format!(
             "twa_dispatch_test_{}_{}",
             std::process::id(),
@@ -1591,7 +1686,8 @@ mod tests {
                            "supported_efforts": ["low","medium","high"], "rate": 0.5})
                 })
                 .collect();
-            st.kv_set("wb_model_catalog", &json!({"models": list})).unwrap();
+            st.kv_set("wb_model_catalog", &json!({"models": list}))
+                .unwrap();
         }
         if let Some(p) = policy {
             st.kv_set("dispatch_policy", p).unwrap();
@@ -1695,7 +1791,14 @@ mod tests {
         }
 
         /// 同上，可指定调度模式与专一账号（trae_pool_constraints 等用例用）
-        fn seed_key_cfg(&self, id: &str, bind_pool: &str, allowed: &[&str], mode: &str, dedicated: &str) {
+        fn seed_key_cfg(
+            &self,
+            id: &str,
+            bind_pool: &str,
+            allowed: &[&str],
+            mode: &str,
+            dedicated: &str,
+        ) {
             let mut file = crate::store::docs::api_keys_load(&crate::store::db(&self.dir));
             file.keys.retain(|k| k.id != id);
             file.keys.push(super::super::api_keys::ApiKeyEntry {
@@ -1726,7 +1829,11 @@ mod tests {
 
         /// 往池里塞一个健康账号（credits=10）
         fn seed_healthy(&self, trae: bool) {
-        let pool = if trae { &self.state.pool } else { &self.state.wb_pool };
+            let pool = if trae {
+                &self.state.pool
+            } else {
+                &self.state.wb_pool
+            };
             pool.sync_from_wb(
                 &[super::super::pool::WbSyncAccount {
                     uid: if trae { "t1" } else { "b1" }.into(),
@@ -1748,7 +1855,11 @@ mod tests {
         /// 往池里塞一个带**积分到期时间**的健康账号（credits_expire_at 语义验证用：
         /// smart 到期键「先到期先消耗」与「无到期数据不压制倍率键」两处依赖该字段）
         fn seed_healthy_expire(&self, trae: bool, expire_at: Option<i64>) {
-            let pool = if trae { &self.state.pool } else { &self.state.wb_pool };
+            let pool = if trae {
+                &self.state.pool
+            } else {
+                &self.state.wb_pool
+            };
             pool.sync_from_wb(
                 &[super::super::pool::WbSyncAccount {
                     uid: if trae { "t1" } else { "b1" }.into(),
@@ -1827,7 +1938,10 @@ mod tests {
             Some((TargetPool::Buddy, "hy4"))
         );
         // v3 决策 B：custom/ 前缀锁池转正
-        assert_eq!(split_pool_prefix("custom/m1"), Some((TargetPool::Custom, "m1")));
+        assert_eq!(
+            split_pool_prefix("custom/m1"),
+            Some((TargetPool::Custom, "m1"))
+        );
         assert_eq!(split_pool_prefix("openai/gpt-4o"), None);
         assert_eq!(split_pool_prefix("trae/"), None);
         assert_eq!(split_pool_prefix("glm-5.3"), None);
@@ -1880,7 +1994,10 @@ mod tests {
         .unwrap();
         super::super::custom_models::upsert(&f.dir, cm).unwrap();
         // v3：裸名按统一调度规则 → Buddy（默认候选序 custom 尾部兜底）
-        assert_eq!(f.resolve_no_session("glm-5.3").unwrap().pool, TargetPool::Buddy);
+        assert_eq!(
+            f.resolve_no_session("glm-5.3").unwrap().pool,
+            TargetPool::Buddy
+        );
         // custom/ 前缀锁池直达（v3 决策 B 转正）
         let r = f.resolve_no_session("custom/glm-5.3").unwrap();
         assert_eq!(r.pool, TargetPool::Custom);
@@ -1916,7 +2033,8 @@ mod tests {
     #[test]
     fn t91_custom_all_circuit_falls_back() {
         let mut p = policy_default();
-        p.per_model.insert("glm-5.3".into(), vec!["custom".into(), "trae".into()]);
+        p.per_model
+            .insert("glm-5.3".into(), vec!["custom".into(), "trae".into()]);
         let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&p));
         f.seed_healthy(true);
         let cm: super::super::custom_models::CustomModel = serde_json::from_value(json!({
@@ -1927,12 +2045,16 @@ mod tests {
         .unwrap();
         let list = super::super::custom_models::upsert(&f.dir, cm).unwrap();
         // 单条上游全熔断（组内任一未熔断即可用 → 记账唯一一条即整体不健康）
-        super::super::custom_lb::note_circuit_failure(&list[0].id, super::super::custom_lb::FailKind::Server);
+        super::super::custom_lb::note_circuit_failure(
+            &list[0].id,
+            super::super::custom_lb::FailKind::Server,
+        );
         let r = f.resolve_no_session("glm-5.3").unwrap();
         assert_eq!(r.pool, TargetPool::Trae);
         assert_eq!(r.fallback_from, Some(TargetPool::Custom));
-        assert!(f
-            .app_log_contains("dispatch fallback: model=glm-5.3 pool=trae preferred=custom reason=no_healthy_account"));
+        assert!(f.app_log_contains(
+            "dispatch fallback: model=glm-5.3 pool=trae preferred=custom reason=no_healthy_account"
+        ));
         super::super::custom_lb::clear_circuit(&list[0].id);
     }
 
@@ -1975,15 +2097,24 @@ mod tests {
             super::super::custom_lb::FailKind::Auth,
         );
         let r = f.resolve_key("glm-5.3", "k-cw").unwrap();
-        assert_eq!(r.pool, TargetPool::Trae, "白名单排除全部健康条目须走跨池回退");
+        assert_eq!(
+            r.pool,
+            TargetPool::Trae,
+            "白名单排除全部健康条目须走跨池回退"
+        );
         assert_eq!(r.fallback_from, Some(TargetPool::Custom));
-        assert!(f
-            .app_log_contains("dispatch fallback: model=glm-5.3 pool=trae preferred=custom reason=no_healthy_account"));
+        assert!(f.app_log_contains(
+            "dispatch fallback: model=glm-5.3 pool=trae preferred=custom reason=no_healthy_account"
+        ));
 
         // 正对照：白名单条目熔断清除 → 预检健康 → 照常落 Custom
         super::super::custom_lb::clear_circuit("cm-whitelist0001");
         let r = f.resolve_key("glm-5.3", "k-cw").unwrap();
-        assert_eq!(r.pool, TargetPool::Custom, "白名单内条目健康时正常命中 custom");
+        assert_eq!(
+            r.pool,
+            TargetPool::Custom,
+            "白名单内条目健康时正常命中 custom"
+        );
         super::super::custom_lb::clear_circuit("cm-whitelist0001");
     }
 
@@ -2001,7 +2132,10 @@ mod tests {
         }))
         .unwrap();
         let list = super::super::custom_models::upsert(&f.dir, cm).unwrap();
-        super::super::custom_lb::note_circuit_failure(&list[0].id, super::super::custom_lb::FailKind::Server);
+        super::super::custom_lb::note_circuit_failure(
+            &list[0].id,
+            super::super::custom_lb::FailKind::Server,
+        );
         assert!(matches!(
             f.resolve_no_session("custom/glm-5.3").unwrap_err(),
             DispatchError::NoHealthy(TargetPool::Custom, _)
@@ -2026,14 +2160,18 @@ mod tests {
         )
         .unwrap();
         f.seed_key("k-custom", "custom", &[]);
-        assert_eq!(f.resolve_key("glm-5.3", "k-custom").unwrap().pool, TargetPool::Custom);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k-custom").unwrap().pool,
+            TargetPool::Custom
+        );
     }
 
     /// v3 P4：per_model 数组写 "custom"（任意位置）→ 校验放行且生效
     #[test]
     fn t91_per_model_custom_position() {
         let mut p = policy_default();
-        p.per_model.insert("glm-5.3".into(), vec!["custom".into(), "buddy".into()]);
+        p.per_model
+            .insert("glm-5.3".into(), vec!["custom".into(), "buddy".into()]);
         let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&p));
         f.seed_healthy(true);
         f.seed_healthy(false);
@@ -2047,7 +2185,10 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(f.resolve_no_session("glm-5.3").unwrap().pool, TargetPool::Custom);
+        assert_eq!(
+            f.resolve_no_session("glm-5.3").unwrap().pool,
+            TargetPool::Custom
+        );
         // load_policy 防御过滤后 custom 条目保留（不再被 parse=None 过滤丢弃）
         let loaded = load_policy(&f.dir);
         assert_eq!(
@@ -2075,7 +2216,10 @@ mod tests {
         .unwrap();
         // 默认 Smart 策略：可用源 = trae + custom ≥2 → 重排生效；
         // custom rate=0（免费）< trae 未声明（f64::MAX 后置）→ custom 胜出
-        assert_eq!(f.resolve_no_session("glm-5.3").unwrap().pool, TargetPool::Custom);
+        assert_eq!(
+            f.resolve_no_session("glm-5.3").unwrap().pool,
+            TargetPool::Custom
+        );
     }
 
     /// v3 §7.4：同名双源 trae 不健康（池空 = 无健康账号）→ 序回退落 custom
@@ -2084,7 +2228,8 @@ mod tests {
     fn t91_trae_unhealthy_falls_back_custom() {
         let mut p = policy_default();
         p.strategy = DispatchStrategy::Priority;
-        p.per_model.insert("glm-5.3".into(), vec!["trae".into(), "custom".into()]);
+        p.per_model
+            .insert("glm-5.3".into(), vec!["trae".into(), "custom".into()]);
         let f = fixture(&["glm-5.3"], Some(&["hy4"]), Some(&p));
         // 不 seed trae 池（空池 = 无健康账号）；custom 组健康
         super::super::custom_models::upsert(
@@ -2101,7 +2246,6 @@ mod tests {
         assert_eq!(r.pool, TargetPool::Custom);
         assert_eq!(r.fallback_from, Some(TargetPool::Trae));
     }
-
 
     /// 覆写 Buddy 目录为仅含 `keep` 的显式条目（builtin_rev 拉平退出内置重建）：
     /// fixture 的 wb_model_catalog 写入缺 builtin_rev 会被 wb_catalog::load 重建为
@@ -2176,7 +2320,11 @@ mod tests {
     /// 仅 Buddy 源（hy4）→ Buddy
     #[test]
     fn t05_buddy_only_model_goes_buddy() {
-        let f = fixture(&["glm-5.3"], Some(&["hy4", "glm-5.3"]), Some(&policy_default()));
+        let f = fixture(
+            &["glm-5.3"],
+            Some(&["hy4", "glm-5.3"]),
+            Some(&policy_default()),
+        );
         f.seed_healthy(false);
         let r = f.resolve("hy4").unwrap();
         assert_eq!(r.pool, TargetPool::Buddy);
@@ -2185,7 +2333,11 @@ mod tests {
     /// 仅 Trae 源（Doubao-Seed-Evolving 不在 WB 目录）→ Trae 透传
     #[test]
     fn t06_trae_only_model_goes_trae() {
-        let f = fixture(&["Doubao-Seed-Evolving"], Some(&["hy4"]), Some(&policy_default()));
+        let f = fixture(
+            &["Doubao-Seed-Evolving"],
+            Some(&["hy4"]),
+            Some(&policy_default()),
+        );
         f.seed_healthy(true);
         let r = f.resolve("Doubao-Seed-Evolving").unwrap();
         assert_eq!(r.pool, TargetPool::Trae);
@@ -2217,7 +2369,9 @@ mod tests {
         let r = f.resolve("glm-5.3").unwrap();
         assert_eq!(r.pool, TargetPool::Trae);
         assert_eq!(r.fallback_from, Some(TargetPool::Buddy));
-        assert!(f.app_log_contains("dispatch fallback: model=glm-5.3 pool=trae preferred=buddy reason=no_healthy_account"));
+        assert!(f.app_log_contains(
+            "dispatch fallback: model=glm-5.3 pool=trae preferred=buddy reason=no_healthy_account"
+        ));
     }
 
     /// 双源 + Trae 池耗尽（priority 模式 trae 优先）→ 回退 Buddy
@@ -2297,7 +2451,11 @@ mod tests {
     /// 仅 Trae 源 + Trae 池耗尽 → 503 语义
     #[test]
     fn t15_trae_only_exhausted_errors() {
-        let f = fixture(&["Doubao-Seed-Evolving"], Some(&["hy4"]), Some(&policy_default()));
+        let f = fixture(
+            &["Doubao-Seed-Evolving"],
+            Some(&["hy4"]),
+            Some(&policy_default()),
+        );
         f.seed_healthy(false); // Buddy 池健康但非双源
         assert!(matches!(
             f.resolve("Doubao-Seed-Evolving").unwrap_err(),
@@ -2333,7 +2491,9 @@ mod tests {
         assert_eq!(f.resolve("glm-5.3").unwrap().pool, TargetPool::Buddy);
         // 策略热改为 trae 优先
         p.priority = vec!["trae".into(), "buddy".into()];
-        crate::store::db(&f.dir).kv_set("dispatch_policy", &p).unwrap();
+        crate::store::db(&f.dir)
+            .kv_set("dispatch_policy", &p)
+            .unwrap();
         // 批次 A：绕过 save_policy 的 kv 直写需手动失效缓存（与生产写路径语义对齐）
         super::super::config_cache::invalidate(&f.dir, "dispatch_policy");
         // 同一会话（消息指纹相同）→ 沿用 Buddy
@@ -2351,7 +2511,9 @@ mod tests {
         f.seed_healthy(false);
         assert_eq!(f.resolve("glm-5.3").unwrap().pool, TargetPool::Buddy);
         // Buddy 池清空（模拟全冷却）：注入冷却使账号不可选
-        f.state.wb_pool.note_error("b1", super::super::ErrKind::SessionDead);
+        f.state
+            .wb_pool
+            .note_error("b1", super::super::ErrKind::SessionDead);
         let r = f.resolve("glm-5.3").unwrap();
         assert_eq!(r.pool, TargetPool::Trae);
         assert_eq!(r.fallback_from, Some(TargetPool::Buddy));
@@ -2378,7 +2540,9 @@ mod tests {
         let mut p = policy_default();
         p.strategy = DispatchStrategy::Priority;
         p.priority = vec!["trae".into(), "buddy".into()];
-        crate::store::db(&f.dir).kv_set("dispatch_policy", &p).unwrap();
+        crate::store::db(&f.dir)
+            .kv_set("dispatch_policy", &p)
+            .unwrap();
         // 批次 A：kv 直写后失效策略缓存（见 t17 注释）
         super::super::config_cache::invalidate(&f.dir, "dispatch_policy");
         let b = resolve_target(
@@ -2422,10 +2586,14 @@ mod tests {
         let mut p = policy_default();
         p.strategy = DispatchStrategy::Priority;
         p.priority = vec!["trae".into(), "buddy".into()];
-        crate::store::db(&f.dir).kv_set("dispatch_policy", &p).unwrap();
+        crate::store::db(&f.dir)
+            .kv_set("dispatch_policy", &p)
+            .unwrap();
         super::super::config_cache::invalidate(&f.dir, "dispatch_policy");
         assert_eq!(
-            resolve_target(&f.state, "glm-5.3", &body, None).unwrap().pool,
+            resolve_target(&f.state, "glm-5.3", &body, None)
+                .unwrap()
+                .pool,
             TargetPool::Trae
         );
     }
@@ -2440,7 +2608,9 @@ mod tests {
         let body = json!({"model": "glm-5.3", "conversation_id": "sessY", "messages": []});
         let key = super::pool_session_key(&body).unwrap();
         assert_eq!(
-            resolve_target(&f.state, "glm-5.3", &body, None).unwrap().pool,
+            resolve_target(&f.state, "glm-5.3", &body, None)
+                .unwrap()
+                .pool,
             TargetPool::Buddy
         );
         assert!(
@@ -2486,7 +2656,9 @@ mod tests {
         p.reserve_credits_by_pool.insert("Buddy-AI".into(), 8.0);
         p.reserve_credits_by_pool.insert("not_a_pool".into(), 99.0);
         p.reserve_credits_by_pool.insert("trae".into(), -5.0);
-        crate::store::db(&dir).kv_set("dispatch_policy", &p).unwrap();
+        crate::store::db(&dir)
+            .kv_set("dispatch_policy", &p)
+            .unwrap();
         let loaded = super::load_policy(&dir);
         // 非法池名被丢弃
         assert!(!loaded.reserve_credits_by_pool.contains_key("not_a_pool"));
@@ -2542,7 +2714,9 @@ mod tests {
             }],
             &["g1".to_string()],
         );
-        let r = f.resolve("deepseek-v4.1-flash").expect("Intl 专属模型应可调度");
+        let r = f
+            .resolve("deepseek-v4.1-flash")
+            .expect("Intl 专属模型应可调度");
         assert_eq!(r.pool, TargetPool::BuddyAi);
         assert_eq!(r.model, "deepseek-v4.1-flash");
 
@@ -2613,7 +2787,11 @@ mod tests {
     fn t_in_both_model_routes_buddy_ai_when_intl_on() {
         use std::sync::atomic::Ordering;
         // glm-5.3 同时收录于 CN 与 Intl 目录；wb 关 + trae 关 + 国际档开
-        let f = fixture(&["unrelated-trae"], Some(&["glm-5.3"]), Some(&policy_default()));
+        let f = fixture(
+            &["unrelated-trae"],
+            Some(&["glm-5.3"]),
+            Some(&policy_default()),
+        );
         f.state.wb_enabled.store(false, Ordering::Relaxed);
         f.state.trae_enabled.store(false, Ordering::Relaxed);
         f.state.buddy_ai_enabled.store(true, Ordering::Relaxed);
@@ -2633,7 +2811,9 @@ mod tests {
             }],
             &["g1".to_string()],
         );
-        let r = f.resolve("glm-5.3").expect("双收录模型国际档开启应可走国际池");
+        let r = f
+            .resolve("glm-5.3")
+            .expect("双收录模型国际档开启应可走国际池");
         assert_eq!(r.pool, TargetPool::BuddyAi);
         assert_eq!(r.model, "glm-5.3");
     }
@@ -2654,7 +2834,10 @@ mod tests {
         assert!(p.fallback);
         // 非法值（kv 直写）
         crate::store::db(&dir)
-            .kv_set("dispatch_policy", &json!({"priority": ["wb", "", "trae"], "fallback": false}))
+            .kv_set(
+                "dispatch_policy",
+                &json!({"priority": ["wb", "", "trae"], "fallback": false}),
+            )
             .unwrap();
         // 批次 A：kv 直写后失效缓存（生产路径经 save_policy 自动失效）
         super::super::config_cache::invalidate(&dir, "dispatch_policy");
@@ -2672,7 +2855,10 @@ mod tests {
         p.per_model.insert("glm-5.3".into(), vec!["trae".into()]);
         save_policy(&dir, &p).unwrap();
         let loaded = load_policy(&dir);
-        assert_eq!(loaded.per_model.get("glm-5.3").unwrap(), &vec!["trae".to_string()]);
+        assert_eq!(
+            loaded.per_model.get("glm-5.3").unwrap(),
+            &vec!["trae".to_string()]
+        );
         assert!(loaded.updated_at > 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2696,9 +2882,16 @@ mod tests {
         f.seed_healthy(false);
         assert_eq!(f.resolve("hy4").unwrap().pool, TargetPool::Buddy);
         // Doubao-Seed-Evolving 仅 Trae → Trae（改前：None → SOLO）
-        let f2 = fixture(&["Doubao-Seed-Evolving"], Some(&["hy4"]), Some(&policy_default()));
+        let f2 = fixture(
+            &["Doubao-Seed-Evolving"],
+            Some(&["hy4"]),
+            Some(&policy_default()),
+        );
         f2.seed_healthy(true);
-        assert_eq!(f2.resolve("Doubao-Seed-Evolving").unwrap().pool, TargetPool::Trae);
+        assert_eq!(
+            f2.resolve("Doubao-Seed-Evolving").unwrap().pool,
+            TargetPool::Trae
+        );
         // glm-5.3 双源 → Buddy（改前：WB 优先）
         let f3 = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
         f3.seed_healthy(true);
@@ -2714,9 +2907,15 @@ mod tests {
         f.seed_healthy(true);
         f.seed_healthy(false);
         f.set_wb_enabled(false);
-        assert_eq!(f.resolve_no_session("glm-5.3").unwrap().pool, TargetPool::Trae);
+        assert_eq!(
+            f.resolve_no_session("glm-5.3").unwrap().pool,
+            TargetPool::Trae
+        );
         f.set_wb_enabled(true);
-        assert_eq!(f.resolve_no_session("glm-5.3").unwrap().pool, TargetPool::Buddy);
+        assert_eq!(
+            f.resolve_no_session("glm-5.3").unwrap().pool,
+            TargetPool::Buddy
+        );
     }
 
     /// 回退后软粘生效：同会话沿用实际服务的 Trae 池（TTL 内防抖动），
@@ -2744,7 +2943,11 @@ mod tests {
     /// Trae 目标透传模型名且无 effort 提示；Buddy 目标携带归一化模型
     #[test]
     fn t27_resolved_payload_shape() {
-        let f = fixture(&["glm-5.3"], Some(["glm-5.3"].as_slice()), Some(&policy_default()));
+        let f = fixture(
+            &["glm-5.3"],
+            Some(["glm-5.3"].as_slice()),
+            Some(&policy_default()),
+        );
         f.seed_healthy(true);
         f.seed_healthy(false);
         let b = f.resolve("glm-5.3").unwrap();
@@ -2776,7 +2979,11 @@ mod tests {
         // 单源模型：无其余健康池，链必空
         let f2 = fixture(&["Kimi-K3"], Some(&["hy4"]), Some(&policy_default()));
         f2.seed_healthy(true);
-        assert!(f2.resolve_no_session("Kimi-K3").unwrap().fallback_chain.is_empty());
+        assert!(f2
+            .resolve_no_session("Kimi-K3")
+            .unwrap()
+            .fallback_chain
+            .is_empty());
     }
 
     /// fallback 关闭：其余健康池不进链（policy.fallback 门控；路由行为不变）
@@ -2989,7 +3196,10 @@ mod tests {
         let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
         // 给 Trae 侧 api_models 条目补 rate=0.3（fixture 默认不带 rate）
         crate::store::db(&f.dir)
-            .kv_set("api_models", &json!([{"id": "glm-5.3", "label": "glm-5.3", "rate": 0.3}]))
+            .kv_set(
+                "api_models",
+                &json!([{"id": "glm-5.3", "label": "glm-5.3", "rate": 0.3}]),
+            )
             .unwrap();
         f.seed_healthy(true);
         f.seed_healthy(false);
@@ -3015,7 +3225,10 @@ mod tests {
         let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
         // Trae 倍率 0.06 明显低于 Buddy 目录 0.5
         crate::store::db(&f.dir)
-            .kv_set("api_models", &json!([{"id": "glm-5.3", "label": "glm-5.3", "rate": 0.06}]))
+            .kv_set(
+                "api_models",
+                &json!([{"id": "glm-5.3", "label": "glm-5.3", "rate": 0.06}]),
+            )
             .unwrap();
         super::super::config_cache::invalidate(&f.dir, "api_models");
         // Trae 无到期数据；Buddy 有到期时间（修复前：Buddy 靠到期键恒胜）
@@ -3176,7 +3389,10 @@ mod tests {
         assert_eq!(f.resolve("glm-5.3").unwrap().pool, TargetPool::Buddy);
         // 绑定 trae 的 Key 同会话请求：粘性池 ≠ 绑定池不沿用，绑定序覆盖全局策略
         f.seed_key("k1", "trae", &[]);
-        assert_eq!(f.resolve_key("glm-5.3", "k1").unwrap().pool, TargetPool::Trae);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k1").unwrap().pool,
+            TargetPool::Trae
+        );
     }
 
     /// 绑定池 > 会话池粘性（双向）：粘性池 ≠ 当前 Key 绑定池时不沿用，
@@ -3189,11 +3405,20 @@ mod tests {
         f.seed_key("k1", "trae", &[]);
         f.seed_key("k2", "buddy", &[]);
         // k1 → Trae，写粘性 Trae
-        assert_eq!(f.resolve_key("glm-5.3", "k1").unwrap().pool, TargetPool::Trae);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k1").unwrap().pool,
+            TargetPool::Trae
+        );
         // 同会话 k2：粘性 Trae ≠ 绑定 Buddy → 不沿用 → Buddy
-        assert_eq!(f.resolve_key("glm-5.3", "k2").unwrap().pool, TargetPool::Buddy);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k2").unwrap().pool,
+            TargetPool::Buddy
+        );
         // 同会话 k1：粘性 Buddy ≠ 绑定 Trae → 不沿用 → Trae
-        assert_eq!(f.resolve_key("glm-5.3", "k1").unwrap().pool, TargetPool::Trae);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k1").unwrap().pool,
+            TargetPool::Trae
+        );
     }
 
     /// 绑定池不健康：fallback 开（默认）→ 回退另一池 + warn 日志（D1 优先非硬限制）
@@ -3205,7 +3430,9 @@ mod tests {
         let r = f.resolve_key("glm-5.3", "k1").unwrap();
         assert_eq!(r.pool, TargetPool::Buddy);
         assert_eq!(r.fallback_from, Some(TargetPool::Trae));
-        assert!(f.app_log_contains("dispatch fallback: model=glm-5.3 pool=buddy preferred=trae reason=no_healthy_account"));
+        assert!(f.app_log_contains(
+            "dispatch fallback: model=glm-5.3 pool=buddy preferred=trae reason=no_healthy_account"
+        ));
 
         // fallback 关：绑定池不健康 → 显式报错（不回退）
         let mut p = policy_default();
@@ -3227,7 +3454,10 @@ mod tests {
         f.seed_healthy(true);
         f.seed_healthy(false); // 池内仅 b1，不在白名单
         f.seed_key("k1", "buddy", &["b2"]);
-        assert_eq!(f.resolve_key("glm-5.3", "k1").unwrap().pool, TargetPool::Trae);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k1").unwrap().pool,
+            TargetPool::Trae
+        );
 
         let mut p = policy_default();
         p.fallback = false;
@@ -3259,7 +3489,10 @@ mod tests {
         f.seed_healthy(true);
         f.seed_healthy(false);
         f.seed_key("k1", "openai", &[]);
-        assert_eq!(f.resolve_key("glm-5.3", "k1").unwrap().pool, TargetPool::Buddy);
+        assert_eq!(
+            f.resolve_key("glm-5.3", "k1").unwrap().pool,
+            TargetPool::Buddy
+        );
     }
 
     /// routes::trae_pool_constraints 四种作用域（复用本模块 Fixture 构造状态）：
@@ -3269,13 +3502,28 @@ mod tests {
         let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), None);
         // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
         f.seed_key("k0", "", &["b1"]);
-        f.seed_key_cfg("k1", "trae", &["t1", "t2"], super::super::api_keys::MODE_DEDICATED, "t2");
+        f.seed_key_cfg(
+            "k1",
+            "trae",
+            &["t1", "t2"],
+            super::super::api_keys::MODE_DEDICATED,
+            "t2",
+        );
         f.seed_key("k2", "buddy", &["b1"]);
-        f.seed_key_cfg("k3", "trae", &["t1"], super::super::api_keys::MODE_EXPIRE_FIRST, "");
+        f.seed_key_cfg(
+            "k3",
+            "trae",
+            &["t1"],
+            super::super::api_keys::MODE_EXPIRE_FIRST,
+            "",
+        );
 
         // 未绑定 Key：白名单历来只作用 WB 池，绝不波及 Trae 池（F-35 兼容红线）
         let (a, d) = super::super::routes::trae_pool_constraints(&f.state, "k0");
-        assert!(a.is_none() && d.is_none(), "未绑定 Key 的白名单不得作用于 Trae 池");
+        assert!(
+            a.is_none() && d.is_none(),
+            "未绑定 Key 的白名单不得作用于 Trae 池"
+        );
 
         // 绑定 trae + 专一：白名单与 dedicated 均提取（dedicated 非空优先于 allowed 首个）
         let (a, d) = super::super::routes::trae_pool_constraints(&f.state, "k1");
@@ -3338,7 +3586,7 @@ mod tests {
     fn t40_no_healthy_detail_key_constraints() {
         let f = fixture(&[], None, None);
         f.seed_healthy(true); // trae 池健康账号 t1
-        // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
+                              // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
         f.seed_key("k1", "trae", &["t9"]); // 白名单指向池外账号
         f.seed_key("k2", "trae", &["t1"]); // 白名单命中池内健康账号
 
@@ -3365,10 +3613,10 @@ mod tests {
     fn t40b_no_healthy_detail_hint_pool_mismatch() {
         let f = fixture(&[], None, None);
         f.seed_healthy(true); // trae 池健康账号 t1（healthy=1，在作用域外）
-        // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
+                              // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
         f.seed_key("k1", "", &["buddy-ai:u1", "buddy-ai:u2"]); // 白名单仅国际版账号
-        // 专一锁他池变体：白名单指向 buddy-ai + 专一指向 qoder → trae 整体排除
-        // （dedicated 不随行，且 dedicated 指向池对约束涉及池列表有可见增量 qoder）
+                                                               // 专一锁他池变体：白名单指向 buddy-ai + 专一指向 qoder → trae 整体排除
+                                                               // （dedicated 不随行，且 dedicated 指向池对约束涉及池列表有可见增量 qoder）
         f.seed_key_cfg("k2", "", &["buddy-ai:u1"], "dedicated", "qoder:u9");
 
         let msg = super::super::routes::no_healthy_detail(&f.state, TargetPool::Trae, "k1");
@@ -3388,7 +3636,10 @@ mod tests {
 
         let msg2 = super::super::routes::no_healthy_detail(&f.state, TargetPool::Trae, "k2");
         assert!(msg2.contains("whitelist=0"), "{msg2}");
-        assert!(msg2.contains("dedicated=-"), "非归属池排除分支 dedicated 不随行: {msg2}");
+        assert!(
+            msg2.contains("dedicated=-"),
+            "非归属池排除分支 dedicated 不随行: {msg2}"
+        );
         assert!(
             msg2.contains("hint=该 Key 的账号约束均指向其他资源池（buddy-ai/qoder）"),
             "dedicated 指向池应并入约束涉及池列表: {msg2}"
@@ -3445,7 +3696,6 @@ mod tests {
         );
     }
 
-
     /// issue #136 修复2：候选池耗尽/提前终止落逐池归因日志——「白名单把池排除」
     /// （trae=no_healthy_account）与「源剔除」（buddy=switch_off/no_source）一行可辨；
     /// 实证路径是循环内提前 return（单可用池失败即终止），非循环末尾 exhausted 块
@@ -3461,7 +3711,13 @@ mod tests {
         let r = f.resolve_key("glm-5.3", "k1");
         // 错误指向最后尝试的池（随 smart 排序可能为 trae/buddy），本用例只验证归因
         assert!(
-            matches!(r, Err(DispatchError::NoHealthy(TargetPool::Trae | TargetPool::Buddy, _))),
+            matches!(
+                r,
+                Err(DispatchError::NoHealthy(
+                    TargetPool::Trae | TargetPool::Buddy,
+                    _
+                ))
+            ),
             "{r:?}"
         );
         assert!(
@@ -3478,7 +3734,10 @@ mod tests {
         );
         // qoder 有 glm-5.3 源但 fixture qoder_enabled=false → switch_off
         //（审查 F-3 细分归因：开关未启用 ≠ 无源；无源才记 no_source）
-        assert!(f.app_log_contains("qoder=switch_off"), "开关未启用的有源池应记 switch_off");
+        assert!(
+            f.app_log_contains("qoder=switch_off"),
+            "开关未启用的有源池应记 switch_off"
+        );
     }
 
     /// 修复1 直测：调度阶段失败落 API 请求日志——NoHealthy → status=503、
@@ -3487,7 +3746,7 @@ mod tests {
     fn t41_dispatch_error_logs_request() {
         let f = fixture(&[], None, None);
         f.seed_healthy(true); // trae 池健康账号 t1
-        // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
+                              // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
         f.seed_key("k1", "trae", &["t9"]); // 白名单指向池外 → healthy_in_scope=0
 
         let resp = super::super::routes::dispatch_error_response(
@@ -3513,9 +3772,18 @@ mod tests {
             .expect("应存在 pool=trae model=glm-5.3 日志行");
         assert!(line.contains("status=503"), "{line}");
         assert!(line.contains("key=k1"), "{line}");
-        assert!(line.contains("uid=- "), "调度阶段未取号，uid 应为占位符: {line}");
-        assert!(line.contains(" acct=- "), "调度阶段无账号，acct 应为占位符: {line}");
-        assert!(line.contains("error=no healthy account available"), "{line}");
+        assert!(
+            line.contains("uid=- "),
+            "调度阶段未取号，uid 应为占位符: {line}"
+        );
+        assert!(
+            line.contains(" acct=- "),
+            "调度阶段无账号，acct 应为占位符: {line}"
+        );
+        assert!(
+            line.contains("error=no healthy account available"),
+            "{line}"
+        );
         assert!(line.contains("healthy_in_scope=0"), "{line}");
     }
 
@@ -3546,17 +3814,26 @@ mod tests {
         .unwrap();
         let r = resolve_target(&f.state, "glm-5.3", &bg_body(), None).unwrap();
         assert_eq!(r.pool, TargetPool::Buddy);
-        assert_eq!(r.model, "glm-5.3-flash", "降级候选 ∩ 白名单 → 白名单内最低倍率");
+        assert_eq!(
+            r.model, "glm-5.3-flash",
+            "降级候选 ∩ 白名单 → 白名单内最低倍率"
+        );
 
         // 白名单仅含原模型 → 候选集只剩 glm-5.3，不落入被禁模型
         super::super::unified_catalog::save_whitelist(&f.dir, &["GLM-5.3".to_string()]).unwrap();
         let r = resolve_target(&f.state, "glm-5.3", &bg_body(), None).unwrap();
-        assert_eq!(r.model, "glm-5.3", "降级候选不在白名单 → 跳过降级保持原模型");
+        assert_eq!(
+            r.model, "glm-5.3",
+            "降级候选不在白名单 → 跳过降级保持原模型"
+        );
 
         // 白名单清空（不限）→ 正常降级到目录最低倍率 hy4-preview
         super::super::unified_catalog::save_whitelist(&f.dir, &[]).unwrap();
         let r = resolve_target(&f.state, "glm-5.3", &bg_body(), None).unwrap();
-        assert_eq!(r.model, "hy4-preview", "空白名单不限 → 后台任务降级取目录最低倍率");
+        assert_eq!(
+            r.model, "hy4-preview",
+            "空白名单不限 → 后台任务降级取目录最低倍率"
+        );
     }
 
     /// 审查 #19 Case A 回归锁定：国际档开启 + 双收录模型（glm-5.3 ∈ CN∩Intl），
@@ -3724,7 +4001,9 @@ mod tests {
         let mut p = policy_default();
         p.strategy = DispatchStrategy::Priority;
         p.priority = vec!["trae".into(), "buddy".into()];
-        crate::store::db(&f.dir).kv_set("dispatch_policy", &p).unwrap();
+        crate::store::db(&f.dir)
+            .kv_set("dispatch_policy", &p)
+            .unwrap();
         super::super::config_cache::invalidate(&f.dir, "dispatch_policy");
         let r = f.resolve_no_session("dsv4-pro").unwrap();
         assert_eq!(r.pool, TargetPool::Trae);

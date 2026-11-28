@@ -55,77 +55,180 @@ struct SchedTask {
 const TASKS: &[SchedTask] = &[
     // Trae 每日签到：默认 09:00，环境配置页可改（settings.trae_checkin_hhmm）；
     // Windows 计划任务（AIWorkAssistant_DailyCheckin）注册时间复用同一设置值
-    SchedTask { key: "trae-checkin", name: "Trae 每日签到", hhmm: "09:00", kind: "fix" },
+    SchedTask {
+        key: "trae-checkin",
+        name: "Trae 每日签到",
+        hhmm: "09:00",
+        kind: "fix",
+    },
     // Trae JWT 定时续期（issue #27 → issue #201 P2）：kind "renew" → 每 6 小时
     //（对齐 qoder-refresh 先例）。原 daily 09:00 仅一次机会，PC 关机错过窗口或
     // 瞬态失败即整日停摆；48h 惰性窗内 6h 间隔最多 8 次触发，单次瞬态失败可自愈。
     // 轮换次数不受影响：是否真正刷新仍由 lazy_refresh_needed 门控（每 tick 全量
     // 判定，未到期即空转）。开关（settings.jwt_renew_enabled）与时刻设置
     //（jwt_renew_hhmm）保留兼容：开关仍生效；hhmm 不再参与判定（EveryHours 模式）
-    SchedTask { key: "trae-renew", name: "Trae JWT 定时续期", hhmm: "09:00", kind: "renew" },
-    SchedTask { key: "wb-checkin", name: "WorkBuddy 每日签到", hhmm: "09:10", kind: "fix" },
+    SchedTask {
+        key: "trae-renew",
+        name: "Trae JWT 定时续期",
+        hhmm: "09:00",
+        kind: "renew",
+    },
+    SchedTask {
+        key: "wb-checkin",
+        name: "WorkBuddy 每日签到",
+        hhmm: "09:10",
+        kind: "fix",
+    },
     // WorkBuddy 每日成长（任务配置页）：默认 09:00 可改（settings.wb_growth_hhmm）；
     // 成长三开关驱动（旅行/盲盒/任务），全关时空轮无副作用
-    SchedTask { key: "wb-growth", name: "WorkBuddy 每日成长", hhmm: "09:00", kind: "fix" },
+    SchedTask {
+        key: "wb-growth",
+        name: "WorkBuddy 每日成长",
+        hhmm: "09:00",
+        kind: "fix",
+    },
     // F-09 兜底续期：lazy 24h（到期前 24h 内才真正刷新），每天跑一次是安全超集
-    SchedTask { key: "wb-renew", name: "WorkBuddy token 兜底续期", hhmm: "10:30", kind: "fix" },
-    SchedTask { key: "doubao-keepalive", name: "豆包会话每日续期", hhmm: "09:20", kind: "fix" },
-    SchedTask { key: "doubao-quota", name: "豆包会员额度每日巡检", hhmm: "09:30", kind: "fix" },
+    SchedTask {
+        key: "wb-renew",
+        name: "WorkBuddy token 兜底续期",
+        hhmm: "10:30",
+        kind: "fix",
+    },
+    SchedTask {
+        key: "doubao-keepalive",
+        name: "豆包会话每日续期",
+        hhmm: "09:20",
+        kind: "fix",
+    },
+    SchedTask {
+        key: "doubao-quota",
+        name: "豆包会员额度每日巡检",
+        hhmm: "09:30",
+        kind: "fix",
+    },
     // 豆包数据同步（2026-10-28，对齐 Trae/Buddy/Qoder 积分同步五模式）：额度巡检
     // run_batch（quota + detail 探针）→ 池回写；页面全部读本地池，不再每次打开都
     // 依赖远端/重扫。默认 every_hours 每 2 小时（settings.doubao_sync_mode/hours/hhmm，
     // 环境配置-任务配置可改）
-    SchedTask { key: "doubao-sync", name: "豆包额度数据同步", hhmm: "23:50", kind: "credits" },
+    SchedTask {
+        key: "doubao-sync",
+        name: "豆包额度数据同步",
+        hhmm: "23:50",
+        kind: "credits",
+    },
     // 豆包每日签到（landing/checkin）：默认 09:15 错峰 quota 09:30，环境配置页可改
     //（settings.doubao_checkin_hhmm）；结果按日落库（doubao_checkin_results）
-    SchedTask { key: "doubao-checkin", name: "豆包每日签到", hhmm: "09:15", kind: "fix" },
+    SchedTask {
+        key: "doubao-checkin",
+        name: "豆包每日签到",
+        hhmm: "09:15",
+        kind: "fix",
+    },
     // F-80 Qoder 每日签到：默认 10:15 单次覆盖「0 点签到」与「10:00 登录奖励」双活动
     //（§2.2 调度设计结论；settings.qoder_checkin_hhmm 可改，任务配置页）
-    SchedTask { key: "qoder-checkin", name: "Qoder 每日签到", hhmm: "10:15", kind: "fix" },
+    SchedTask {
+        key: "qoder-checkin",
+        name: "Qoder 每日签到",
+        hhmm: "10:15",
+        kind: "fix",
+    },
     // Buddy 国际版每日活跃打卡（阶段 3b，§4.5 补篇）：网页会话 + 沙箱 ACP 跑完一轮
     // → completed 后服务端自动入账 30/50 积分（无 claim 端点）；默认 09:20 可改
     //（settings.buddy_ai_checkin_hhmm）；开关独立（buddy_ai_checkin_enabled，默认关）
-    SchedTask { key: "buddy-ai-checkin", name: "Buddy 国际版每日活跃打卡", hhmm: "09:20", kind: "fix" },
+    SchedTask {
+        key: "buddy-ai-checkin",
+        name: "Buddy 国际版每日活跃打卡",
+        hhmm: "09:20",
+        kind: "fix",
+    },
     // Buddy 国际版凭证兜底续期（2026-10-16 六页对齐批 3，对齐国内 wb-renew）：
     // lazy 48h——AT 到期前 48h 内才真正刷新；开关独立（默认开，环境配置页可关）
-    SchedTask { key: "buddy-ai-renew", name: "Buddy 国际版凭证兜底续期", hhmm: "10:35", kind: "fix" },
+    SchedTask {
+        key: "buddy-ai-renew",
+        name: "Buddy 国际版凭证兜底续期",
+        hhmm: "10:35",
+        kind: "fix",
+    },
     // Buddy 国际版积分数据同步（对齐国内看板同步口径）：get-user-resource 全池
     // 取数 → 池三键回写 + 当日快照落库（趋势曲线数据源）；五模式可配
     //（off/hourly/every_hours/every_days/daily，settings.buddy_ai_credits_sync_mode，
     // daily 时刻默认 23:45 错峰）
-    SchedTask { key: "buddy-ai-credits-sync", name: "Buddy 国际版积分数据同步", hhmm: "23:45", kind: "credits" },
+    SchedTask {
+        key: "buddy-ai-credits-sync",
+        name: "Buddy 国际版积分数据同步",
+        hhmm: "23:45",
+        kind: "credits",
+    },
     // 看板数据同步（原快照任务升级为可配置频率：每日 HH:MM / 每小时 / 关闭）：
     // wb 侧含积分 fresh 拉取+池回写+快照、Token 统计重扫与官方用量刷新；
     // 排到晚間接近日末，差分口径最准；此前无定时写入是近 7 日消耗缺天的根因
-    SchedTask { key: "wb-credits-snapshot", name: "WorkBuddy 积分与 Token 数据同步", hhmm: "23:30", kind: "credits" },
-    SchedTask { key: "trae-credits-snapshot", name: "Trae 积分数据同步", hhmm: "23:40", kind: "credits" },
+    SchedTask {
+        key: "wb-credits-snapshot",
+        name: "WorkBuddy 积分与 Token 数据同步",
+        hhmm: "23:30",
+        kind: "credits",
+    },
+    SchedTask {
+        key: "trae-credits-snapshot",
+        name: "Trae 积分数据同步",
+        hhmm: "23:40",
+        kind: "credits",
+    },
     // Trae 消耗明细同步（issue #61）：usage_history 此前只有前端点「更新消耗明细」才拉，
     // 页面常驻时快照停留在最后打开时刻。跟随 trae_credits_sync_mode 频率；daily 模式用
     // 内置 23:50（不与积分同步共占配置时刻，天然错峰 10 分钟）
-    SchedTask { key: "trae-usage-sync", name: "Trae 消耗明细同步", hhmm: "23:50", kind: "credits" },
+    SchedTask {
+        key: "trae-usage-sync",
+        name: "Trae 消耗明细同步",
+        hhmm: "23:50",
+        kind: "credits",
+    },
     // F-80 Qoder 积分数据同步：与 Buddy/Trae 同款四模式（off/hourly/daily/every_hours，
     // settings.qoder_credits_sync_mode；daily 时刻可改，默认 23:40；mode 缺失时 state 按旧 enabled 派生）
-    SchedTask { key: "qoder-credits-snapshot", name: "Qoder 积分数据同步", hhmm: "23:40", kind: "credits" },
+    SchedTask {
+        key: "qoder-credits-snapshot",
+        name: "Qoder 积分数据同步",
+        hhmm: "23:40",
+        kind: "credits",
+    },
     // F-80 Qoder 凭证 6h 兜底刷新（kind "refresh" → EveryHours(6)；hhmm 不参与判定）。
     // 空池空转；开关独立（settings.qoder_token_renew_enabled，默认开，环境配置页可关）
-    SchedTask { key: "qoder-refresh", name: "Qoder 凭证定时刷新", hhmm: "06:00", kind: "refresh" },
-    // Qoder 会话流水定时合并（kind "compact" → EveryHours(6)；hhmm 不参与判定）：
-    // 每 6 小时把「7 天前」的请求级流水按 (date, uid, preview) 合并为单行
-    // （幂等自愈，积分/token 合计不变；历史行 session_id 为随机值，按 preview
-    // 归并才对旧行生效）。展示层另有读时聚合（qoder_sessions_query 两遍归并），
-    // 本任务只负责压缩历史行体积；开关独立（settings.qoder_sessions_compact_enabled，
-    // 默认开，环境配置页可改）
-    SchedTask { key: "qoder-sessions-compact", name: "Qoder 会话流水定时合并", hhmm: "04:30", kind: "compact" },
+    SchedTask {
+        key: "qoder-refresh",
+        name: "Qoder 凭证定时刷新",
+        hhmm: "06:00",
+        kind: "refresh",
+    },
     // 模型同步（每日 HH:MM，默认开；无账号时静默跳过不计失败，对齐 models-sync 惯例）
-    SchedTask { key: "trae-models-sync", name: "Trae 模型列表同步", hhmm: "05:40", kind: "models" },
-    SchedTask { key: "wb-catalog-sync", name: "WorkBuddy 模型目录同步", hhmm: "05:45", kind: "models" },
+    SchedTask {
+        key: "trae-models-sync",
+        name: "Trae 模型列表同步",
+        hhmm: "05:40",
+        kind: "models",
+    },
+    SchedTask {
+        key: "wb-catalog-sync",
+        name: "WorkBuddy 模型目录同步",
+        hhmm: "05:45",
+        kind: "models",
+    },
     // Qoder 模型目录同步（p3-3 收尾）：真 COSY 签名拉 model/list → adopt_remote
     // 替换 CN 区缓存；开关/时刻独立（settings.qoder_catalog_sync_enabled /
     // qoder_catalog_sync_hhmm，均默认开，环境配置页可改；空池/无凭证静默跳过不计失败）
-    SchedTask { key: "qoder-catalog-sync", name: "Qoder 模型目录同步", hhmm: "05:50", kind: "models" },
+    SchedTask {
+        key: "qoder-catalog-sync",
+        name: "Qoder 模型目录同步",
+        hhmm: "05:50",
+        kind: "models",
+    },
     // Buddy 国际版模型目录同步（2026-10-16）：/v3/config 直连拉取（动态目录替换，
     // 与 API 服务启动挂点互补）；开关/时刻独立（默认开，05:55 错峰）
-    SchedTask { key: "buddy-ai-catalog-sync", name: "Buddy 国际版模型目录同步", hhmm: "05:55", kind: "models" },
+    SchedTask {
+        key: "buddy-ai-catalog-sync",
+        name: "Buddy 国际版模型目录同步",
+        hhmm: "05:55",
+        kind: "models",
+    },
 ];
 
 /// 启动调度线程（main.rs setup 调用；启动 90s 后首跑，避开启动高峰）
@@ -151,9 +254,6 @@ const HOURLY_INTERVAL_MS: i64 = 60 * 60_000;
 /// qoder-refresh 档位：每 6 小时兜底刷新一次凭证（设计 v1.3 §M4；
 /// 客户端 token 惰性窗 7h > 6h 调度间隔，任一 tick 必落窗内，确保过期令牌被续）
 const REFRESH_INTERVAL_HOURS: i64 = 6;
-/// qoder-sessions-compact 档位：每 6 小时合并一次「当天之前」的会话流水
-/// （当天数据由查询层读时聚合即时呈现，无等待诉求）
-const COMPACT_INTERVAL_HOURS: i64 = 6;
 /// 审查修复（第6项）：buddy-ai 打卡整轮连续全败暂停阈值——失效凭证（封禁/会话失效/
 /// refresh 永久拒绝）触发的整轮失败不可自愈（T7/BL-5「401 可自愈」只覆盖凭证类瞬时
 /// 失效），全天 30min 冷却重试 + 每日首败通知是纯噪声；达阈值当日暂停，次日自动重置
@@ -233,8 +333,6 @@ fn sched_plan(st: &AppState, t: &SchedTask) -> SchedPlan {
         // Trae JWT 续期（issue #201 P2）：固定每 6 小时（hhmm 不参与判定；开关 settings.jwt_renew_enabled）；
         // 真实刷新仍由 lazy_refresh_needed 门控，轮换频率不因调度加密而增加
         "renew" => SchedPlan::EveryHours(REFRESH_INTERVAL_HOURS),
-        // Qoder 会话流水合并：固定每 6 小时（hhmm 不参与判定；开关 settings.qoder_sessions_compact_enabled）
-        "compact" => SchedPlan::EveryHours(COMPACT_INTERVAL_HOURS),
         _ => SchedPlan::Daily(effective_hhmm(st, t)),
     }
 }
@@ -262,8 +360,8 @@ fn tick(app: &AppHandle, st: &AppState) {
     let today = now.format("%Y-%m-%d").to_string();
     let now_hm = now.format("%H:%M").to_string();
     // 网关运行态句柄（main.rs manage；积分类任务运行中回写池快照用，issue #67）
-    let api_runtime = app
-        .state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
+    let api_runtime =
+        app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
     let mut ran_this_tick: usize = 0;
     for t in TASKS {
         // 触发判定（trigger 用于日志展示：「每日 HH:MM」/「每小时」/「每N小时」）
@@ -354,11 +452,17 @@ fn tick(app: &AppHandle, st: &AppState) {
                 if v.get("skipped_busy").is_some() {
                     fs_utils::app_log(
                         &st.data_dir,
-                        &format!("[调度器] {}（{}）：{}（不记当日已跑，稍后重试）", t.name, trigger, summary),
+                        &format!(
+                            "[调度器] {}（{}）：{}（不记当日已跑，稍后重试）",
+                            t.name, trigger, summary
+                        ),
                     );
                 } else if v.get("skipped_empty_pool").is_none() {
                     mark_run(st, t.key, &today, &summary);
-                    fs_utils::app_log(&st.data_dir, &format!("[调度器] {}（{}）：{}", t.name, trigger, summary));
+                    fs_utils::app_log(
+                        &st.data_dir,
+                        &format!("[调度器] {}（{}）：{}", t.name, trigger, summary),
+                    );
                     // 定时任务完成推送（issue #222）：默认关（notify_on_task_success）。
                     // 普通空池 skipped（无账号空转，「无 X 账号」类 summary）与 empty_pool
                     // 同义不推——审查修复 #5：避免 trivial skip 噪声耗尽渠道免费额度；
@@ -397,15 +501,24 @@ fn tick(app: &AppHandle, st: &AppState) {
                 let first_fail_today = match last_fail_ts(st, t.key) {
                     None => true,
                     Some(ts) => {
-                        let prev_date = chrono::DateTime::from_timestamp_millis(ts)
-                            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
+                        let prev_date = chrono::DateTime::from_timestamp_millis(ts).map(|d| {
+                            d.with_timezone(&chrono::Local)
+                                .format("%Y-%m-%d")
+                                .to_string()
+                        });
                         prev_date.as_deref() != Some(today.as_str())
                     }
                 };
                 mark_fail(st, t.key, &summary);
                 // 退避窗口按实际分钟数展示（连续失败 30→60→120 分钟封顶）
                 let cooldown_min = (retry_cooldown_ms(st, t.key) / 60_000).max(1);
-                fs_utils::app_log(&st.data_dir, &format!("[调度器] {}（{}）失败，{cooldown_min} 分钟后重试：{}", t.name, trigger, summary));
+                fs_utils::app_log(
+                    &st.data_dir,
+                    &format!(
+                        "[调度器] {}（{}）失败，{cooldown_min} 分钟后重试：{}",
+                        t.name, trigger, summary
+                    ),
+                );
                 // 调度任务失败通知（通知渠道面板）：推 Bark/Webhook/Server酱（无 AppHandle，仅渠道；
                 // 渠道失败静默，绝不影响调度循环）
                 if first_fail_today {
@@ -487,8 +600,6 @@ fn enabled(st: &AppState, key: &str) -> bool {
         "buddy-ai-renew" => st.settings().buddy_ai_renew_enabled,
         // Qoder 凭证定时续期（环境配置页可关；默认开，每 6h 兜底刷新）
         "qoder-refresh" => st.settings().qoder_token_renew_enabled,
-        // Qoder 会话流水定时合并（环境配置页可关；默认开，每日 04:30）
-        "qoder-sessions-compact" => st.settings().qoder_sessions_compact_enabled,
         // 豆包会话每日续期（issue #147）：环境配置页可关（默认开）
         "doubao-keepalive" => st.settings().doubao_keepalive_enabled,
         // 豆包会员额度每日巡检（issue #147）：环境配置页可关（默认开）
@@ -497,10 +608,12 @@ fn enabled(st: &AppState, key: &str) -> bool {
         "doubao-checkin" => st.settings().doubao_checkin_enabled,
         // 看板数据同步（积分/Token/消耗明细）：mode=off 即关闭（其余模式均视为启用；
         // buddy-ai 旧 enabled 布尔已由 state 归一化派生进 mode）
-        "wb-credits-snapshot" | "trae-credits-snapshot" | "trae-usage-sync" | "qoder-credits-snapshot"
-        | "buddy-ai-credits-sync" | "doubao-sync" => {
-            credits_sync_mode(st, key) != "off"
-        }
+        "wb-credits-snapshot"
+        | "trae-credits-snapshot"
+        | "trae-usage-sync"
+        | "qoder-credits-snapshot"
+        | "buddy-ai-credits-sync"
+        | "doubao-sync" => credits_sync_mode(st, key) != "off",
         // 模型同步开关（默认开；无账号时任务内部静默跳过不计失败）
         "wb-catalog-sync" => st.settings().wb_catalog_sync_enabled,
         "buddy-ai-catalog-sync" => st.settings().buddy_ai_catalog_sync_enabled,
@@ -534,12 +647,15 @@ fn run_task(
             // =丢积分，mark_run 固化「当日已跑」会让当日导入账号失去调度补打——
             // 空池提前返回 skipped_empty_pool，tick 不 mark_run、下一 tick 补打
             if accounts.accounts.is_empty() {
-                return Ok(json!({ "ok": true, "skipped": "无 Trae 账号", "skipped_empty_pool": true }));
+                return Ok(
+                    json!({ "ok": true, "skipped": "无 Trae 账号", "skipped_empty_pool": true }),
+                );
             }
             let retry = st.settings().retry.max(0) as u32;
             let mut events: Vec<Value> = Vec::new();
-            let done =
-                super::trae_checkin::run_round(st, &accounts.accounts, retry, &mut |ev| events.push(ev.clone()));
+            let done = super::trae_checkin::run_round(st, &accounts.accounts, retry, &mut |ev| {
+                events.push(ev.clone())
+            });
             let failed = done.get("failed").and_then(Value::as_i64).unwrap_or(0);
             let failed_permanent = events
                 .iter()
@@ -555,7 +671,10 @@ fn run_task(
                     // 无效重试 + 每轮失败推送噪声
                     matches!(
                         e.get("error_type").and_then(Value::as_str),
-                        Some("BadJwt") | Some("SessionDead") | Some("AuthRejected") | Some("DeviceSigned")
+                        Some("BadJwt")
+                            | Some("SessionDead")
+                            | Some("AuthRejected")
+                            | Some("DeviceSigned")
                     )
                 })
                 .count() as i64;
@@ -583,17 +702,26 @@ fn run_task(
             // 可见），不再被 unwrap_or_default 吞成空池静默 skipped_empty_pool
             let pool = crate::store::docs::wb_pool_load_checked(&crate::store::db(&st.data_dir))
                 .map_err(|e| format!("WorkBuddy 账号池读取失败：{e}"))?;
-            if pool.get("accounts").and_then(Value::as_array).map(|a| a.is_empty()).unwrap_or(true) {
-                return Ok(json!({ "ok": true, "skipped": "无 WorkBuddy 账号", "skipped_empty_pool": true }));
+            if pool
+                .get("accounts")
+                .and_then(Value::as_array)
+                .map(|a| a.is_empty())
+                .unwrap_or(true)
+            {
+                return Ok(
+                    json!({ "ok": true, "skipped": "无 WorkBuddy 账号", "skipped_empty_pool": true }),
+                );
             }
-            let _round = match crate::commands::workbuddy::try_acquire_wb_round("调度器签到", &st.data_dir) {
-                Ok(g) => g,
-                Err(why) => {
-                    // skipped_busy：抢不到轮次锁（UI 路径/CLI 在跑）= 幂等跳过而非失败（对齐
-                    // qoder-checkin）——返 Err 会触发当日首败误报通知 + 白耗 Server酱 额度
-                    return Ok(json!({ "ok": true, "skipped": why, "skipped_busy": true }));
-                }
-            };
+            let _round =
+                match crate::commands::workbuddy::try_acquire_wb_round("调度器签到", &st.data_dir)
+                {
+                    Ok(g) => g,
+                    Err(why) => {
+                        // skipped_busy：抢不到轮次锁（UI 路径/CLI 在跑）= 幂等跳过而非失败（对齐
+                        // qoder-checkin）——返 Err 会触发当日首败误报通知 + 白耗 Server酱 额度
+                        return Ok(json!({ "ok": true, "skipped": why, "skipped_busy": true }));
+                    }
+                };
             // issue #134 方案3：当日连续整轮全败门禁（疑似凭证级失效，重试注定失败）——
             // 达阈值当日暂停，mark_run 记「今日已处理」终止全天退避重试链，次日自动恢复
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -646,13 +774,15 @@ fn run_task(
         // WorkBuddy 每日成长（任务配置页）：成长三开关驱动，抢完整轮次锁（issue #134
         // 方案2+4）与 UI 路径/CLI 计划任务互斥
         "wb-growth" => {
-            let _round = match crate::commands::workbuddy::try_acquire_wb_round("调度器成长", &st.data_dir) {
-                Ok(g) => g,
-                Err(why) => {
-                    // skipped_busy：对齐 qoder-checkin/wb-checkin 的幂等跳过（防误报通知）
-                    return Ok(json!({ "ok": true, "skipped": why, "skipped_busy": true }));
-                }
-            };
+            let _round =
+                match crate::commands::workbuddy::try_acquire_wb_round("调度器成长", &st.data_dir)
+                {
+                    Ok(g) => g,
+                    Err(why) => {
+                        // skipped_busy：对齐 qoder-checkin/wb-checkin 的幂等跳过（防误报通知）
+                        return Ok(json!({ "ok": true, "skipped": why, "skipped_busy": true }));
+                    }
+                };
             // issue #134 方案3：当日连续整轮全败门禁（同 wb-checkin，独立连击键）
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             let prev_streak = wb_round_fail_streak(st, WB_GROWTH_STREAK_KEY, &today);
@@ -721,7 +851,9 @@ fn run_task(
         // refresh 永久拒绝），连续 ≥3 整轮全败当日暂停，不再全天冷却空转
         "buddy-ai-checkin" => {
             let Ok(_round) = crate::commands::workbuddy::try_acquire_buddy_ai_round() else {
-                return Ok(json!({ "ok": true, "skipped": "已有 buddy-ai 打卡任务在执行中，本轮跳过", "skipped_busy": true }));
+                return Ok(
+                    json!({ "ok": true, "skipped": "已有 buddy-ai 打卡任务在执行中，本轮跳过", "skipped_busy": true }),
+                );
             };
             // 审查修复（第6项）：门禁置于轮次锁之后（对齐「通过开关与轮次锁检查后」）。
             // skipped_fail_streak 不设 skipped_busy → 走 tick 通用 mark_run 分支记
@@ -738,7 +870,9 @@ fn run_task(
                 }));
             }
             let mut events: Vec<Value> = Vec::new();
-            let done = super::buddy_ai_checkin::run_checkin_round(st, runtime, &mut |ev| events.push(ev.clone()));
+            let done = super::buddy_ai_checkin::run_checkin_round(st, runtime, &mut |ev| {
+                events.push(ev.clone())
+            });
             // 审查 #15：空池空轮透传 skipped_empty_pool——tick 据此不 mark_run 且
             // 静默（当日新增账号保留调度补打机会）；连击统计无需更新（ok/already/
             // failed 全 0，buddy_ai_streak_next 原值返回），提前返回省一次判定
@@ -798,14 +932,23 @@ fn run_task(
             // 可见），不再被 unwrap_or_default 吞成空池静默 skipped_empty_pool
             let pool = crate::store::docs::qoder_pool_load_checked(&crate::store::db(&st.data_dir))
                 .map_err(|e| format!("Qoder 账号池读取失败：{e}"))?;
-            if pool.get("accounts").and_then(Value::as_array).map(|a| a.is_empty()).unwrap_or(true) {
-                return Ok(json!({ "ok": true, "skipped": "无 Qoder 账号", "skipped_empty_pool": true }));
+            if pool
+                .get("accounts")
+                .and_then(Value::as_array)
+                .map(|a| a.is_empty())
+                .unwrap_or(true)
+            {
+                return Ok(
+                    json!({ "ok": true, "skipped": "无 Qoder 账号", "skipped_empty_pool": true }),
+                );
             }
             // 抢不到轮次锁（UI 路径正在签到）= 幂等跳过而非失败：返 Err 会被调度器记
             // 当日首败并推送「签到失败」误报通知（签到本身未失败，UI 路径会照常完成）
             let Ok(_round) = crate::tasks::qoder_checkin::try_acquire_qoder_round() else {
                 // skipped_busy：tick 据此跳过 mark_run（保留当日后续 tick 重试机会）
-                return Ok(json!({ "ok": true, "skipped": "已有 Qoder 签到任务在执行中，本轮跳过", "skipped_busy": true }));
+                return Ok(
+                    json!({ "ok": true, "skipped": "已有 Qoder 签到任务在执行中，本轮跳过", "skipped_busy": true }),
+                );
             };
             let opts = super::qoder_checkin::QoderCheckinOpts::daily();
             let done = super::qoder_checkin::run_checkin_round(st, &opts, runtime, &mut |_| {});
@@ -813,7 +956,10 @@ fn run_task(
             // P2 重试口径：永久性认证失败与 BLOCKED 从重试判定剔除；empty_campaigns
             //（无签到任务）2026-11-21 起归类 skip、不计入 failed，天然豁免重试
             //（对照 qoder_checkin::run_checkin_round 的设计注释）
-            let failed = done.get("failed").and_then(serde_json::Value::as_i64).unwrap_or(0);
+            let failed = done
+                .get("failed")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
             // 审查 minor：永久性认证失败（pat_rejected/expired_needs_relogin/auth_dead）
             // 重试注定失败，从重试判定剔除——否则失效账号
             // 会拖动整轮全天约 28 次冷却重试（含每轮必败的刷新请求）
@@ -829,8 +975,14 @@ fn run_task(
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
             if failed - failed_permanent - failed_blocked > 0 {
-                let ok = done.get("ok").and_then(serde_json::Value::as_i64).unwrap_or(0);
-                let already = done.get("already").and_then(serde_json::Value::as_i64).unwrap_or(0);
+                let ok = done
+                    .get("ok")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let already = done
+                    .get("already")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
                 return Err(format!(
                     "Qoder 签到：{ok} 成功 / {already} 已领 / {failed} 失败（稍后自动重试）"
                 ));
@@ -844,18 +996,6 @@ fn run_task(
         // Qoder Token 定时刷新：与 `--task-run qoder-refresh` 同款（6h 周期，lazy 7h 惰性门；
         // 有账号刷新失败时返 Err，交由调度器 30 分钟冷却重试）
         "qoder-refresh" => super::qoder_refresh::run_task(st),
-        // Qoder 会话流水定时合并：早于保留窗（settings.qoder_sessions_compact_days，
-        // 解析与 CLI 手工触发同源 super::qoder_sessions_compact_days，审查 F12）的
-        // 请求行按 (date, uid, preview) 合并单行（幂等自愈；纯本地 SQLite 无网络
-        // 依赖，失败返 Err 交 30 分钟冷却重试）
-        "qoder-sessions-compact" => {
-            let days = super::qoder_sessions_compact_days(st);
-            let (merged, deleted) = crate::store::docs::qoder_sessions_compact(
-                &crate::store::db(&st.data_dir),
-                days,
-            )?;
-            Ok(json!({ "ok": true, "merged": merged, "deleted": deleted, "days": days }))
-        }
         // Qoder 模型目录同步：与 `--task-run qoder-catalog-sync` 同款（真签名拉
         // model/list → adopt_remote；空池/无凭证空转，网络失败返 Err 冷却重试）
         "qoder-catalog-sync" => super::qoder_catalog::run_task(st),
@@ -868,16 +1008,18 @@ fn run_task(
         // 会话明细 Tab 的定时保鲜数据源；统计尽力而为不上抛
         "buddy-ai-credits-sync" => {
             let credits = crate::commands::workbuddy::buddy_ai_credits_sync_impl(st, runtime)?;
-            let usage = match crate::commands::workbuddy::buddy_ai_usage_official_all_impl(st, true) {
+            let usage = match crate::commands::workbuddy::buddy_ai_usage_official_all_impl(st, true)
+            {
                 Ok(_) => "已刷新",
                 Err(_) => "跳过（无可用凭证或拉取失败）",
             };
             // 本地 Token 统计重扫（对齐国内 wb-credits-snapshot 配套）：fresh=false 走
             // 10min 结果缓存——每日任务时刻缓存必然过期，实际执行重扫；过期短缓存直接命中
-            let token_files = crate::commands::workbuddy_stats::buddy_ai_token_stats_impl(st, false)
-                .get("files_scanned")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let token_files =
+                crate::commands::workbuddy_stats::buddy_ai_token_stats_impl(st, false)
+                    .get("files_scanned")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
             Ok(json!({
                 "ok": true,
                 "accounts": credits.len(),
@@ -920,7 +1062,9 @@ fn run_task(
                 Ok(_) => Ok(json!({ "ok": true })),
                 // 审查修复（M15）：互斥忙态特判转 skipped_busy（对齐 wb-checkin/wb-growth
                 // 等任务的幂等跳过惯例）——原样上抛会按失败收场，当日首败误推 Server酱
-                Err(e) if e.contains("已有切换/备份操作进行中") => Ok(json!({ "ok": true, "skipped": "已有切换/备份操作进行中，本轮跳过", "skipped_busy": true })),
+                Err(e) if e.contains("已有切换/备份操作进行中") => Ok(
+                    json!({ "ok": true, "skipped": "已有切换/备份操作进行中，本轮跳过", "skipped_busy": true }),
+                ),
                 Err(e) => Err(e),
             }
         }
@@ -942,14 +1086,16 @@ fn run_task(
             // token 统计同步沿用结果级缓存（fresh=false，2026-10-07 性能优化）：
             // 原传 true 会绕过 10 分钟结果缓存，每天（hourly 档）强制一次全量
             // walk+stat；当日数据本就有 10 分钟 TTL 兜底，无需强制重扫。
-            let token_files = crate::commands::workbuddy_stats::workbuddy_token_stats_impl(st, false)
-                .get("files_scanned")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let usage = match crate::commands::workbuddy::workbuddy_usage_official_all_impl(st, true) {
-                Ok(_) => "已刷新",
-                Err(_) => "跳过（无可用凭证或拉取失败）",
-            };
+            let token_files =
+                crate::commands::workbuddy_stats::workbuddy_token_stats_impl(st, false)
+                    .get("files_scanned")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+            let usage =
+                match crate::commands::workbuddy::workbuddy_usage_official_all_impl(st, true) {
+                    Ok(_) => "已刷新",
+                    Err(_) => "跳过（无可用凭证或拉取失败）",
+                };
             Ok(json!({
                 "ok": true,
                 "accounts": parsed.get("accounts").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0),
@@ -959,8 +1105,10 @@ fn run_task(
         }
         // Trae 积分数据同步：与 `--task-run refresh-credits` 同款（无账号返回 refreshed=0）；
         // GUI 进程内把 runtime 句柄传入，网关运行中同步回写池内积分快照（issue #67）
-        "trae-credits-snapshot" => crate::commands::accounts::refresh_remaining_credits_impl(st, runtime)
-            .map(|n| json!({ "ok": true, "refreshed": n })),
+        "trae-credits-snapshot" => {
+            crate::commands::accounts::refresh_remaining_credits_impl(st, runtime)
+                .map(|n| json!({ "ok": true, "refreshed": n }))
+        }
         // Trae 消耗明细同步（issue #61）：与 `--task-run trae-usage-sync` 同款（fresh=true 增量拉取）；
         // 无账号静默跳过（对齐 trae-models-sync 惯例）；全部账号拉取失败返 Err 交 30 分钟冷却重试
         "trae-usage-sync" => {
@@ -1003,7 +1151,11 @@ fn run_task(
 fn load_state(st: &AppState) -> Value {
     // SQLite 化（P2）：scheduler_state.json → kv `scheduler_state`
     let v: Value = crate::store::db(&st.data_dir).kv_get("scheduler_state");
-    if v.is_object() { v } else { json!({}) }
+    if v.is_object() {
+        v
+    } else {
+        json!({})
+    }
 }
 
 fn last_run_date(st: &AppState, key: &str) -> Option<String> {
@@ -1030,7 +1182,13 @@ fn retry_cooldown_ms(st: &AppState, key: &str) -> i64 {
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let streak = if streak < 0 { 0 } else { streak };
-    let shift: u32 = if streak <= 1 { 0 } else if streak >= 3 { 2 } else { 1 };
+    let shift: u32 = if streak <= 1 {
+        0
+    } else if streak >= 3 {
+        2
+    } else {
+        1
+    };
     RETRY_COOLDOWN_MS << shift
 }
 
@@ -1097,7 +1255,8 @@ fn wb_round_fail_streak(st: &AppState, kv_key: &str, today: &str) -> i64 {
 
 /// 持久化连击数。落库失败静默：连击丢失仅回到多试几轮的自愈起点（对齐 buddy-ai 同款注释）
 fn wb_round_fail_streak_save(st: &AppState, kv_key: &str, today: &str, streak: i64) {
-    let _ = crate::store::db(&st.data_dir).kv_set(kv_key, &json!({ "streak": streak, "date": today }));
+    let _ =
+        crate::store::db(&st.data_dir).kv_set(kv_key, &json!({ "streak": streak, "date": today }));
 }
 
 /// 最近一次成功执行时间戳（hourly 模式节流用；mark_run 写入）
@@ -1200,7 +1359,12 @@ fn write_entry(st: &AppState, key: &str, entry: Value) {
 fn success_pushable(task_key: &str) -> bool {
     matches!(
         task_key,
-        "trae-checkin" | "wb-checkin" | "qoder-checkin" | "buddy-ai-checkin" | "doubao-checkin" | "wb-growth"
+        "trae-checkin"
+            | "wb-checkin"
+            | "qoder-checkin"
+            | "buddy-ai-checkin"
+            | "doubao-checkin"
+            | "wb-growth"
     )
 }
 
@@ -1210,12 +1374,17 @@ fn summarize(v: &Value, task_key: &str) -> String {
     if v.is_object() {
         let get = |k: &str| v.get(k).and_then(Value::as_i64);
         if let (Some(o), Some(a), Some(f)) = (get("ok"), get("already"), get("failed")) {
-            let unit = if task_key == "buddy-ai-checkin" { "已打" } else { "已签" };
+            let unit = if task_key == "buddy-ai-checkin" {
+                "已打"
+            } else {
+                "已签"
+            };
             // 审查修复：skip（体验版未满足资格，issue #223）单列展示——否则
             // skip-only 轮次推送「成功 0，已签 0，失败 0」全 0 数字误导
             let mut s = format!("成功 {o}，{unit} {a}，失败 {f}");
             // 跳过合计（未满足资格 + 无签到任务，均为确定性跳过非失败）
-            let sk = get("skipped_ineligible").unwrap_or(0) + get("skipped_empty_campaigns").unwrap_or(0);
+            let sk = get("skipped_ineligible").unwrap_or(0)
+                + get("skipped_empty_campaigns").unwrap_or(0);
             if sk > 0 {
                 s.push_str(&format!("，跳过 {sk}"));
             }
@@ -1254,7 +1423,10 @@ pub fn scheduler_status(st: tauri::State<AppState>) -> Value {
     let tasks: Vec<Value> = TASKS
         .iter()
         .map(|t| {
-            let e = raw.pointer(&format!("/tasks/{}", t.key)).cloned().unwrap_or(Value::Null);
+            let e = raw
+                .pointer(&format!("/tasks/{}", t.key))
+                .cloned()
+                .unwrap_or(Value::Null);
             // 展示时刻：hourly → 「每小时」；EveryHours(h) → 「每h小时」；关闭 → 「已关闭」；其余 HH:MM
             let time = match sched_plan(&st, t) {
                 SchedPlan::Hourly => "每小时".to_string(),
@@ -1283,8 +1455,10 @@ mod tests {
     use super::*;
 
     fn temp_state(tag: &str) -> AppState {
-        let dir = std::env::temp_dir()
-            .join(format!("aiwork_sched_renew_test_{tag}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "aiwork_sched_renew_test_{tag}_{}",
+            std::process::id()
+        ));
         let _ = std::fs::create_dir_all(dir.join("data"));
         AppState {
             data_dir: dir,
@@ -1303,14 +1477,20 @@ mod tests {
 
     fn seed_settings(st: &AppState, enabled: bool, hhmm: &str) {
         crate::store::db(&st.data_dir)
-            .kv_set("app_settings", &json!({ "jwt_renew_enabled": enabled, "jwt_renew_hhmm": hhmm }))
+            .kv_set(
+                "app_settings",
+                &json!({ "jwt_renew_enabled": enabled, "jwt_renew_hhmm": hhmm }),
+            )
             .unwrap();
     }
 
     /// 成长调度配置种子（wb_growth_enabled/wb_growth_hhmm → app_settings kv）
     fn seed_growth_settings(st: &AppState, enabled: bool, hhmm: &str) {
         crate::store::db(&st.data_dir)
-            .kv_set("app_settings", &json!({ "wb_growth_enabled": enabled, "wb_growth_hhmm": hhmm }))
+            .kv_set(
+                "app_settings",
+                &json!({ "wb_growth_enabled": enabled, "wb_growth_hhmm": hhmm }),
+            )
             .unwrap();
     }
 
@@ -1319,7 +1499,10 @@ mod tests {
     #[test]
     fn renew_plan_default_enabled_every_hours() {
         let st = temp_state("dflt");
-        assert!(matches!(sched_plan(&st, renew_task()), SchedPlan::EveryHours(6)));
+        assert!(matches!(
+            sched_plan(&st, renew_task()),
+            SchedPlan::EveryHours(6)
+        ));
         assert!(enabled(&st, "trae-renew"), "默认应启用续期任务");
     }
 
@@ -1328,7 +1511,10 @@ mod tests {
     fn renew_plan_ignores_hhmm_setting() {
         let st = temp_state("cfg");
         seed_settings(&st, true, "07:30");
-        assert!(matches!(sched_plan(&st, renew_task()), SchedPlan::EveryHours(6)));
+        assert!(matches!(
+            sched_plan(&st, renew_task()),
+            SchedPlan::EveryHours(6)
+        ));
     }
 
     /// 非法配置不致命：enabled 走默认；hhmm 已不参与调度判定，非法值不影响计划
@@ -1337,7 +1523,10 @@ mod tests {
         for bad in ["24:00", "9:00", "07:60", "abc", "0730"] {
             let st = temp_state("bad");
             seed_settings(&st, true, bad);
-            assert!(matches!(sched_plan(&st, renew_task()), SchedPlan::EveryHours(6)), "非法值 {bad:?} 不影响 EveryHours 计划");
+            assert!(
+                matches!(sched_plan(&st, renew_task()), SchedPlan::EveryHours(6)),
+                "非法值 {bad:?} 不影响 EveryHours 计划"
+            );
         }
     }
 
@@ -1346,7 +1535,10 @@ mod tests {
     fn renew_plan_whitespace_hhmm_still_every_hours() {
         let st = temp_state("trim");
         seed_settings(&st, true, " 08:15 ");
-        assert!(matches!(sched_plan(&st, renew_task()), SchedPlan::EveryHours(6)));
+        assert!(matches!(
+            sched_plan(&st, renew_task()),
+            SchedPlan::EveryHours(6)
+        ));
     }
 
     /// 续期时刻配置不外溢：其他任务（wb-checkin）仍用内置 09:10
@@ -1378,20 +1570,6 @@ mod tests {
         assert!(!enabled(&st, "wb-growth"));
     }
 
-    /// Qoder 会话流水定时合并：默认开 + 每 6 小时（compact 档，hhmm 不参与判定）；
-    /// 显式关闭后 Skip
-    #[test]
-    fn qoder_sessions_compact_plan() {
-        let st = temp_state("qcompact");
-        let t = || TASKS.iter().find(|t| t.key == "qoder-sessions-compact").unwrap();
-        assert!(matches!(sched_plan(&st, t()), SchedPlan::EveryHours(6)));
-        let set = |v: Value| crate::store::db(&st.data_dir).kv_set("app_settings", &v).unwrap();
-        set(json!({ "qoder_sessions_compact_enabled": false }));
-        assert!(matches!(sched_plan(&st, t()), SchedPlan::Skip));
-        set(json!({ "qoder_sessions_compact_enabled": true, "qoder_sessions_compact_hhmm": "03:10" }));
-        assert!(matches!(sched_plan(&st, t()), SchedPlan::EveryHours(6)), "hhmm 不参与 EveryHours 判定");
-    }
-
     /// 显式关闭：enabled() 返回 false（环境配置页开关关闭后调度器跳过）
     #[test]
     fn enabled_false_when_disabled() {
@@ -1410,7 +1588,10 @@ mod tests {
         let quota = || TASKS.iter().find(|t| t.key == "doubao-quota").unwrap();
         assert!(matches!(sched_plan(&st, keep()), SchedPlan::Daily(_)));
         crate::store::db(&st.data_dir)
-            .kv_set("app_settings", &json!({ "doubao_keepalive_enabled": false, "doubao_quota_enabled": false }))
+            .kv_set(
+                "app_settings",
+                &json!({ "doubao_keepalive_enabled": false, "doubao_quota_enabled": false }),
+            )
             .unwrap();
         assert!(!enabled(&st, "doubao-keepalive"));
         assert!(!enabled(&st, "doubao-quota"));
@@ -1434,7 +1615,10 @@ mod tests {
         let st = temp_state("doubao_qsk");
         let out = crate::tasks::doubao_quota::run_batch(&st).unwrap();
         assert_eq!(out.get("ok").and_then(Value::as_bool), Some(true));
-        assert_eq!(out.get("skipped").and_then(Value::as_str), Some("无豆包账号"));
+        assert_eq!(
+            out.get("skipped").and_then(Value::as_str),
+            Some("无豆包账号")
+        );
     }
 
     /// 看板同步/模型同步的调度计划：默认 every_hours 每2小时（issue #82）；
@@ -1443,23 +1627,44 @@ mod tests {
     #[test]
     fn sched_plan_credits_and_models() {
         let st = temp_state("plan");
-        let wb_credits = || TASKS.iter().find(|t| t.key == "wb-credits-snapshot").unwrap();
+        let wb_credits = || {
+            TASKS
+                .iter()
+                .find(|t| t.key == "wb-credits-snapshot")
+                .unwrap()
+        };
         let trae_models = || TASKS.iter().find(|t| t.key == "trae-models-sync").unwrap();
-        let set = |v: Value| crate::store::db(&st.data_dir).kv_set("app_settings", &v).unwrap();
+        let set = |v: Value| {
+            crate::store::db(&st.data_dir)
+                .kv_set("app_settings", &v)
+                .unwrap()
+        };
         // 默认（无 kv）：every_hours 每 2 小时；模型同步仍 daily + 内置时刻
-        assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::EveryHours(2)), "Buddy 默认每2小时");
+        assert!(
+            matches!(sched_plan(&st, wb_credits()), SchedPlan::EveryHours(2)),
+            "Buddy 默认每2小时"
+        );
         assert!(matches!(sched_plan(&st, trae_models()), SchedPlan::Daily(h) if h == "05:40"));
         // hourly 生效
         set(json!({ "wb_credits_sync_mode": "hourly" }));
         assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::Hourly));
         // every_hours 显式 + 手工间隔
         set(json!({ "wb_credits_sync_mode": "every_hours", "wb_credits_sync_hours": "6" }));
-        assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::EveryHours(6)));
+        assert!(matches!(
+            sched_plan(&st, wb_credits()),
+            SchedPlan::EveryHours(6)
+        ));
         // 间隔非法回退 2；越界经 state clamp 到 24
         set(json!({ "wb_credits_sync_mode": "every_hours", "wb_credits_sync_hours": "abc" }));
-        assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::EveryHours(2)));
+        assert!(matches!(
+            sched_plan(&st, wb_credits()),
+            SchedPlan::EveryHours(2)
+        ));
         set(json!({ "wb_credits_sync_mode": "every_hours", "wb_credits_sync_hours": "99" }));
-        assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::EveryHours(24)));
+        assert!(matches!(
+            sched_plan(&st, wb_credits()),
+            SchedPlan::EveryHours(24)
+        ));
         // daily 模式走配置时刻
         set(json!({ "wb_credits_sync_mode": "daily" }));
         assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::Daily(h) if h == "23:30"));
@@ -1468,11 +1673,22 @@ mod tests {
         assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::Skip));
         // 非法模式回退 every_hours（credits_sync_mode 兜底）
         set(json!({ "wb_credits_sync_mode": "weekly" }));
-        assert!(matches!(sched_plan(&st, wb_credits()), SchedPlan::EveryHours(2)));
+        assert!(matches!(
+            sched_plan(&st, wb_credits()),
+            SchedPlan::EveryHours(2)
+        ));
         // Trae 看板同步（issue #82）：默认 every_hours——积分快照与消耗明细（trae-usage-sync）均每2小时
-        let trae_credits = || TASKS.iter().find(|t| t.key == "trae-credits-snapshot").unwrap();
+        let trae_credits = || {
+            TASKS
+                .iter()
+                .find(|t| t.key == "trae-credits-snapshot")
+                .unwrap()
+        };
         let trae_usage = || TASKS.iter().find(|t| t.key == "trae-usage-sync").unwrap();
-        assert!(matches!(sched_plan(&st, trae_credits()), SchedPlan::EveryHours(2)), "Trae 默认每2小时");
+        assert!(
+            matches!(sched_plan(&st, trae_credits()), SchedPlan::EveryHours(2)),
+            "Trae 默认每2小时"
+        );
         assert!(
             matches!(sched_plan(&st, trae_usage()), SchedPlan::EveryHours(2)),
             "消耗明细跟随 every_hours"
@@ -1483,22 +1699,42 @@ mod tests {
         assert!(matches!(sched_plan(&st, trae_usage()), SchedPlan::Daily(h) if h == "23:50"));
         // Trae 手工间隔
         set(json!({ "trae_credits_sync_mode": "every_hours", "trae_credits_sync_hours": "3" }));
-        assert!(matches!(sched_plan(&st, trae_usage()), SchedPlan::EveryHours(3)));
+        assert!(matches!(
+            sched_plan(&st, trae_usage()),
+            SchedPlan::EveryHours(3)
+        ));
         // off 同时关闭积分快照与消耗明细
         set(json!({ "trae_credits_sync_mode": "off" }));
         assert!(matches!(sched_plan(&st, trae_credits()), SchedPlan::Skip));
         assert!(matches!(sched_plan(&st, trae_usage()), SchedPlan::Skip));
         // 非法模式回退 Trae 默认 every_hours
         set(json!({ "trae_credits_sync_mode": "weekly" }));
-        assert!(matches!(sched_plan(&st, trae_usage()), SchedPlan::EveryHours(2)));
+        assert!(matches!(
+            sched_plan(&st, trae_usage()),
+            SchedPlan::EveryHours(2)
+        ));
         // Qoder 积分数据同步（同款四模式）：默认（无 kv mode 字段→state 按旧 enabled=true 派生）
         // every_hours 每2小时；hourly/daily/every_hours/off 显式生效
-        let qoder_credits = || TASKS.iter().find(|t| t.key == "qoder-credits-snapshot").unwrap();
-        assert!(matches!(sched_plan(&st, qoder_credits()), SchedPlan::EveryHours(2)), "Qoder 默认每2小时");
+        let qoder_credits = || {
+            TASKS
+                .iter()
+                .find(|t| t.key == "qoder-credits-snapshot")
+                .unwrap()
+        };
+        assert!(
+            matches!(sched_plan(&st, qoder_credits()), SchedPlan::EveryHours(2)),
+            "Qoder 默认每2小时"
+        );
         set(json!({ "qoder_credits_sync_mode": "hourly" }));
-        assert!(matches!(sched_plan(&st, qoder_credits()), SchedPlan::Hourly));
+        assert!(matches!(
+            sched_plan(&st, qoder_credits()),
+            SchedPlan::Hourly
+        ));
         set(json!({ "qoder_credits_sync_mode": "every_hours", "qoder_credits_sync_hours": "5" }));
-        assert!(matches!(sched_plan(&st, qoder_credits()), SchedPlan::EveryHours(5)));
+        assert!(matches!(
+            sched_plan(&st, qoder_credits()),
+            SchedPlan::EveryHours(5)
+        ));
         set(json!({ "qoder_credits_sync_mode": "daily" }));
         assert!(matches!(sched_plan(&st, qoder_credits()), SchedPlan::Daily(h) if h == "23:40"));
         set(json!({ "qoder_credits_sync_mode": "daily", "qoder_credits_sync_hhmm": "06:30" }));
@@ -1507,7 +1743,10 @@ mod tests {
         assert!(matches!(sched_plan(&st, qoder_credits()), SchedPlan::Skip));
         // 旧数据迁移：无 mode 字段 + enabled=false → state 派生 off（关闭态不丢失）
         set(json!({ "qoder_credits_sync_enabled": false }));
-        assert!(matches!(sched_plan(&st, qoder_credits()), SchedPlan::Skip), "旧关闭态迁移为 off");
+        assert!(
+            matches!(sched_plan(&st, qoder_credits()), SchedPlan::Skip),
+            "旧关闭态迁移为 off"
+        );
         // 模型同步时刻覆盖 + 显式关闭
         set(json!({ "trae_models_sync_hhmm": "06:10" }));
         assert!(matches!(sched_plan(&st, trae_models()), SchedPlan::Daily(h) if h == "06:10"));
@@ -1553,21 +1792,27 @@ mod tests {
         }
         // streak 确实持久化到状态
         assert_eq!(
-            load_state(&st).pointer(&format!("/tasks/{key}/fail_streak")).and_then(Value::as_i64),
+            load_state(&st)
+                .pointer(&format!("/tasks/{key}/fail_streak"))
+                .and_then(Value::as_i64),
             Some(4)
         );
         // 成功 mark_run 整体覆盖条目 → fail_streak 消失，冷却回 30 分钟
         mark_run(&st, key, "2026-10-07", "成功 1，已签 0，失败 0");
         assert_eq!(retry_cooldown_ms(&st, key), 30 * 60_000);
         assert_eq!(
-            load_state(&st).pointer(&format!("/tasks/{key}/last_fail_ts")).and_then(Value::as_i64),
+            load_state(&st)
+                .pointer(&format!("/tasks/{key}/last_fail_ts"))
+                .and_then(Value::as_i64),
             None,
             "mark_run 应清掉 last_fail_ts"
         );
         // 手写负值 streak（脏数据）：兜底按 0 → 30 分钟
         let mut root = load_state(&st);
         root["tasks"][key]["fail_streak"] = json!(-7);
-        crate::store::db(&st.data_dir).kv_set("scheduler_state", &root).unwrap();
+        crate::store::db(&st.data_dir)
+            .kv_set("scheduler_state", &root)
+            .unwrap();
         assert_eq!(retry_cooldown_ms(&st, key), 30 * 60_000);
     }
 
@@ -1582,12 +1827,16 @@ mod tests {
         root["tasks"][key]["fail_streak"] = json!(3);
         root["tasks"][key]["last_fail_ts"] =
             json!(chrono::Utc::now().timestamp_millis() - 25 * 3_600_000);
-        crate::store::db(&st.data_dir).kv_set("scheduler_state", &root).unwrap();
+        crate::store::db(&st.data_dir)
+            .kv_set("scheduler_state", &root)
+            .unwrap();
         // 跨天首败：streak 重置为 1 → 30 分钟起步
         mark_fail(&st, key, "跨天后首次失败");
         assert_eq!(retry_cooldown_ms(&st, key), 30 * 60_000);
         assert_eq!(
-            load_state(&st).pointer(&format!("/tasks/{key}/fail_streak")).and_then(Value::as_i64),
+            load_state(&st)
+                .pointer(&format!("/tasks/{key}/fail_streak"))
+                .and_then(Value::as_i64),
             Some(1)
         );
         // 24h 内连续失败：照旧累计（2 → 60 分钟）
@@ -1627,7 +1876,10 @@ mod tests {
         assert_eq!(buddy_ai_checkin_streak(&st, &today), 2);
         let raw: Value = crate::store::db(&st.data_dir).kv_get(BUDDY_AI_CHECKIN_STREAK_KEY);
         assert_eq!(raw.get("streak").and_then(Value::as_i64), Some(2));
-        assert_eq!(raw.get("date").and_then(Value::as_str), Some(today.as_str()));
+        assert_eq!(
+            raw.get("date").and_then(Value::as_str),
+            Some(today.as_str())
+        );
         // 跨日：日期 ≠ 今日 → 从 0 起（昨日残留不计入今日）
         buddy_ai_checkin_streak_save(&st, "2026-01-01", 3);
         assert_eq!(buddy_ai_checkin_streak(&st, &today), 0);
@@ -1646,9 +1898,15 @@ mod tests {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         buddy_ai_checkin_streak_save(&st, &today, BUDDY_AI_CHECKIN_FAIL_STREAK_LIMIT);
         let v = run_task("buddy-ai-checkin", &st, None, None).expect("门禁跳过应为 Ok");
-        assert_eq!(v.get("skipped_fail_streak").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            v.get("skipped_fail_streak").and_then(Value::as_bool),
+            Some(true)
+        );
         assert!(
-            v.get("skipped").and_then(Value::as_str).unwrap_or("").contains("当日暂停"),
+            v.get("skipped")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .contains("当日暂停"),
             "跳过文案应说明当日暂停语义"
         );
     }
@@ -1666,7 +1924,10 @@ mod tests {
                 Some(true),
                 "{key} 空池须打 skipped_empty_pool（否则 mark_run 固化当日已跑，当日导入账号丢补打）"
             );
-            assert!(v.get("skipped").and_then(Value::as_str).is_some(), "{key} 空池须带跳过原因");
+            assert!(
+                v.get("skipped").and_then(Value::as_str).is_some(),
+                "{key} 空池须带跳过原因"
+            );
             assert_eq!(v.get("ok").and_then(Value::as_bool), Some(true));
         }
     }

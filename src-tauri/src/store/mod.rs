@@ -52,7 +52,10 @@ impl Store {
             Err(e) => {
                 // 库损坏/不可用自愈：隔离现场后重建空库再试一次。个人应用数据可由
                 // data/backup/ 与各上游重新拉取兜底；隔离件保留待人工诊断，绝不静默删除。
-                eprintln!("[store] SQLite 打开失败 {}: {e}，隔离损坏库并重建", path.display());
+                eprintln!(
+                    "[store] SQLite 打开失败 {}: {e}，隔离损坏库并重建",
+                    path.display()
+                );
                 quarantine_corrupt_db(path, &e);
                 if let Ok(s) = Self::try_open(path, data_dir) {
                     return s;
@@ -61,7 +64,10 @@ impl Store {
                 // 续命，本会话读写不落盘（退出即失），应用可启动、其余子系统可排查；
                 // 内存库也不可用时才 panic（真无路可走）。registry 仍以原路径为键，
                 // 同会话后续 db() 命中同一内存库，视图一致
-                eprintln!("[store] SQLite 重建仍失败 {}，降级内存库运行（本会话数据不落盘）", path.display());
+                eprintln!(
+                    "[store] SQLite 重建仍失败 {}，降级内存库运行（本会话数据不落盘）",
+                    path.display()
+                );
                 crate::fs_utils::app_log(
                     data_dir,
                     &format!(
@@ -75,8 +81,13 @@ impl Store {
                         schema::init(&c)?;
                         Ok(c)
                     })
-                    .unwrap_or_else(|e2| panic!("SQLite 内存库兜底亦失败 {}: {e2}", path.display()));
-                Arc::new(Store { conn: Mutex::new(conn), data_dir: data_dir.to_path_buf() })
+                    .unwrap_or_else(|e2| {
+                        panic!("SQLite 内存库兜底亦失败 {}: {e2}", path.display())
+                    });
+                Arc::new(Store {
+                    conn: Mutex::new(conn),
+                    data_dir: data_dir.to_path_buf(),
+                })
             }
         }
     }
@@ -85,13 +96,17 @@ impl Store {
         let conn = rusqlite::Connection::open(path).map_err(|e| e.to_string())?;
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL").ok();
-        conn.busy_timeout(std::time::Duration::from_millis(5000)).ok();
+        conn.busy_timeout(std::time::Duration::from_millis(5000))
+            .ok();
         conn.pragma_update(None, "foreign_keys", "ON").ok();
         schema::init(&conn)?;
         // 健康探针：损坏库可能 open 成功但任何查询失败（页损坏等），在此暴露
         conn.query_row("SELECT count(*) FROM kv", [], |r| r.get::<_, i64>(0))
             .map_err(|e| format!("库健康探针失败: {e}"))?;
-        Ok(Arc::new(Store { conn: Mutex::new(conn), data_dir: data_dir.to_path_buf() }))
+        Ok(Arc::new(Store {
+            conn: Mutex::new(conn),
+            data_dir: data_dir.to_path_buf(),
+        }))
     }
 
     /// 在连接上执行（串行化访问的统一出口）
@@ -107,7 +122,9 @@ impl Store {
 
     pub fn kv_get_raw(&self, key: &str) -> Option<String> {
         self.with_conn(|c| {
-            c.query_row("SELECT content FROM kv WHERE key = ?1", [key], |r| r.get::<_, String>(0))
+            c.query_row("SELECT content FROM kv WHERE key = ?1", [key], |r| {
+                r.get::<_, String>(0)
+            })
         })
         .ok()
     }
@@ -208,7 +225,8 @@ impl Store {
             if !f(&mut current).map_err(|e| e.to_string())? {
                 return Ok(()); // 无变化：空转提交释放事务，不写盘
             }
-            let content = serde_json::to_string(&current).map_err(|e| format!("序列化失败: {e}"))?;
+            let content =
+                serde_json::to_string(&current).map_err(|e| format!("序列化失败: {e}"))?;
             conn.execute(
                 "INSERT INTO kv(key, content, updated_at) VALUES(?1, ?2, datetime('now','localtime'))
                  ON CONFLICT(key) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
@@ -280,13 +298,22 @@ impl Store {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows
                 .into_iter()
-                .map(|(pk, data)| (pk, serde_json::from_str(&data).unwrap_or(serde_json::Value::Null)))
+                .map(|(pk, data)| {
+                    (
+                        pk,
+                        serde_json::from_str(&data).unwrap_or(serde_json::Value::Null),
+                    )
+                })
                 .collect())
         })
     }
 
     /// 整表替换（单事务：DELETE 全部 + 顺序 INSERT；对齐原「整文件写回」语义）
-    pub fn rows_replace(&self, table: &str, rows: &[(String, serde_json::Value)]) -> Result<(), String> {
+    pub fn rows_replace(
+        &self,
+        table: &str,
+        rows: &[(String, serde_json::Value)],
+    ) -> Result<(), String> {
         if !schema::ROW_TABLES.contains(&table) {
             return Err(format!("非法表名: {table}"));
         }
@@ -368,7 +395,12 @@ impl Store {
     }
 
     /// 单行 UPSERT（多写方 map 的增量更新路径，如 wb_tokens / account_cooldowns）
-    pub fn row_upsert(&self, table: &str, pk: &str, data: &serde_json::Value) -> Result<(), String> {
+    pub fn row_upsert(
+        &self,
+        table: &str,
+        pk: &str,
+        data: &serde_json::Value,
+    ) -> Result<(), String> {
         if !schema::ROW_TABLES.contains(&table) {
             return Err(format!("非法表名: {table}"));
         }
@@ -391,7 +423,10 @@ impl Store {
             return Err(format!("非法表名: {table}"));
         }
         self.with_conn(|c| {
-            c.execute(&format!("DELETE FROM [{table}] WHERE pk = ?1"), rusqlite::params![pk])?;
+            c.execute(
+                &format!("DELETE FROM [{table}] WHERE pk = ?1"),
+                rusqlite::params![pk],
+            )?;
             Ok(())
         })
     }
@@ -414,7 +449,9 @@ fn quarantine_corrupt_db(path: &Path, reason: &str) {
     if let Some(root) = path.parent().and_then(Path::parent) {
         crate::fs_utils::app_log(
             root,
-            &format!("SQLite 库损坏已隔离重建: {reason}（原库保留为 *.corrupt-* 文件，可人工抢救）"),
+            &format!(
+                "SQLite 库损坏已隔离重建: {reason}（原库保留为 *.corrupt-* 文件，可人工抢救）"
+            ),
         );
     }
 }
@@ -443,11 +480,37 @@ mod tests {
         // 缺失 → Default
         assert_eq!(s.kv_get::<V>("nope"), V::default());
         // 写入 → 读回
-        s.kv_set("k1", &V { a: 7, b: "x".into() }).unwrap();
-        assert_eq!(s.kv_get::<V>("k1"), V { a: 7, b: "x".into() });
+        s.kv_set(
+            "k1",
+            &V {
+                a: 7,
+                b: "x".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.kv_get::<V>("k1"),
+            V {
+                a: 7,
+                b: "x".into()
+            }
+        );
         // 覆盖
-        s.kv_set("k1", &V { a: 8, b: "y".into() }).unwrap();
-        assert_eq!(s.kv_get::<V>("k1"), V { a: 8, b: "y".into() });
+        s.kv_set(
+            "k1",
+            &V {
+                a: 8,
+                b: "y".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.kv_get::<V>("k1"),
+            V {
+                a: 8,
+                b: "y".into()
+            }
+        );
         // 删除 → Default
         s.kv_delete("k1").unwrap();
         assert_eq!(s.kv_get::<V>("k1"), V::default());

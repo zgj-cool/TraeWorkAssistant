@@ -18,7 +18,7 @@ use crate::fs_utils;
 use crate::state::AppState;
 
 use super::accounts::find_uid_or_id;
-use super::common::{account_id_of, as_str, load_pool, save_pool, WorkBuddyAccount, WbPool};
+use super::common::{account_id_of, as_str, load_pool, save_pool, WbPool, WorkBuddyAccount};
 use super::oauth::{oauth_login_async, PoolSink};
 
 // ── 池 / token store 读写包装（buddy-ai 独立表）─────────────────────────────
@@ -54,14 +54,27 @@ pub(crate) fn buddy_pool_roster(state: &AppState) -> Vec<(String, String, String
         .accounts
         .iter()
         .filter(|a| !a.disabled) // P3 启停：停用账号不参与打卡花名册
-        .map(|a| (a.id.clone(), if a.nickname.is_empty() { a.id.clone() } else { a.nickname.clone() }, a.uid.clone()))
+        .map(|a| {
+            (
+                a.id.clone(),
+                if a.nickname.is_empty() {
+                    a.id.clone()
+                } else {
+                    a.nickname.clone()
+                },
+                a.uid.clone(),
+            )
+        })
         .collect()
 }
 
 /// buddy-ai 池成员判定（含停用账号）：打卡删号保护二次判定用——roster 已滤
 /// disabled，停用账号不在花名册但仍在池中，据 roster 判「已移除」会误伤
 pub(crate) fn buddy_ai_pool_contains(state: &AppState, acct_id: &str) -> bool {
-    load_buddy_pool(state).accounts.iter().any(|a| a.id == acct_id)
+    load_buddy_pool(state)
+        .accounts
+        .iter()
+        .any(|a| a.id == acct_id)
 }
 
 /// buddy-ai 池单账号积分快照回写（持 buddy_ai_pool_lock 短临界区；三键口径
@@ -73,7 +86,10 @@ pub(crate) fn buddy_pool_write_credits(
     expire_secs: Option<i64>,
     packages: Option<Value>,
 ) -> Result<(), String> {
-    let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .buddy_ai_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_buddy_pool(state);
     let Some(a) = pool.accounts.iter_mut().find(|a| a.id == acct_id) else {
         return Ok(()); // 账号已移除（打卡期间竞态）：静默丢弃
@@ -143,7 +159,12 @@ fn buddy_ai_credits_snapshot_save(state: &AppState, pool: &WbPool) {
         .and_then(|snaps| {
             snaps
                 .iter()
-                .filter(|s| s.get("date").and_then(Value::as_str).map(|d| d < today.as_str()).unwrap_or(false))
+                .filter(|s| {
+                    s.get("date")
+                        .and_then(Value::as_str)
+                        .map(|d| d < today.as_str())
+                        .unwrap_or(false)
+                })
                 .filter(|s| s.get("total_balance").and_then(Value::as_f64).is_some())
                 .last()
         });
@@ -167,7 +188,11 @@ fn buddy_ai_credits_snapshot_save(state: &AppState, pool: &WbPool) {
             .collect();
         ids.sort();
         ids.dedup();
-        if ids.is_empty() { None } else { Some(ids) }
+        if ids.is_empty() {
+            None
+        } else {
+            Some(ids)
+        }
     }
     let set_changed = match (
         prev_snapshot
@@ -225,7 +250,9 @@ fn intl_domain_or(domain: Option<String>) -> String {
 /// 汇总 buddy-ai 上游账号：buddy_ai_accounts 池启用账号 + buddy-ai token store 凭证
 /// → WbSyncAccount（global_region 恒 true——独立池内不存在 CN 账号）。
 /// 与 wb_upstream_accounts 完全隔离：两池各自装配、互不读取对方表。
-pub(crate) fn buddy_ai_upstream_accounts(state: &AppState) -> Vec<crate::api_server::pool::WbSyncAccount> {
+pub(crate) fn buddy_ai_upstream_accounts(
+    state: &AppState,
+) -> Vec<crate::api_server::pool::WbSyncAccount> {
     let pool = load_buddy_pool(state);
     let tokens = load_buddy_tokens(state)
         .get("tokens")
@@ -243,10 +270,15 @@ pub(crate) fn buddy_ai_upstream_accounts(state: &AppState) -> Vec<crate::api_ser
             continue;
         }
         let domain = intl_domain_or(as_str(fs_utils::dig(&rec, &["domain"])));
-        let eid = as_str(fs_utils::dig(&rec, &["enterprise_id", "enterpriseId"])).unwrap_or_default();
+        let eid =
+            as_str(fs_utils::dig(&rec, &["enterprise_id", "enterpriseId"])).unwrap_or_default();
         out.push(crate::api_server::pool::WbSyncAccount {
             uid: a.id.clone(),
-            name: if a.nickname.is_empty() { a.id.clone() } else { a.nickname.clone() },
+            name: if a.nickname.is_empty() {
+                a.id.clone()
+            } else {
+                a.nickname.clone()
+            },
             token,
             domain,
             enterprise_id: eid,
@@ -270,7 +302,11 @@ pub(crate) fn buddy_ai_upstream_accounts(state: &AppState) -> Vec<crate::api_ser
 /// 入池落 buddy-ai 独立池；事件 `buddy-ai-oauth-progress` / `buddy-ai-oauth-done`。
 #[tauri::command(async)]
 pub fn buddy_ai_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
-    oauth_login_async(app, &crate::tasks::wb_common::REGION_GLOBAL, PoolSink::BuddyAi)
+    oauth_login_async(
+        app,
+        &crate::tasks::wb_common::REGION_GLOBAL,
+        PoolSink::BuddyAi,
+    )
 }
 
 // ── 手工导入凭证（区域必选校验，§4.1）──────────────────────────────────────
@@ -318,14 +354,17 @@ pub fn buddy_ai_account_import_creds(
     let uid = super::oauth::jwt_claims(&token)
         .and_then(|c| c.get("sub").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .unwrap_or_default();
-    let exp_s = super::oauth::jwt_claims(&token)
-        .and_then(|c| c.get("exp").and_then(|v| v.as_i64()));
+    let exp_s =
+        super::oauth::jwt_claims(&token).and_then(|c| c.get("exp").and_then(|v| v.as_i64()));
     let nickname = name.unwrap_or_default();
     let now_s = chrono::Utc::now().timestamp();
 
     // 读-改-写互斥（buddy-ai 独立锁）；token upsert 留在锁外缩短临界区
     let target_id = {
-        let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .buddy_ai_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut pool = load_buddy_pool(&state);
         let target_id = if let Some(a) = find_uid_or_id(&mut pool, &uid, &id) {
             if !uid.is_empty() {
@@ -366,11 +405,19 @@ pub fn buddy_ai_account_import_creds(
     // 存在的账号留下永驻 store 的幽灵凭证行。持刷新锁后复查账号仍在池中（锁序
     // 刷新锁→池锁，与续期路径 640 行同序），不在则拒绝写凭证。
     let still_in_pool = {
-        let _pool_guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
-        load_buddy_pool(&state).accounts.iter().any(|a| a.id == target_id)
+        let _pool_guard = state
+            .buddy_ai_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        load_buddy_pool(&state)
+            .accounts
+            .iter()
+            .any(|a| a.id == target_id)
     };
     if !still_in_pool {
-        return Err(format!("账号 {target_id} 已被移除，取消凭证写入（防幽灵凭证残留）"));
+        return Err(format!(
+            "账号 {target_id} 已被移除，取消凭证写入（防幽灵凭证残留）"
+        ));
     }
     let existing = crate::tasks::wb_common::buddy_ai_token_store_load(&state.data_dir)
         .get("tokens")
@@ -401,7 +448,10 @@ pub fn buddy_ai_account_import_creds(
     }
     crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, &target_id, &creds)?;
     drop(_refresh_guard);
-    fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 手工导入国际账号 {target_id}"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("buddy-ai: 手工导入国际账号 {target_id}"),
+    );
     // 新凭证/新成员 → 网关池热重载（不重载运行中的网关看不到新凭证）
     crate::commands::api_server::reload_pools_if_running(&state, runtime.inner());
     Ok(json!({ "id": target_id, "domain": domain }))
@@ -532,7 +582,10 @@ pub fn buddy_ai_account_remove(
     // 审查 #12：字符白名单（ensure_uid_safe 统一入口）——user_id 作路径组件
     //（vault ns / token store / 快照槽位），仅长度校验放行了 `..`、分隔符注入
     fs_utils::ensure_uid_safe(&user_id)?;
-    let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .buddy_ai_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_buddy_pool(&state);
     let before = pool.accounts.len();
     pool.accounts.retain(|a| a.id != user_id);
@@ -553,13 +606,23 @@ pub fn buddy_ai_account_remove(
     ) {
         clean_errs.push(format!("token store 行清理失败: {e}"));
     }
-    crate::vault::ns_remove(&state.data_dir, crate::tasks::wb_common::BUDDY_AI_VAULT_NS, &user_id);
+    crate::vault::ns_remove(
+        &state.data_dir,
+        crate::tasks::wb_common::BUDDY_AI_VAULT_NS,
+        &user_id,
+    );
     crate::tasks::wb_common::refresh_lock_remove(&user_id);
     fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 移除账号 {user_id}"));
     // 标签绑定清理 + 展开索引失效（对齐国内 workbuddy 账号删除路径；buddy-ai 删号
     // 此前不清 account_tags，幽灵绑定只能靠不含 buddy-ai 池的孤儿自愈清——永远清不掉）
-    if let Err(e) = crate::store::docs::account_tags_remove_account(&crate::store::db(&state.data_dir), &user_id) {
-        fs_utils::app_log(&state.data_dir, &format!("buddy-ai 账号 {user_id} 标签绑定清理失败: {e}"));
+    if let Err(e) = crate::store::docs::account_tags_remove_account(
+        &crate::store::db(&state.data_dir),
+        &user_id,
+    ) {
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("buddy-ai 账号 {user_id} 标签绑定清理失败: {e}"),
+        );
     }
     if !clean_errs.is_empty() {
         fs_utils::app_log(
@@ -580,7 +643,10 @@ pub fn buddy_ai_account_remove(
 /// buddy-ai 凭证续期（R-2a 实测端点；refreshToken 每次轮换，回写为准）。
 /// 失败不标记 needs_relogin（§4.1：Intl 刷新失败按暂态处理，避免误杀真实有效凭证）。
 #[tauri::command(async)]
-pub fn buddy_ai_refresh_token(state: State<'_, AppState>, user_id: String) -> Result<String, String> {
+pub fn buddy_ai_refresh_token(
+    state: State<'_, AppState>,
+    user_id: String,
+) -> Result<String, String> {
     buddy_ai_refresh_impl(&state, &user_id)
 }
 
@@ -598,17 +664,22 @@ pub(crate) fn buddy_ai_refresh_impl(state: &AppState, user_id: &str) -> Result<S
     // 并发续期时后落库者会把先落库者的新 rt 覆盖为已被服务端作废的旧值（凭证永久失效）。
     // 与 wb 侧 refresh_access_token 锁序同构；与网关 401 国际档续期互斥共用同一把锁
     let refresh_lock = crate::tasks::wb_common::refresh_lock_for(&acct.id);
-    let _refresh_guard = refresh_lock
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _refresh_guard = refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
     // 审查修复（锁失败归因）：解构 (acquired, fail)——原 `.0` 丢弃失败原因，
     // CreateFailed/WaitFailed（内核错误，锁机制不可用）被误报为「他方进程正在
     // 刷新」。Busy 保留原幂等语义与文案；非 Busy 落 app_log 如实归因
     //（对齐 qoder_refresh 的 lock_fail 处理范式）
-    let (_cross, lock_fail) =
-        crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(&state.data_dir, "buddy-ai", &acct.id, 5000);
+    let (_cross, lock_fail) = crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(
+        &state.data_dir,
+        "buddy-ai",
+        &acct.id,
+        5000,
+    );
     let Some(_cross) = _cross else {
-        let busy = matches!(lock_fail, Some(crate::tasks::qoder_common::CrossProcLockFail::Busy));
+        let busy = matches!(
+            lock_fail,
+            Some(crate::tasks::qoder_common::CrossProcLockFail::Busy)
+        );
         let reason = lock_fail.as_ref().map(|f| f.describe()).unwrap_or_default();
         if !busy {
             fs_utils::app_log(
@@ -670,12 +741,13 @@ pub(crate) fn buddy_ai_refresh_impl(state: &AppState, user_id: &str) -> Result<S
             return Err(format!("刷新请求失败: {e}"));
         }
     };
-    let new_access = as_str(fs_utils::dig(&body, &["accessToken"])).ok_or("刷新响应中无 accessToken")?;
+    let new_access =
+        as_str(fs_utils::dig(&body, &["accessToken"])).ok_or("刷新响应中无 accessToken")?;
     let new_refresh = as_str(fs_utils::dig(&body, &["refreshToken"]));
     // 宽容解析 + 过滤（审查第五/六轮收敛）：expiresIn 可能以数字字符串返回；
     // expires_in_secs 统一过滤 0/负值/超界漂移，非法回 None（调用方按盲区语义回填旧值）
-    let expires_in: Option<i64> =
-        fs_utils::dig(&body, &["expiresIn"]).and_then(|v| crate::tasks::wb_common::expires_in_secs(&v));
+    let expires_in: Option<i64> = fs_utils::dig(&body, &["expiresIn"])
+        .and_then(|v| crate::tasks::wb_common::expires_in_secs(&v));
     let refresh_expires_in: Option<i64> = fs_utils::dig(&body, &["refreshExpiresIn"])
         .and_then(|v| crate::tasks::wb_common::expires_in_secs(&v));
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -690,7 +762,11 @@ pub(crate) fn buddy_ai_refresh_impl(state: &AppState, user_id: &str) -> Result<S
     // 放行多续、rt 临期判定回退 None 盲区；池回写已有 .or(旧值) 同口径
     let old_exp_ms = fs_utils::dig(&rec, &["expires_at_ms"]).and_then(|v| v.as_i64());
     let old_rexp_ms = fs_utils::dig(&rec, &["refresh_expires_at_ms"]).and_then(|v| v.as_i64());
-    let mut merged = if rec.is_object() { rec.clone() } else { serde_json::json!({}) };
+    let mut merged = if rec.is_object() {
+        rec.clone()
+    } else {
+        serde_json::json!({})
+    };
     if let Some(rm) = merged.as_object_mut() {
         rm.insert("access_token".into(), json!(new_access));
         rm.insert(
@@ -701,22 +777,25 @@ pub(crate) fn buddy_ai_refresh_impl(state: &AppState, user_id: &str) -> Result<S
                 new_refresh.clone().unwrap_or_default()
             }),
         );
-        rm.insert(
-            "expires_at_ms".into(),
-            json!(exp_ms.or(old_exp_ms)),
-        );
+        rm.insert("expires_at_ms".into(), json!(exp_ms.or(old_exp_ms)));
         rm.insert(
             "refresh_expires_at_ms".into(),
             json!(rexp_ms.or(old_rexp_ms)),
         );
-        rm.insert("domain".into(), json!(intl_domain_or(as_str(fs_utils::dig(&rec, &["domain"])))));
+        rm.insert(
+            "domain".into(),
+            json!(intl_domain_or(as_str(fs_utils::dig(&rec, &["domain"])))),
+        );
     }
     crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, &acct.id, &merged)?;
     // 短临界区回写池过期时间（响应缺 expiresIn 时保留池内旧值——清成 None 会让
     // 兜底续期从此永不选中该账号；auth_saved_at 同步刷新，给 renew 的「无到期记录
     // 也纳入」分支提供 48h 节流锚点）
     {
-        let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .buddy_ai_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut pool = load_buddy_pool(&state);
         if let Some(a) = pool.accounts.iter_mut().find(|a| a.id == acct.id) {
             a.access_token_expires_at = exp_ms.map(|m| m / 1000).or(a.access_token_expires_at);
@@ -725,7 +804,10 @@ pub(crate) fn buddy_ai_refresh_impl(state: &AppState, user_id: &str) -> Result<S
             save_buddy_pool(&state, &pool)?;
         }
     }
-    fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 凭证续期成功 {user_id}"));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("buddy-ai: 凭证续期成功 {user_id}"),
+    );
     Ok("凭证已续期".into())
 }
 
@@ -767,7 +849,10 @@ pub fn buddy_ai_renew_task(state: &AppState) -> Result<Value, String> {
                 Some(e) => e <= now + 48 * 3600,
                 // 无到期记录（导入未带 expiresIn 等）：凭证落盘超 48h 也纳入兜底，
                 // 否则这类账号永不触发兜底续期（auth_saved_at 在续期成功时刷新节流）
-                None => a.auth_saved_at.map(|s| s <= now - 48 * 3600).unwrap_or(false),
+                None => a
+                    .auth_saved_at
+                    .map(|s| s <= now - 48 * 3600)
+                    .unwrap_or(false),
             };
             due_by_expiry && {
                 // 审查 #16：连击达阈值的账号当日熔断跳过（fused 计数供返回值观测）
@@ -803,7 +888,10 @@ pub fn buddy_ai_renew_task(state: &AppState) -> Result<Value, String> {
                     id.clone(),
                     json!({ "streak": streak_of(id) + 1, "date": today }),
                 );
-                fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 兜底续期失败 id={id}: {e}"));
+                fs_utils::app_log(
+                    &state.data_dir,
+                    &format!("buddy-ai: 兜底续期失败 id={id}: {e}"),
+                );
             }
         }
     }
@@ -839,30 +927,39 @@ pub fn buddy_ai_catalog_sync_impl(state: &AppState) -> Result<usize, String> {
             continue;
         }
         let uid = if a.uid.is_empty() {
-            as_str(fs_utils::dig(&rec, &["uid"])).unwrap_or_default().to_string()
+            as_str(fs_utils::dig(&rec, &["uid"]))
+                .unwrap_or_default()
+                .to_string()
         } else {
             a.uid.clone()
         };
-        return crate::api_server::wb_catalog::buddy_ai_fetch_and_replace(&state.data_dir, &uid, &token)
-            .inspect(|n| {
-                // 首抓核对诊断（2026-10-16）：落盘成功后把前 3 条解析样本（rate/上下文/档位）
-                // 落 app.log——倍率字段名候选集是否命中原响应，一眼可判
-                let cat = crate::api_server::wb_catalog::buddy_ai_load(&state.data_dir);
-                let sample: Vec<String> = cat
-                    .iter()
-                    .take(3)
-                    .map(|m| {
-                        format!(
-                            "{} rate={} ctx={} efforts={:?}",
-                            m.id, m.rate, m.context_length, m.supported_efforts
-                        )
-                    })
-                    .collect();
-                fs_utils::app_log(
-                    &state.data_dir,
-                    &format!("buddy-ai: Intl 目录首抓核对样本（{n} 模型）: {}", sample.join(" | ")),
-                );
-            });
+        return crate::api_server::wb_catalog::buddy_ai_fetch_and_replace(
+            &state.data_dir,
+            &uid,
+            &token,
+        )
+        .inspect(|n| {
+            // 首抓核对诊断（2026-10-16）：落盘成功后把前 3 条解析样本（rate/上下文/档位）
+            // 落 app.log——倍率字段名候选集是否命中原响应，一眼可判
+            let cat = crate::api_server::wb_catalog::buddy_ai_load(&state.data_dir);
+            let sample: Vec<String> = cat
+                .iter()
+                .take(3)
+                .map(|m| {
+                    format!(
+                        "{} rate={} ctx={} efforts={:?}",
+                        m.id, m.rate, m.context_length, m.supported_efforts
+                    )
+                })
+                .collect();
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!(
+                    "buddy-ai: Intl 目录首抓核对样本（{n} 模型）: {}",
+                    sample.join(" | ")
+                ),
+            );
+        });
     }
     Err("无可用 buddy-ai 账号凭证".into())
 }
@@ -885,7 +982,8 @@ const MIGRATION_BACKUP_KEY: &str = "buddy_ai_migration_backup";
 /// 但 RAII 结构体（无借用）可以——Drop 自动复位，任意路径（含 panic 展开）
 /// 都不会把 BUSY 永久挂起（审查修复：原实现调度器/启动补跑路径抢占后不释放，
 /// 当天后续所有打卡轮次被 skipped_busy 永久跳过）
-static BUDDY_AI_ROUND_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BUDDY_AI_ROUND_BUSY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// 打卡轮次 RAII 守卫：持有期间 BUSY=true，Drop（含 panic 展开）复位
 pub(crate) struct BuddyAiRoundGuard;
@@ -923,12 +1021,17 @@ pub fn buddy_ai_checkin_start(
         let _round = _round; // 显式移动进闭包，Drop 自动复位 BUSY（含 panic 展开）
         let mut events: Vec<Value> = Vec::new();
         // 审查 #4：传入网关运行态句柄——打卡到账运行期拨进 buddy_ai_pool
-        let rt = app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
-        let done = crate::tasks::buddy_ai_checkin::run_checkin_round(&st, Some(rt.inner()), &mut |ev| {
-            // NDJSON 契约对齐 wb-checkin：payload 为序列化 JSON 字符串
-            let _ = app.emit("buddy-ai-checkin-progress", serde_json::to_string(ev).unwrap_or_default());
-            events.push(ev.clone());
-        });
+        let rt =
+            app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
+        let done =
+            crate::tasks::buddy_ai_checkin::run_checkin_round(&st, Some(rt.inner()), &mut |ev| {
+                // NDJSON 契约对齐 wb-checkin：payload 为序列化 JSON 字符串
+                let _ = app.emit(
+                    "buddy-ai-checkin-progress",
+                    serde_json::to_string(ev).unwrap_or_default(),
+                );
+                events.push(ev.clone());
+            });
         // 汇总落日志（含单账号明细，排查打卡失败形态）
         fs_utils::app_log(
             &st.data_dir,
@@ -937,13 +1040,22 @@ pub fn buddy_ai_checkin_start(
                 done.get("ok").and_then(Value::as_i64).unwrap_or(0),
                 done.get("already").and_then(Value::as_i64).unwrap_or(0),
                 done.get("failed").and_then(Value::as_i64).unwrap_or(0),
-                events.iter().filter(|e| e.get("status").and_then(Value::as_str) == Some("fail"))
-                    .map(|e| format!("{}({})", e.get("id").and_then(Value::as_str).unwrap_or("?"), e.get("message").and_then(Value::as_str).unwrap_or("")))
+                events
+                    .iter()
+                    .filter(|e| e.get("status").and_then(Value::as_str) == Some("fail"))
+                    .map(|e| format!(
+                        "{}({})",
+                        e.get("id").and_then(Value::as_str).unwrap_or("?"),
+                        e.get("message").and_then(Value::as_str).unwrap_or("")
+                    ))
                     .collect::<Vec<_>>()
                     .join("; "),
             ),
         );
-        let _ = app.emit("buddy-ai-checkin-progress", serde_json::to_string(&json!({"type":"exit"})).unwrap_or_default());
+        let _ = app.emit(
+            "buddy-ai-checkin-progress",
+            serde_json::to_string(&json!({"type":"exit"})).unwrap_or_default(),
+        );
     });
     Ok(())
 }
@@ -952,7 +1064,10 @@ pub fn buddy_ai_checkin_start(
 /// TotalDosage）→ 回写池 credits 三键（buddy_ai_pool_lock 短临界区）→ 返回刷新后视图。
 /// 手动触发与调度器看板同步共用解析 fn（fetch_total_dosage）。
 #[tauri::command(async)]
-pub fn buddy_ai_credits_fetch(app: AppHandle, state: State<AppState>) -> Result<Vec<Value>, String> {
+pub fn buddy_ai_credits_fetch(
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<Vec<Value>, String> {
     let rt = app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
     buddy_ai_credits_sync_impl(&state, Some(rt.inner()))
 }
@@ -978,26 +1093,38 @@ pub fn buddy_ai_credits_sync_impl(
             continue;
         }
         let rec = tokens.get(&a.id).cloned().unwrap_or_default();
-        let token = as_str(fs_utils::dig(&rec, &["access_token"])).unwrap_or_default().to_string();
+        let token = as_str(fs_utils::dig(&rec, &["access_token"]))
+            .unwrap_or_default()
+            .to_string();
         if token.is_empty() {
             continue;
         }
         let uid = if a.uid.is_empty() {
-            as_str(fs_utils::dig(&rec, &["uid"])).unwrap_or_default().to_string()
+            as_str(fs_utils::dig(&rec, &["uid"]))
+                .unwrap_or_default()
+                .to_string()
         } else {
             a.uid.clone()
         };
-        let base = crate::tasks::wb_common::region_activity_base(&intl_domain_or(as_str(fs_utils::dig(&rec, &["domain"]))));
+        let base = crate::tasks::wb_common::region_activity_base(&intl_domain_or(as_str(
+            fs_utils::dig(&rec, &["domain"]),
+        )));
         let snap = crate::tasks::buddy_ai_checkin::fetch_dosage_info(&agent, base, &token, &uid);
         // 解析诊断落日志（issue #179）：明细空/未知 Status 等异常形态留证
         if let Some(d) = snap.as_ref().and_then(|i| i.parse_diag.as_deref()) {
-            fs_utils::app_log(&state.data_dir, &format!("buddy-ai: 积分解析诊断 {}: {d}", a.id));
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("buddy-ai: 积分解析诊断 {}: {d}", a.id),
+            );
         }
         out.push((a.id.clone(), snap));
     }
     // 短临界区回写快照三键
     {
-        let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = state
+            .buddy_ai_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut pool = load_buddy_pool(state);
         let now = chrono::Utc::now().to_rfc3339();
         for (id, snap) in &out {
@@ -1050,8 +1177,9 @@ pub fn buddy_ai_credits_sync_impl(
                 .iter()
                 .filter_map(|(id, snap)| {
                     let info = snap.as_ref()?;
-                    let expire =
-                        info.expire_secs.or_else(|| current.get(id).copied().flatten());
+                    let expire = info
+                        .expire_secs
+                        .or_else(|| current.get(id).copied().flatten());
                     Some((id.clone(), (info.total, expire)))
                 })
                 .collect();
@@ -1119,7 +1247,11 @@ fn buddy_ai_today_checkin_status(state: &AppState, aid: &str) -> Option<String> 
 /// OAuth 重登后打卡补跑：打卡开关开启且当日结果无 success 行时，后台整轮补跑
 ///（轮次锁幂等互斥，撞锁静默放弃）。已完成账号靠 last_daily_chat 本地幂等戳
 /// 早返回（本地读秒级空过），重登账号走完整六步链。供 oauth.rs BuddyAi sink 调用
-pub(crate) fn spawn_oauth_checkin_catchup_buddy_ai(app: &AppHandle, state: &AppState, target_id: &str) {
+pub(crate) fn spawn_oauth_checkin_catchup_buddy_ai(
+    app: &AppHandle,
+    state: &AppState,
+    target_id: &str,
+) {
     if !buddy_ai_checkin_enabled(state) {
         return;
     }
@@ -1174,7 +1306,10 @@ pub(crate) fn spawn_oauth_checkin_catchup_buddy_ai(app: &AppHandle, state: &AppS
             }
         });
     if let Err(e) = spawned {
-        fs_utils::app_log(&state.data_dir, &format!("buddy-ai: OAuth 补跑线程创建失败: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("buddy-ai: OAuth 补跑线程创建失败: {e}"),
+        );
     }
 }
 
@@ -1197,20 +1332,31 @@ pub fn startup_auto_checkin_buddy_ai(app: &tauri::AppHandle, state: &AppState) {
         };
         let mut events: Vec<Value> = Vec::new();
         // 审查 #4：传入网关运行态句柄——打卡到账运行期拨进 buddy_ai_pool
-        let rt = app2.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
-        let done = crate::tasks::buddy_ai_checkin::run_checkin_round(&st, Some(rt.inner()), &mut |ev| events.push(ev.clone()));
+        let rt =
+            app2.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
+        let done =
+            crate::tasks::buddy_ai_checkin::run_checkin_round(&st, Some(rt.inner()), &mut |ev| {
+                events.push(ev.clone())
+            });
         let ok = done.get("ok").and_then(Value::as_i64).unwrap_or(0);
         let failed = done.get("failed").and_then(Value::as_i64).unwrap_or(0);
         fs_utils::app_log(
             &data_dir,
-            &format!("buddy-ai: 启动补跑活跃打卡——ok={ok} already={} failed={failed}",
-                done.get("already").and_then(Value::as_i64).unwrap_or(0)),
+            &format!(
+                "buddy-ai: 启动补跑活跃打卡——ok={ok} already={} failed={failed}",
+                done.get("already").and_then(Value::as_i64).unwrap_or(0)
+            ),
         );
         if failed > 0 {
             let names: Vec<String> = events
                 .iter()
                 .filter(|e| e.get("status").and_then(Value::as_str) == Some("fail"))
-                .map(|e| e.get("name").and_then(Value::as_str).unwrap_or("?").to_string())
+                .map(|e| {
+                    e.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?")
+                        .to_string()
+                })
                 .collect();
             crate::commands::workbuddy::push_notify(
                 Some(&app2),
@@ -1244,7 +1390,11 @@ pub fn migrate_wb_global_accounts(state: &AppState) -> Result<(usize, usize), St
     let _wb_guard = state.wb_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
     // secure 回填读（仅内存）：迁移要把敏感值从 wb vault 命名空间搬到 buddy-ai 命名空间
     let wb_store = crate::tasks::wb_common::token_store_load_secure(&state.data_dir);
-    let wb_tokens = wb_store.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
+    let wb_tokens = wb_store
+        .get("tokens")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let mut wb_pool = load_pool(state);
 
     let mut moved_accounts: Vec<WorkBuddyAccount> = Vec::new();
@@ -1293,14 +1443,20 @@ pub fn migrate_wb_global_accounts(state: &AppState) -> Result<(usize, usize), St
         "accounts": moved_accounts,
         "tokens": backup_tokens,
     });
-    db.kv_set_raw(MIGRATION_BACKUP_KEY, &serde_json::to_string(&backup).map_err(|e| e.to_string())?)?;
+    db.kv_set_raw(
+        MIGRATION_BACKUP_KEY,
+        &serde_json::to_string(&backup).map_err(|e| e.to_string())?,
+    )?;
 
     // buddy-ai 侧先写（幂等 upsert；失败即整体失败，wb 侧未动）。
     // 审查修复（H2/H3）：buddy 侧写入持 buddy_ai_pool_lock（锁序 wb→buddy 单向）；
     // 池行按 id upsert——部分失败重试时纯 push 会产生重复账号行（凭证写成功、
     // wb 侧回写失败 → 标记未置位 → 下次启动重扫重迁）
     {
-        let _buddy_guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _buddy_guard = state
+            .buddy_ai_pool_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut buddy_pool = load_buddy_pool(state);
         for a in &moved_accounts {
             if let Some(existing) = buddy_pool.accounts.iter_mut().find(|x| x.id == a.id) {
@@ -1351,7 +1507,10 @@ pub fn buddy_ai_account_save(
     note: Option<String>,
     group_id: Option<String>,
 ) -> Result<(), String> {
-    let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .buddy_ai_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_buddy_pool(&state);
     let acct = pool
         .accounts
@@ -1385,7 +1544,10 @@ pub fn buddy_ai_account_toggle(
     user_id: String,
     disabled: bool,
 ) -> Result<(), String> {
-    let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .buddy_ai_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_buddy_pool(&state);
     let acct = pool
         .accounts
@@ -1432,14 +1594,15 @@ pub fn buddy_ai_request_usage(
         .filter(|t| !t.is_empty())
         .ok_or("该账号无 access_token（不可查询官网流水）")?;
     let uid = if acct.uid.is_empty() {
-        as_str(fs_utils::dig(&rec, &["uid"])).unwrap_or_default().to_string()
+        as_str(fs_utils::dig(&rec, &["uid"]))
+            .unwrap_or_default()
+            .to_string()
     } else {
         acct.uid.clone()
     };
-    let base = crate::tasks::wb_common::region_activity_base(&intl_domain_or(as_str(fs_utils::dig(
-        &rec,
-        &["domain"],
-    ))));
+    let base = crate::tasks::wb_common::region_activity_base(&intl_domain_or(as_str(
+        fs_utils::dig(&rec, &["domain"]),
+    )));
     let days = days.unwrap_or(7).clamp(1, 31);
     let page = page.unwrap_or(1).max(1);
     let page_size = page_size.unwrap_or(20).clamp(1, 100);
@@ -1532,7 +1695,10 @@ pub fn buddy_ai_usage_official_all(
     buddy_ai_usage_official_all_impl(&state, refresh.unwrap_or(false))
 }
 
-pub(crate) fn buddy_ai_usage_official_all_impl(state: &AppState, force: bool) -> Result<Value, String> {
+pub(crate) fn buddy_ai_usage_official_all_impl(
+    state: &AppState,
+    force: bool,
+) -> Result<Value, String> {
     let cache_path = "buddy_ai_usage_official_all_cache"; // kv 键（SQLite 化 P2）
     let cached_val: Option<Value> = {
         let c: Value = crate::store::db(&state.data_dir).kv_get(cache_path);
@@ -1540,7 +1706,10 @@ pub(crate) fn buddy_ai_usage_official_all_impl(state: &AppState, force: bool) ->
     };
     if !force {
         if let Some(cached) = &cached_val {
-            let fetched = cached.get("fetched_at_ms").and_then(Value::as_i64).unwrap_or(0);
+            let fetched = cached
+                .get("fetched_at_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             if chrono::Utc::now().timestamp_millis() - fetched < 10 * 60_000 {
                 return Ok(cached.clone());
             }
@@ -1570,21 +1739,30 @@ pub(crate) fn buddy_ai_usage_official_all_impl(state: &AppState, force: bool) ->
         let Some(token) = token else { continue };
         accounts_total += 1;
         let uid = if acct.uid.is_empty() {
-            as_str(fs_utils::dig(&rec, &["uid"])).unwrap_or_default().to_string()
+            as_str(fs_utils::dig(&rec, &["uid"]))
+                .unwrap_or_default()
+                .to_string()
         } else {
             acct.uid.clone()
         };
-        let base = crate::tasks::wb_common::region_activity_base(&intl_domain_or(as_str(
-            fs_utils::dig(&rec, &["domain"]),
-        )
-        .map(|s| s.to_string())));
+        let base = crate::tasks::wb_common::region_activity_base(&intl_domain_or(
+            as_str(fs_utils::dig(&rec, &["domain"])).map(|s| s.to_string()),
+        ));
         match buddy_ai_official_usage_rows(&agent, &base, &token, &uid) {
             Ok((r, sess, truncated)) => {
                 accounts_ok += 1;
                 any_truncated = any_truncated || truncated;
                 // 行级明细随聚合一并落盘（国内 save_account_session_rows 同款）：
                 // 会话明细 Tab 纯缓存查询的数据源；定时任务与页面拉取共用此落地
-                session_buckets.push((acct.id.clone(), if acct.nickname.is_empty() { acct.id.clone() } else { acct.nickname.clone() }, sess));
+                session_buckets.push((
+                    acct.id.clone(),
+                    if acct.nickname.is_empty() {
+                        acct.id.clone()
+                    } else {
+                        acct.nickname.clone()
+                    },
+                    sess,
+                ));
                 rows.extend(r);
             }
             Err(e) => fs_utils::app_log(
@@ -1605,8 +1783,12 @@ pub(crate) fn buddy_ai_usage_official_all_impl(state: &AppState, force: bool) ->
     }
     // 行级明细落盘（成功轮才写；部分失败时失败账号保留旧桶不清零；读-改-写经锁串行化）
     {
-        static SESSIONS_KV_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-        let _guard = SESSIONS_KV_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+        static SESSIONS_KV_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+            std::sync::OnceLock::new();
+        let _guard = SESSIONS_KV_LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // 旧缓存：保留非本轮成功账号的历史桶（失败账号明细不清零；已移除账号的桶顺带清理）
         let mut accounts_json: serde_json::Map<String, Value> = cached_val
             .as_ref()
@@ -1645,10 +1827,14 @@ pub(crate) fn buddy_ai_usage_official_all_impl(state: &AppState, force: bool) ->
     let mut usage_today = 0.0f64;
     let mut usage_week = 0.0f64;
     let mut usage_month = 0.0f64;
-    let mut daily_credits: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-    let mut daily_models: std::collections::HashMap<String, std::collections::HashMap<String, (u64, f64)>> =
+    let mut daily_credits: std::collections::HashMap<String, f64> =
         std::collections::HashMap::new();
-    let mut model_totals: std::collections::HashMap<String, (u64, f64)> = std::collections::HashMap::new();
+    let mut daily_models: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, (u64, f64)>,
+    > = std::collections::HashMap::new();
+    let mut model_totals: std::collections::HashMap<String, (u64, f64)> =
+        std::collections::HashMap::new();
     for (date, credit, model) in &rows {
         if let Ok(d) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
             let dist = (today - d).num_days();
@@ -1682,7 +1868,9 @@ pub(crate) fn buddy_ai_usage_official_all_impl(state: &AppState, force: bool) ->
     });
     let mut daily_out: Vec<Value> = Vec::new();
     for i in (0..=30).rev() {
-        let key = (today - chrono::Duration::days(i)).format("%Y-%m-%d").to_string();
+        let key = (today - chrono::Duration::days(i))
+            .format("%Y-%m-%d")
+            .to_string();
         let mut day_models: Vec<Value> = daily_models
             .get(&key)
             .map(|m| {
@@ -1756,22 +1944,39 @@ pub fn buddy_ai_sessions_query(
     let uid_filter = user_id.as_deref().map(str::trim).filter(|u| !u.is_empty());
 
     // 账号归属判定：buddy-ai 池现役账号（含停用——历史消耗仍可见）
-    let pool_ids: std::collections::BTreeSet<String> =
-        load_buddy_pool(&state).accounts.iter().map(|a| a.id.clone()).collect();
+    let pool_ids: std::collections::BTreeSet<String> = load_buddy_pool(&state)
+        .accounts
+        .iter()
+        .map(|a| a.id.clone())
+        .collect();
     // 缓存 fetched_at 为毫秒；契约统一为 Unix 秒（与国内 Buddy 会话明细一致）
     let fetched_at = cache.get("fetched_at").and_then(Value::as_i64).unwrap_or(0) / 1000;
 
     let mut rows: Vec<UsageSessionView> = Vec::new();
     let mut models: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for (acct_id, bucket) in cache.get("accounts").and_then(Value::as_object).into_iter().flatten() {
+    for (acct_id, bucket) in cache
+        .get("accounts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
         if !pool_ids.contains(acct_id) || uid_filter.is_some_and(|f| acct_id != f) {
             continue;
         }
         let name = bucket.get("name").and_then(Value::as_str).unwrap_or("");
-        for r in bucket.get("rows").and_then(Value::as_array).into_iter().flatten() {
+        for r in bucket
+            .get("rows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let ts = r.get("ts").and_then(Value::as_i64).unwrap_or(0);
             let date = chrono::DateTime::from_timestamp(ts, 0)
-                .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d")
+                        .to_string()
+                })
                 .unwrap_or_default();
             if date.as_str() < start.as_str() || date.as_str() > end.as_str() {
                 continue;
@@ -1784,7 +1989,11 @@ pub fn buddy_ai_sessions_query(
             rows.push(UsageSessionView {
                 user_id: acct_id.clone(),
                 account_name: name.to_string(),
-                session_id: r.get("request_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                session_id: r
+                    .get("request_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 ts,
                 date,
                 model: m.to_string(),
@@ -1796,20 +2005,31 @@ pub fn buddy_ai_sessions_query(
                 output_tokens: 0,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-                preview: r.get("preview").and_then(Value::as_str).unwrap_or("").to_string(),
+                preview: r
+                    .get("preview")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 record_id: String::new(),
                 ..Default::default()
             });
         }
     }
 
-    rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.session_id.cmp(&a.session_id)));
+    rows.sort_by(|a, b| {
+        b.ts.cmp(&a.ts)
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
     let total = rows.len() as u64;
     let credits_total = rows.iter().map(|r| r.credits).sum();
     let total_pages = total.div_ceil(page_size as u64).max(1) as u32;
     let page = page.min(total_pages);
     let begin = ((page as u64 - 1).saturating_mul(page_size as u64)) as usize;
-    let rows: Vec<UsageSessionView> = rows.into_iter().skip(begin).take(page_size as usize).collect();
+    let rows: Vec<UsageSessionView> = rows
+        .into_iter()
+        .skip(begin)
+        .take(page_size as usize)
+        .collect();
 
     Ok(UsageSessionsResult {
         fetched_at,
@@ -1840,7 +2060,11 @@ fn buddy_ai_row_ts(raw: &Value) -> Option<i64> {
         if !n.is_finite() {
             return None;
         }
-        let ms = if n.abs() < 10_000_000_000.0 { (n * 1000.0).round() as i64 } else { n.round() as i64 };
+        let ms = if n.abs() < 10_000_000_000.0 {
+            (n * 1000.0).round() as i64
+        } else {
+            n.round() as i64
+        };
         return chrono::DateTime::from_timestamp_millis(ms).map(|d| d.timestamp());
     }
     let text = raw.as_str()?.trim();
@@ -1850,7 +2074,12 @@ fn buddy_ai_row_ts(raw: &Value) -> Option<i64> {
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(text) {
         return Some(parsed.timestamp());
     }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+    ] {
         if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(text, fmt) {
             return chrono::Local
                 .from_local_datetime(&parsed)
@@ -1870,10 +2099,16 @@ fn buddy_ai_row_ts(raw: &Value) -> Option<i64> {
 /// 会话说明提取：inputTrunc（官网已截断）优先，缺失取 input，兜底 agentPurpose；
 /// 压平换行截断 200 字符（对齐国内 usage_row_preview）
 fn buddy_ai_row_preview(item: &Value) -> String {
-    let pick = ["inputTrunc", "input_trunc", "input", "agentPurpose", "agent_purpose"]
-        .iter()
-        .find_map(|k| as_str(fs_utils::dig(item, &[*k])).filter(|s| !s.trim().is_empty()))
-        .unwrap_or_default();
+    let pick = [
+        "inputTrunc",
+        "input_trunc",
+        "input",
+        "agentPurpose",
+        "agent_purpose",
+    ]
+    .iter()
+    .find_map(|k| as_str(fs_utils::dig(item, &[*k])).filter(|s| !s.trim().is_empty()))
+    .unwrap_or_default();
     let flat: String = pick
         .replace("\r\n", "\n")
         .replace('\r', "\n")
@@ -1984,11 +2219,16 @@ fn buddy_ai_official_usage_rows(
             .unwrap_or_default();
         reported_total = reported_total.max(data.get("total").and_then(Value::as_i64).unwrap_or(0));
         for item in &items {
-            let credit = item
-                .get("credit")
-                .and_then(|c| c.as_f64().or_else(|| c.as_str().and_then(|s| s.parse().ok())));
-            let Some(credit) = credit.filter(|c| *c >= 0.0) else { continue };
-            let Some(rt) = item.get("requestTime").and_then(Value::as_str) else { continue };
+            let credit = item.get("credit").and_then(|c| {
+                c.as_f64()
+                    .or_else(|| c.as_str().and_then(|s| s.parse().ok()))
+            });
+            let Some(credit) = credit.filter(|c| *c >= 0.0) else {
+                continue;
+            };
+            let Some(rt) = item.get("requestTime").and_then(Value::as_str) else {
+                continue;
+            };
             // requestTime "YYYY-MM-DD HH:MM:SS"（宽容：取前 10 位日期段）
             let date = rt.trim().get(0..10).unwrap_or("").to_string();
             if chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() {
@@ -2077,7 +2317,10 @@ pub fn buddy_ai_accounts_export(
     v["exported_at"] = json!(chrono::Utc::now().to_rfc3339());
     if include_credentials.unwrap_or(false) {
         // 凭证副本（vault 回填后明文，仅内存）；落盘由前端 save 对话框完成
-        let mut tokens = load_buddy_tokens(&state).get("tokens").cloned().unwrap_or_default();
+        let mut tokens = load_buddy_tokens(&state)
+            .get("tokens")
+            .cloned()
+            .unwrap_or_default();
         // 审查修复（第5项）：导出前剥离 machine_id/machine_token——token store
         // 正常不落设备指纹，历史版本/旁路写入存在时防泄漏（对齐 Qoder 侧 §5.10）
         if let Some(map) = tokens.as_object_mut() {
@@ -2109,8 +2352,15 @@ fn buddy_ai_export_seal(payload: Value, password: Option<String>) -> Result<Valu
         .and_then(Value::as_object)
         .map(|m| {
             m.values().any(|rec| {
-                rec.get("access_token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false)
-                    || rec.get("refresh_token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false)
+                rec.get("access_token")
+                    .and_then(Value::as_str)
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                    || rec
+                        .get("refresh_token")
+                        .and_then(Value::as_str)
+                        .map(|s| !s.is_empty())
+                        .unwrap_or(false)
             })
         })
         .unwrap_or(false);
@@ -2144,9 +2394,9 @@ fn buddy_ai_import_unseal(payload: Value, password: Option<String>) -> Result<Va
     match crate::commands::qoder::envelope_data_of(&payload) {
         Some(sealed) => {
             // 密码归一化：trim 后为空视为未提供（与导出侧同口径）
-            let pwd = password.filter(|p| !p.trim().is_empty()).ok_or(
-                "该导出文件已加密（AIWQENC1 信封），需要提供导出时设置的密码才能导入",
-            )?;
+            let pwd = password
+                .filter(|p| !p.trim().is_empty())
+                .ok_or("该导出文件已加密（AIWQENC1 信封），需要提供导出时设置的密码才能导入")?;
             let plain = crate::commands::qoder::open_payload(
                 &sealed,
                 &pwd,
@@ -2195,7 +2445,10 @@ pub fn buddy_ai_accounts_import(
         }
     }
 
-    let _guard = state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .buddy_ai_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = load_buddy_pool(&state);
     // 审查修复（回灌防覆盖）：先读一次 token store——store 中已有该 id 凭证时其
     // refresh_token 可能已被网关轮换，导入文件里的过期副本不得覆盖（保留 store 现值）
@@ -2205,8 +2458,15 @@ pub fn buddy_ai_accounts_import(
             .get("tokens")
             .and_then(|t| t.get(id))
             .map(|rec| {
-                rec.get("access_token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false)
-                    || rec.get("refresh_token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false)
+                rec.get("access_token")
+                    .and_then(Value::as_str)
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                    || rec
+                        .get("refresh_token")
+                        .and_then(Value::as_str)
+                        .map(|s| !s.is_empty())
+                        .unwrap_or(false)
             })
             .unwrap_or(false)
     };
@@ -2227,8 +2487,16 @@ pub fn buddy_ai_accounts_import(
         if !has_store_creds(&a.id) {
             if let Some(tmap) = &imported_tokens {
                 if let Some(rec) = tmap.get(&a.id) {
-                    if rec.get("access_token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false)
-                        || rec.get("refresh_token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false)
+                    if rec
+                        .get("access_token")
+                        .and_then(Value::as_str)
+                        .map(|s| !s.is_empty())
+                        .unwrap_or(false)
+                        || rec
+                            .get("refresh_token")
+                            .and_then(Value::as_str)
+                            .map(|s| !s.is_empty())
+                            .unwrap_or(false)
                     {
                         token_targets.push((a.id.clone(), rec.clone()));
                     }
@@ -2243,7 +2511,8 @@ pub fn buddy_ai_accounts_import(
     }
     let mut tokens_added = 0usize;
     for (id, rec) in token_targets {
-        if crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, &id, &rec).is_ok() {
+        if crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, &id, &rec).is_ok()
+        {
             tokens_added += 1;
         }
     }
@@ -2258,7 +2527,9 @@ pub fn buddy_ai_accounts_import(
     if added > 0 || tokens_added > 0 {
         crate::commands::api_server::reload_pools_if_running(&state, runtime.inner());
     }
-    Ok(json!({ "added": added, "skipped": skipped, "invalid": invalid, "tokens_added": tokens_added }))
+    Ok(
+        json!({ "added": added, "skipped": skipped, "invalid": invalid, "tokens_added": tokens_added }),
+    )
 }
 
 /// 扫描本机 WorkBuddy AI 客户端登录账号（P8 对齐国内「扫描本机账号」）。
@@ -2286,9 +2557,21 @@ pub fn buddy_ai_local_scan(state: State<'_, AppState>) -> Result<Value, String> 
     let raw = std::fs::read_to_string(&snap_path).map_err(|e| format!("读取登录快照失败: {e}"))?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| format!("解析登录快照失败: {e}"))?;
     let p = v.get("primary").cloned().unwrap_or_default();
-    let uid = p.get("uid").and_then(Value::as_str).unwrap_or("").to_string();
-    let nickname = p.get("nickname").and_then(Value::as_str).unwrap_or("").to_string();
-    let edition = p.get("editionType").and_then(Value::as_str).unwrap_or("").to_string();
+    let uid = p
+        .get("uid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let nickname = p
+        .get("nickname")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let edition = p
+        .get("editionType")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let is_pro = p.get("isPro").and_then(Value::as_bool).unwrap_or(false);
     let saved_at = p.get("savedAt").and_then(Value::as_i64).unwrap_or(0);
     // 池内匹配：uid 或 nickname（uid 为空时按昵称兜底）
@@ -2296,7 +2579,9 @@ pub fn buddy_ai_local_scan(state: State<'_, AppState>) -> Result<Value, String> 
     let matched = pool
         .accounts
         .iter()
-        .find(|a| (!uid.is_empty() && a.uid == uid) || (!nickname.is_empty() && a.nickname == nickname))
+        .find(|a| {
+            (!uid.is_empty() && a.uid == uid) || (!nickname.is_empty() && a.nickname == nickname)
+        })
         .map(|a| a.id.clone());
     Ok(json!({
         "found": true,
@@ -2378,7 +2663,10 @@ pub fn buddy_ai_env_reset(state: State<'_, AppState>, items: Vec<String>) -> Res
         }
         results.push(json!({ "item": it, "ok": ok, "detail": detail.trim_end_matches('；') }));
     }
-    let fail = results.iter().filter(|r| !r["ok"].as_bool().unwrap_or(false)).count();
+    let fail = results
+        .iter()
+        .filter(|r| !r["ok"].as_bool().unwrap_or(false))
+        .count();
     fs_utils::app_log(
         &state.data_dir,
         &format!("buddy-ai: 环境重置 items={:?} 失败项={fail}", items),
@@ -2397,7 +2685,13 @@ pub fn buddy_ai_open_data_dir() -> Result<(), String> {
         return Err("无法解析用户主目录（USERPROFILE 为空）".into());
     }
     let dir = std::path::PathBuf::from(&home).join(".workbuddy-ai");
-    let target = if dir.is_dir() { dir.clone() } else { dir.parent().map(|p| p.to_path_buf()).ok_or_else(|| format!("目录不存在：{}", dir.display()))? };
+    let target = if dir.is_dir() {
+        dir.clone()
+    } else {
+        dir.parent()
+            .map(|p| p.to_path_buf())
+            .ok_or_else(|| format!("目录不存在：{}", dir.display()))?
+    };
     std::process::Command::new("explorer")
         .arg(&target)
         .spawn()
@@ -2429,10 +2723,22 @@ pub fn buddy_ai_checkin_results(
             out.push(super::checkin::WbCheckinRecord {
                 date: date.into(),
                 time: r.get("time").and_then(|v| v.as_str()).unwrap_or("").into(),
-                user_id: r.get("user_id").and_then(|v| v.as_str()).unwrap_or("").into(),
+                user_id: r
+                    .get("user_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
                 name: r.get("name").and_then(|v| v.as_str()).unwrap_or("").into(),
-                status: r.get("status").and_then(|v| v.as_str()).unwrap_or("").into(),
-                message: r.get("message").and_then(|v| v.as_str()).unwrap_or("").into(),
+                status: r
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
+                message: r
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
                 reward: r.get("reward").and_then(|v| v.as_f64()),
             });
         }
@@ -2472,16 +2778,32 @@ mod tests {
     fn migration_moves_global_accounts_and_is_idempotent() {
         let st = tmp_state("mig");
         // wb 池：1 国际（domain 含 .workbuddy.ai）+ 1 国内
-        let global = WorkBuddyAccount { id: "wb-g1".into(), nickname: "intl".into(), ..Default::default() };
+        let global = WorkBuddyAccount {
+            id: "wb-g1".into(),
+            nickname: "intl".into(),
+            ..Default::default()
+        };
         let cn = acct("wb-c1");
         {
-            let pool = WbPool { accounts: vec![global, cn] };
+            let pool = WbPool {
+                accounts: vec![global, cn],
+            };
             let v = serde_json::to_value(&pool).unwrap();
             crate::store::docs::wb_pool_save(&crate::store::db(&st.data_dir), &v).unwrap();
         }
         let db = crate::store::db(&st.data_dir);
-        db.row_upsert("wb_tokens", "wb-g1", &json!({"domain": "www.workbuddy.ai", "access_token": ""})).unwrap();
-        db.row_upsert("wb_tokens", "wb-c1", &json!({"domain": "", "access_token": ""})).unwrap();
+        db.row_upsert(
+            "wb_tokens",
+            "wb-g1",
+            &json!({"domain": "www.workbuddy.ai", "access_token": ""}),
+        )
+        .unwrap();
+        db.row_upsert(
+            "wb_tokens",
+            "wb-c1",
+            &json!({"domain": "", "access_token": ""}),
+        )
+        .unwrap();
 
         let (moved, stay) = migrate_wb_global_accounts(&st).unwrap();
         assert_eq!((moved, stay), (1, 1));
@@ -2490,15 +2812,27 @@ mod tests {
         let buddy = load_buddy_pool(&st);
         assert_eq!(buddy.accounts.len(), 1);
         assert_eq!(buddy.accounts[0].id, "wb-g1");
-        let buddy_tokens = crate::store::docs::token_store_load(crate::tasks::wb_common::BUDDY_AI_TOKEN_TABLE, &db);
-        assert!(buddy_tokens["tokens"]["wb-g1"]["domain"].as_str().unwrap().contains(".workbuddy.ai"));
+        let buddy_tokens = crate::store::docs::token_store_load(
+            crate::tasks::wb_common::BUDDY_AI_TOKEN_TABLE,
+            &db,
+        );
+        assert!(buddy_tokens["tokens"]["wb-g1"]["domain"]
+            .as_str()
+            .unwrap()
+            .contains(".workbuddy.ai"));
         // wb 侧零 global 残留 + 对应 token 行已删
         let wb = load_pool(&st);
         assert_eq!(wb.accounts.len(), 1);
         assert_eq!(wb.accounts[0].id, "wb-c1");
         let wb_tokens = crate::store::docs::wb_token_store_load(&db);
-        assert!(wb_tokens["tokens"].get("wb-g1").is_none(), "混居 token 行应已删除");
-        assert!(wb_tokens["tokens"].get("wb-c1").is_some(), "国内 token 行保留");
+        assert!(
+            wb_tokens["tokens"].get("wb-g1").is_none(),
+            "混居 token 行应已删除"
+        );
+        assert!(
+            wb_tokens["tokens"].get("wb-c1").is_some(),
+            "国内 token 行保留"
+        );
         // 备份与标记
         assert!(db.kv_get_raw(MIGRATION_BACKUP_KEY).is_some());
         assert!(db.kv_get_raw(MIGRATION_MARKER).is_some());
@@ -2512,14 +2846,19 @@ mod tests {
     #[test]
     fn migration_with_zero_global_sets_marker_only() {
         let st = tmp_state("zero");
-        let pool = WbPool { accounts: vec![acct("wb-c1")] };
+        let pool = WbPool {
+            accounts: vec![acct("wb-c1")],
+        };
         let v = serde_json::to_value(&pool).unwrap();
         crate::store::docs::wb_pool_save(&crate::store::db(&st.data_dir), &v).unwrap();
         let (moved, stay) = migrate_wb_global_accounts(&st).unwrap();
         assert_eq!((moved, stay), (0, 1));
         let db = crate::store::db(&st.data_dir);
         assert!(db.kv_get_raw(MIGRATION_MARKER).is_some());
-        assert!(db.kv_get_raw(MIGRATION_BACKUP_KEY).is_none(), "零迁移不产生备份");
+        assert!(
+            db.kv_get_raw(MIGRATION_BACKUP_KEY).is_none(),
+            "零迁移不产生备份"
+        );
         let _ = std::fs::remove_dir_all(&st.data_dir);
     }
 
@@ -2529,17 +2868,27 @@ mod tests {
     fn buddy_ai_upstream_accounts_synthesizes_from_pool_and_tokens() {
         let st = tmp_state("up");
         {
-            let pool = WbPool { accounts: vec![
-                WorkBuddyAccount { id: "wb-a1".into(), nickname: "甲".into(), ..Default::default() },
-                acct("wb-a2"),
-            ] };
+            let pool = WbPool {
+                accounts: vec![
+                    WorkBuddyAccount {
+                        id: "wb-a1".into(),
+                        nickname: "甲".into(),
+                        ..Default::default()
+                    },
+                    acct("wb-a2"),
+                ],
+            };
             let v = serde_json::to_value(&pool).unwrap();
             crate::store::docs::buddy_ai_pool_save(&crate::store::db(&st.data_dir), &v).unwrap();
         }
         let db = crate::store::db(&st.data_dir);
         // a1 有凭证（无 domain → 缺省回落），a2 无凭证跳过
-        db.row_upsert(crate::tasks::wb_common::BUDDY_AI_TOKEN_TABLE, "wb-a1",
-            &json!({"access_token": "", "domain": ""})).unwrap();
+        db.row_upsert(
+            crate::tasks::wb_common::BUDDY_AI_TOKEN_TABLE,
+            "wb-a1",
+            &json!({"access_token": "", "domain": ""}),
+        )
+        .unwrap();
         // vault 无值 → secure 读回填为空 → a1 也被跳过（无凭证不入池）
         let out = buddy_ai_upstream_accounts(&st);
         assert!(out.is_empty(), "vault 无明文凭证时不得入池（fail-secure）");
@@ -2551,8 +2900,14 @@ mod tests {
     fn intl_domain_or_fallback() {
         assert_eq!(intl_domain_or(None), INTL_DOMAIN);
         assert_eq!(intl_domain_or(Some(String::new())), INTL_DOMAIN);
-        assert_eq!(intl_domain_or(Some("copilot.tencent.com".into())), INTL_DOMAIN);
-        assert_eq!(intl_domain_or(Some("www.workbuddy.ai".into())), "www.workbuddy.ai");
+        assert_eq!(
+            intl_domain_or(Some("copilot.tencent.com".into())),
+            INTL_DOMAIN
+        );
+        assert_eq!(
+            intl_domain_or(Some("www.workbuddy.ai".into())),
+            "www.workbuddy.ai"
+        );
     }
 
     /// 审查修复（第5项）：export 加密 → import 解密往返——信封形态对齐 Qoder 侧
@@ -2566,12 +2921,21 @@ mod tests {
             "tokens": { "wb-x1": { "access_token": "at-secret", "refresh_token": "rt-secret" } },
         });
         let env = buddy_ai_export_seal(payload.clone(), Some("pw-口令".into())).unwrap();
-        assert_eq!(env.get("export_kind").and_then(Value::as_str), Some("buddy-ai-pool"));
+        assert_eq!(
+            env.get("export_kind").and_then(Value::as_str),
+            Some("buddy-ai-pool")
+        );
         assert_eq!(env.get("kdf").and_then(Value::as_str), Some("argon2id"));
         assert_eq!(env.get("encrypted").and_then(Value::as_bool), Some(true));
         let env_str = env.to_string();
-        assert!(!env_str.contains("at-secret"), "信封不得含明文 access_token");
-        assert!(!env_str.contains("rt-secret"), "信封不得含明文 refresh_token");
+        assert!(
+            !env_str.contains("at-secret"),
+            "信封不得含明文 access_token"
+        );
+        assert!(
+            !env_str.contains("rt-secret"),
+            "信封不得含明文 refresh_token"
+        );
         // 无密码 / 错误密码：必须拒绝（业务 Err），不得静默导入
         assert!(buddy_ai_import_unseal(env.clone(), None).is_err());
         assert!(buddy_ai_import_unseal(env.clone(), Some("wrong".into())).is_err());

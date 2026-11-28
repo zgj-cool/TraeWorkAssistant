@@ -27,9 +27,9 @@ use chrono::TimeZone;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+use crate::commands::usage_history::{UsageSessionView, UsageSessionsResult};
 use crate::fs_utils;
 use crate::state::AppState;
-use crate::commands::usage_history::{UsageSessionView, UsageSessionsResult};
 
 /// 聚合结果 kv 键（前端 `qoder_web_usage_get` 读取）
 const CACHE_KEY: &str = "qoder_web_usage_cache";
@@ -255,7 +255,8 @@ fn read_http_request(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8
 
 fn num_of(v: Option<&Value>) -> Option<f64> {
     let v = v?;
-    v.as_f64().or_else(|| v.as_str()?.trim().parse::<f64>().ok())
+    v.as_f64()
+        .or_else(|| v.as_str()?.trim().parse::<f64>().ok())
 }
 
 /// begin_at → 本地毫秒（兼容 epoch 秒/毫秒、RFC3339、本地时间串、纯日期）
@@ -265,7 +266,11 @@ fn begin_ms(v: Option<&Value>) -> Option<i64> {
         if !n.is_finite() {
             return None;
         }
-        return Some(if n.abs() < 10_000_000_000.0 { (n * 1000.0) as i64 } else { n as i64 });
+        return Some(if n.abs() < 10_000_000_000.0 {
+            (n * 1000.0) as i64
+        } else {
+            n as i64
+        });
     }
     let s = v.as_str()?.trim();
     if s.is_empty() {
@@ -309,7 +314,9 @@ fn aggregate(records: &[Value]) -> Value {
     let mut used = 0usize;
 
     for r in records {
-        let Some(ms) = begin_ms(r.get("t")) else { continue };
+        let Some(ms) = begin_ms(r.get("t")) else {
+            continue;
+        };
         // 消耗口径：实际扣费 credits（免费模型为 0），缺失回退原价 oc
         let Some(credit) = num_of(r.get("c")).or_else(|| num_of(r.get("oc"))) else {
             continue;
@@ -382,9 +389,7 @@ fn aggregate(records: &[Value]) -> Value {
         .sum();
     let mut models_out: Vec<Value> = model_totals
         .into_iter()
-        .map(|(model, (cnt, oc))| {
-            json!({ "model": model, "request_count": cnt, "credit": oc })
-        })
+        .map(|(model, (cnt, oc))| json!({ "model": model, "request_count": cnt, "credit": oc }))
         .collect();
     models_out.sort_by(|a, b| {
         let ca = a.get("credit").and_then(Value::as_f64).unwrap_or(0.0);
@@ -471,7 +476,12 @@ fn aggregate_store(store: &Value) -> Value {
     let mut range_start: Option<String> = None;
     let mut range_end: Option<String> = None;
 
-    for (id, p) in store.get("accounts").and_then(Value::as_object).into_iter().flatten() {
+    for (id, p) in store
+        .get("accounts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
         // 旧单账号桶（迁移自旧格式的 default）：一旦已有按账号归档的桶，就退出汇总——
         // 否则同一批消耗会被 default 与新账号桶重复计入
         if id == DEFAULT_ACCOUNT
@@ -486,21 +496,43 @@ fn aggregate_store(store: &Value) -> Value {
         records_total += p.get("records_total").and_then(Value::as_u64).unwrap_or(0);
         billed_total += p.get("billed_total").and_then(Value::as_f64).unwrap_or(0.0);
         fetched_max = fetched_max.max(p.get("fetched_at_ms").and_then(Value::as_i64).unwrap_or(0));
-        if let Some(s) = p.get("range_start").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(s) = p
+            .get("range_start")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
             range_start = Some(range_start.map_or(s.to_string(), |cur| cur.min(s.to_string())));
         }
-        if let Some(e) = p.get("range_end").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(e) = p
+            .get("range_end")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
             range_end = Some(range_end.map_or(e.to_string(), |cur| cur.max(e.to_string())));
         }
-        for d in p.get("daily").and_then(Value::as_array).into_iter().flatten() {
-            let Some(date) = d.get("date").and_then(Value::as_str) else { continue };
+        for d in p
+            .get("daily")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(date) = d.get("date").and_then(Value::as_str) else {
+                continue;
+            };
             let usage = d.get("usage").and_then(Value::as_f64).unwrap_or(0.0);
             let entry = by_date
                 .entry(date.to_string())
                 .or_insert_with(|| (0.0, std::collections::HashMap::new()));
             entry.0 += usage;
-            for m in d.get("models").and_then(Value::as_array).into_iter().flatten() {
-                let Some(model) = m.get("model").and_then(Value::as_str) else { continue };
+            for m in d
+                .get("models")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(model) = m.get("model").and_then(Value::as_str) else {
+                    continue;
+                };
                 let cnt = m.get("request_count").and_then(Value::as_u64).unwrap_or(0);
                 let credit = m.get("credit").and_then(Value::as_f64).unwrap_or(0.0);
                 let e = entry.1.entry(model.to_string()).or_insert((0, 0.0));
@@ -574,8 +606,15 @@ fn aggregate_store(store: &Value) -> Value {
     let mut model_totals: std::collections::HashMap<String, (u64, f64)> =
         std::collections::HashMap::new();
     for d in &daily_out {
-        for m in d.get("models").and_then(Value::as_array).into_iter().flatten() {
-            let Some(model) = m.get("model").and_then(Value::as_str) else { continue };
+        for m in d
+            .get("models")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(model) = m.get("model").and_then(Value::as_str) else {
+                continue;
+            };
             let e = model_totals.entry(model.to_string()).or_insert((0, 0.0));
             e.0 += m.get("request_count").and_then(Value::as_u64).unwrap_or(0);
             e.1 += m.get("credit").and_then(Value::as_f64).unwrap_or(0.0);
@@ -658,7 +697,10 @@ pub fn qoder_web_collect_start(
                     .filter(|s| !s.is_empty())
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| account_id.clone()),
-                a.get("uid").and_then(Value::as_str).unwrap_or("").to_string(),
+                a.get("uid")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             ),
             None if account_id == DEFAULT_ACCOUNT => ("未绑定账号".to_string(), String::new()),
             None => {
@@ -809,7 +851,11 @@ pub fn qoder_web_collect_start(
                     Err("采集到 0 条记录（近 31 天无用量或尚未登录）".to_string())
                 } else {
                     let me = v.get("me").cloned().unwrap_or(Value::Null);
-                    let me_uid = me.get("uid").and_then(Value::as_str).unwrap_or("").to_string();
+                    let me_uid = me
+                        .get("uid")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     if !expect_uid.is_empty() && !me_uid.is_empty() && me_uid != expect_uid {
                         let hint = me.get("email").and_then(Value::as_str).unwrap_or("");
                         Err(format!(
@@ -872,7 +918,10 @@ pub fn qoder_web_collect_start(
                 match super::web_cookies::export(&w, "https://qoder.com.cn") {
                     Ok(cookies) if !cookies.is_empty() => {
                         if let Err(e) = super::web_cookies::save(&data_dir, &account_id, &cookies) {
-                            fs_utils::app_log(&data_dir, &format!("qoder: 官网登录态保存失败: {e}"));
+                            fs_utils::app_log(
+                                &data_dir,
+                                &format!("qoder: 官网登录态保存失败: {e}"),
+                            );
                         }
                     }
                     Ok(_) => {}
@@ -918,7 +967,11 @@ pub fn qoder_web_usage_get(state: State<AppState>) -> Result<Value, String> {
         .and_then(Value::as_object)
         .map(|m| !m.is_empty())
         .unwrap_or(false);
-    Ok(if has_any { aggregate_store(&store) } else { Value::Null })
+    Ok(if has_any {
+        aggregate_store(&store)
+    } else {
+        Value::Null
+    })
 }
 
 // ── 会话明细（官网逐请求行级缓存；SessionsTab Qoder 页优先数据源）──────────
@@ -931,7 +984,11 @@ const MAX_SESSION_ROWS: usize = 5000;
 /// ts（秒）→ 本地自然日 YYYY-MM-DD（与 SessionsTab 区间比较同口径）
 fn local_date_of(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
-        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -1049,7 +1106,12 @@ pub(crate) fn build_web_sessions_result(
                 .and_then(Value::as_i64)
                 .unwrap_or(0),
         );
-        for r in bucket.get("rows").and_then(Value::as_array).into_iter().flatten() {
+        for r in bucket
+            .get("rows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let ts = r.get("ts").and_then(Value::as_i64).unwrap_or(0);
             if ts <= 0 {
                 continue;
@@ -1070,19 +1132,31 @@ pub(crate) fn build_web_sessions_result(
             rows.push(UsageSessionView {
                 user_id: acct_id.clone(),
                 account_name: name.to_string(),
-                session_id: r.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                session_id: r
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 ts,
                 date,
                 model,
                 // 类型/来源（kind/operation/source 组合）复用 mode 徽标展示
-                mode: r.get("source").and_then(Value::as_str).unwrap_or("").to_string(),
+                mode: r
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 credits: r.get("credits").and_then(Value::as_f64).unwrap_or(0.0),
                 cost_money: r.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
                 input_tokens: 0,
                 output_tokens: 0,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-                preview: r.get("preview").and_then(Value::as_str).unwrap_or("").to_string(),
+                preview: r
+                    .get("preview")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 record_id: r
                     .get("business_id")
                     .and_then(Value::as_str)
@@ -1099,7 +1173,10 @@ pub(crate) fn build_web_sessions_result(
             });
         }
     }
-    rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.session_id.cmp(&a.session_id)));
+    rows.sort_by(|a, b| {
+        b.ts.cmp(&a.ts)
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
     let total = rows.len() as u64;
     let credits_total = rows.iter().map(|r| r.credits).sum();
     let total_pages = total.div_ceil(page_size as u64).max(1) as u32;
@@ -1159,7 +1236,12 @@ pub(crate) fn build_web_session_detail(
     let sid = sid.trim();
     let pv = preview.trim();
     let mut out: Vec<UsageSessionView> = Vec::new();
-    for r in bucket.get("rows").and_then(Value::as_array).into_iter().flatten() {
+    for r in bucket
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let ts = r.get("ts").and_then(Value::as_i64).unwrap_or(0);
         if ts <= 0 || local_date_of(ts) != date {
             continue;
@@ -1185,7 +1267,11 @@ pub(crate) fn build_web_session_detail(
                 .and_then(Value::as_str)
                 .unwrap_or("未知模型")
                 .to_string(),
-            mode: r.get("source").and_then(Value::as_str).unwrap_or("").to_string(),
+            mode: r
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             credits: r.get("credits").and_then(Value::as_f64).unwrap_or(0.0),
             cost_money: r.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
             input_tokens: 0,
@@ -1264,7 +1350,10 @@ mod tests {
 
     #[test]
     fn begin_ms_accepts_epoch_and_strings() {
-        assert_eq!(begin_ms(Some(&json!(1763510000000i64))), Some(1763510000000));
+        assert_eq!(
+            begin_ms(Some(&json!(1763510000000i64))),
+            Some(1763510000000)
+        );
         assert_eq!(begin_ms(Some(&json!(1763510000i64))), Some(1763510000000));
         assert!(begin_ms(Some(&json!("2026-11-19T10:00:00+08:00"))).is_some());
         assert!(begin_ms(Some(&json!("2026-11-19 10:00:00"))).is_some());
@@ -1319,7 +1408,10 @@ mod tests {
         assert_eq!(view["records_total"], json!(2));
         assert!((view["summary"]["usage_today"].as_f64().unwrap() - 2.0).abs() < 1e-9);
         assert_eq!(view["daily"].as_array().unwrap().len(), 31);
-        assert_eq!(view["daily"].as_array().unwrap().last().unwrap()["usage"], json!(2.0));
+        assert_eq!(
+            view["daily"].as_array().unwrap().last().unwrap()["usage"],
+            json!(2.0)
+        );
         // 逐账号明细保留 verified 标记
         let accounts = view["accounts"].as_array().unwrap();
         assert!(accounts.iter().all(|a| a["verified"] == json!(true)));
@@ -1366,7 +1458,10 @@ mod tests {
         assert_eq!(p.page, 2);
         assert_eq!(p.rows.len(), 1);
         // 未采集 → None（调用方回退网关流水）
-        assert!(build_web_sessions_result(&json!({"accounts": {}}), &day, &day, None, None, 1, 10).is_none());
+        assert!(
+            build_web_sessions_result(&json!({"accounts": {}}), &day, &day, None, None, 1, 10)
+                .is_none()
+        );
     }
 
     /// 会话展开：官网行按 request_id ∪ preview 命中；未命中 → None（回退网关）

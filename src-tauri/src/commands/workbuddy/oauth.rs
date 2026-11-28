@@ -19,7 +19,9 @@ use crate::commands::api_server::ApiServerRuntime;
 use crate::fs_utils;
 use crate::state::AppState;
 
-use super::common::{account_id_of, as_str, load_pool, save_pool, upsert_token_store, WorkBuddyAccount, WbPool};
+use super::common::{
+    account_id_of, as_str, load_pool, save_pool, upsert_token_store, WbPool, WorkBuddyAccount,
+};
 
 /// OAuth 防重入（CN/Intl 共享闸门，一次仅允许一个流程）
 static OAUTH_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -35,7 +37,10 @@ impl Drop for OAuthGuard {
 }
 
 /// 捕获响应 Set-Cookie 到独立 jar（简化：保留 name=value，忽略 Path/Expires 等属性）
-fn oauth_capture_cookies(jar: &mut std::collections::HashMap<String, String>, resp: &ureq::Response) {
+fn oauth_capture_cookies(
+    jar: &mut std::collections::HashMap<String, String>,
+    resp: &ureq::Response,
+) {
     for hv in resp.all("Set-Cookie") {
         if let Some(kv) = hv.split(';').next() {
             if let Some((k, v)) = kv.split_once('=') {
@@ -49,7 +54,12 @@ fn oauth_cookie_header(jar: &std::collections::HashMap<String, String>) -> Optio
     if jar.is_empty() {
         None
     } else {
-        Some(jar.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; "))
+        Some(
+            jar.iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
     }
 }
 
@@ -61,7 +71,9 @@ pub(super) fn jwt_claims(token: &str) -> Option<serde_json::Value> {
         return None;
     }
     let seg = parts[1].trim_end_matches('=');
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(seg).ok()?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(seg)
+        .ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -72,7 +84,9 @@ pub(super) fn jwt_claims(token: &str) -> Option<serde_json::Value> {
 /// 为 Windows 专属，非 Windows 目标编译 E0433/E0308 一致性兜底）
 #[cfg(windows)]
 pub(super) fn open_in_browser(url: &str) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(['"', '\'', ' ']) {
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.contains(['"', '\'', ' '])
+    {
         return Err(format!("拒绝打开非法 URL：{url}"));
     }
     let url_wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
@@ -91,7 +105,10 @@ pub(super) fn open_in_browser(url: &str) -> Result<(), String> {
     if result as usize > 32 {
         Ok(())
     } else {
-        Err(format!("打开浏览器失败（ShellExecuteW 错误码 {}）", result as usize))
+        Err(format!(
+            "打开浏览器失败（ShellExecuteW 错误码 {}）",
+            result as usize
+        ))
     }
 }
 
@@ -145,7 +162,14 @@ fn resolve_auth_url(
     if state_id.is_empty() {
         return Err("auth/state 响应中 state 为空，无法构造登录链接".into());
     }
-    const CANDIDATES: [&str; 6] = ["auth_url", "authUrl", "login_url", "loginUrl", "redirect_url", "url"];
+    const CANDIDATES: [&str; 6] = [
+        "auth_url",
+        "authUrl",
+        "login_url",
+        "loginUrl",
+        "redirect_url",
+        "url",
+    ];
     let complete = CANDIDATES
         .iter()
         .find_map(|k| {
@@ -157,7 +181,10 @@ fn resolve_auth_url(
         .unwrap_or_else(|| {
             // 回退构造（CN：`www.workbuddy.cn/login?platform=workbuddy&state=<state>&version=5.8.3`，
             // 与官方桌面端 5.8.3 打开形态一致；Intl：R-1 实测官方带 version 参数，对齐带上）
-            let mut link = format!("{}/login?platform={}&state={}", ep.login_base, ep.platform, state_id);
+            let mut link = format!(
+                "{}/login?platform={}&state={}",
+                ep.login_base, ep.platform, state_id
+            );
             if !ep.client_version.is_empty() {
                 link.push_str(&format!("&version={}", ep.client_version));
             }
@@ -199,7 +226,10 @@ impl PoolSink {
     fn lock<'a>(&self, state: &'a AppState) -> std::sync::MutexGuard<'a, ()> {
         match self {
             Self::Cn => state.wb_pool_lock.lock().unwrap_or_else(|e| e.into_inner()),
-            Self::BuddyAi => state.buddy_ai_pool_lock.lock().unwrap_or_else(|e| e.into_inner()),
+            Self::BuddyAi => state
+                .buddy_ai_pool_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
         }
     }
 
@@ -217,7 +247,12 @@ impl PoolSink {
         }
     }
 
-    fn upsert_token(&self, state: &AppState, id: &str, creds: &serde_json::Value) -> Result<(), String> {
+    fn upsert_token(
+        &self,
+        state: &AppState,
+        id: &str,
+        creds: &serde_json::Value,
+    ) -> Result<(), String> {
         match self {
             Self::Cn => upsert_token_store(state, id, creds),
             Self::BuddyAi => {
@@ -229,20 +264,16 @@ impl PoolSink {
     /// 既有凭证 rec（重扫码合并写回用；BuddyAi = buddy_ai_tokens 表）
     fn load_token(&self, state: &AppState, id: &str) -> serde_json::Value {
         match self {
-            Self::Cn => {
-                crate::tasks::wb_common::load_token_store(state)
-                    .get("tokens")
-                    .and_then(|t| t.get(id))
-                    .cloned()
-                    .unwrap_or_default()
-            }
-            Self::BuddyAi => {
-                crate::tasks::wb_common::buddy_ai_token_store_load(&state.data_dir)
-                    .get("tokens")
-                    .and_then(|t| t.get(id))
-                    .cloned()
-                    .unwrap_or_default()
-            }
+            Self::Cn => crate::tasks::wb_common::load_token_store(state)
+                .get("tokens")
+                .and_then(|t| t.get(id))
+                .cloned()
+                .unwrap_or_default(),
+            Self::BuddyAi => crate::tasks::wb_common::buddy_ai_token_store_load(&state.data_dir)
+                .get("tokens")
+                .and_then(|t| t.get(id))
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 }
@@ -265,7 +296,9 @@ pub(super) fn oauth_flow(
     // 自造 UA 可能被服务端降级处理
     let client_ua = ep.ua;
     let intl = ep.platform == "workbuddy-ai";
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(15))
+        .build();
     let mut jar = std::collections::HashMap::new();
     let progress_event = format!("{}-oauth-progress", sink.event_prefix());
     let emit = |stage: &str, message: &str, auth_url: Option<&str>| {
@@ -278,7 +311,10 @@ pub(super) fn oauth_flow(
     // ① 发起：auth/state?platform=<区域 platform>
     emit("init", "正在请求登录 state…", None);
     let mut req = agent
-        .post(&format!("{base}/v2/plugin/auth/state?platform={}", ep.platform))
+        .post(&format!(
+            "{base}/v2/plugin/auth/state?platform={}",
+            ep.platform
+        ))
         .set("User-Agent", client_ua)
         .set("Accept", "application/json, text/plain, */*")
         .set("X-Requested-With", "XMLHttpRequest")
@@ -296,7 +332,9 @@ pub(super) fn oauth_flow(
     if let Some(c) = oauth_cookie_header(&jar) {
         req = req.set("Cookie", &c);
     }
-    let resp = req.send_string("{}").map_err(|e| format!("请求 auth/state 失败: {e}"))?;
+    let resp = req
+        .send_string("{}")
+        .map_err(|e| format!("请求 auth/state 失败: {e}"))?;
     oauth_capture_cookies(&mut jar, &resp);
     let body: serde_json::Value = resp.into_json().unwrap_or_default();
     // state 用于轮询；URL 缺 state 凭证参数时用它构造 copilot 登录链接（resolve_auth_url）
@@ -357,7 +395,8 @@ pub(super) fn oauth_flow(
             if let Some(t) = as_str(fs_utils::dig(&body, &["accessToken"])) {
                 if !t.is_empty() {
                     token = t;
-                    refresh_token = as_str(fs_utils::dig(&body, &["refreshToken"])).unwrap_or_default();
+                    refresh_token =
+                        as_str(fs_utils::dig(&body, &["refreshToken"])).unwrap_or_default();
                     // 审查修复（第五/六轮收敛）：expires_in_secs 过滤 0/负值/数字串漂移，
                     // 非法回 None 走 JWT exp 兜底，不用脏值算过去时刻
                     expires_in_s = fs_utils::dig(&body, &["expiresIn"])
@@ -395,11 +434,13 @@ pub(super) fn oauth_flow(
     if let Ok(resp) = req.call() {
         let body: serde_json::Value = resp.into_json().unwrap_or_default();
         uid = as_str(fs_utils::dig(&body, &["uid", "userId", "user_id"])).unwrap_or_default();
-        nickname = as_str(fs_utils::dig(&body, &["nickname", "nickName", "name"])).unwrap_or_default();
+        nickname =
+            as_str(fs_utils::dig(&body, &["nickname", "nickName", "name"])).unwrap_or_default();
         phone_masked = as_str(fs_utils::dig(&body, &["phone", "mobile", "phoneNumber"]))
             .map(|p| mask_phone(&p))
             .unwrap_or_default();
-        edition = as_str(fs_utils::dig(&body, &["editionType", "edition_type"])).unwrap_or_default();
+        edition =
+            as_str(fs_utils::dig(&body, &["editionType", "edition_type"])).unwrap_or_default();
     }
     if uid.is_empty() {
         uid = jwt_claims(&token)
@@ -475,7 +516,11 @@ pub(super) fn oauth_flow(
                 obj.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
-        if creds.get("refresh_token").map(serde_json::Value::is_null).unwrap_or(false) {
+        if creds
+            .get("refresh_token")
+            .map(serde_json::Value::is_null)
+            .unwrap_or(false)
+        {
             if let Some(old_rt) = existing.get("refresh_token").filter(|v| !v.is_null()) {
                 creds["refresh_token"] = old_rt.clone();
             }
@@ -497,7 +542,11 @@ pub(super) fn oauth_flow(
         ),
     );
 
-    let label = if nickname.is_empty() { target_id.clone() } else { nickname.clone() };
+    let label = if nickname.is_empty() {
+        target_id.clone()
+    } else {
+        nickname.clone()
+    };
 
     // 扫码入池热重载（PR #187 移植）：写池 + 写凭证后网关内存快照仍是旧的，
     // 必须触发 reload_pools_if_running 否则新账号零请求（与导入路径
@@ -506,7 +555,10 @@ pub(super) fn oauth_flow(
     {
         let runtime_state = app.try_state::<std::sync::Mutex<Option<ApiServerRuntime>>>();
         if let Some(runtime_state) = runtime_state {
-            crate::commands::api_server::reload_pools_if_running(&app.state::<AppState>(), &runtime_state);
+            crate::commands::api_server::reload_pools_if_running(
+                &app.state::<AppState>(),
+                &runtime_state,
+            );
         }
     }
 
@@ -520,7 +572,11 @@ pub(super) fn oauth_flow(
         super::checkin::spawn_oauth_checkin_catchup(app, state, &target_id, &label);
     }
 
-    emit("success", &format!("账号「{label}」已扫码登录并自动入池"), None);
+    emit(
+        "success",
+        &format!("账号「{label}」已扫码登录并自动入池"),
+        None,
+    );
     Ok((target_id, label))
 }
 
@@ -597,7 +653,10 @@ mod oauth_tests {
         let token = format!("aaa.{payload}.bbb");
         let c = jwt_claims(&token).expect("claims should decode");
         assert_eq!(c.get("sub").and_then(|v| v.as_str()), Some("u-123"));
-        assert_eq!(c.get("iss").and_then(|v| v.as_str()), Some("https://kc.example/realms/demo"));
+        assert_eq!(
+            c.get("iss").and_then(|v| v.as_str()),
+            Some("https://kc.example/realms/demo")
+        );
     }
 
     #[test]
@@ -619,7 +678,8 @@ mod oauth_tests {
     ///    （workbuddy2api `fmt.Println(st.AuthURL)` 同款）；data 信封包裹同样可解析
     #[test]
     fn resolve_auth_url_complete_field_untouched() {
-        let body = oauth_body(r#"{"state":"s1","auth_url":"https://login.example/auth?state=tok9"}"#);
+        let body =
+            oauth_body(r#"{"state":"s1","auth_url":"https://login.example/auth?state=tok9"}"#);
         assert_eq!(
             resolve_cn(&body, "s1").unwrap(),
             "https://login.example/auth?state=tok9"
@@ -638,17 +698,22 @@ mod oauth_tests {
     ///    `www.workbuddy.cn/login?platform=workbuddy&state=<state>&version=5.8.3`
     #[test]
     fn resolve_auth_url_bare_url_replaced_by_canonical_login_link() {
-        let body = oauth_body(r#"{"state":"st-123","url":"https://www.codebuddy.cn/login?platform=CLI"}"#);
+        let body =
+            oauth_body(r#"{"state":"st-123","url":"https://www.codebuddy.cn/login?platform=CLI"}"#);
         assert_eq!(
             resolve_cn(&body, "st-123").unwrap(),
             "https://www.workbuddy.cn/login?platform=workbuddy&state=st-123&version=5.8.3"
         );
-        let wrapped = oauth_body(r#"{"data":{"authState":"AB-9","authUrl":"https://cb.cn/login"}}"#);
+        let wrapped =
+            oauth_body(r#"{"data":{"authState":"AB-9","authUrl":"https://cb.cn/login"}}"#);
         assert_eq!(
             resolve_cn(&wrapped, "AB-9").unwrap(),
             "https://www.workbuddy.cn/login?platform=workbuddy&state=AB-9&version=5.8.3"
         );
-        assert_eq!(find_state_credential(&wrapped).map(|(_, v)| v), Some("AB-9".to_string()));
+        assert_eq!(
+            find_state_credential(&wrapped).map(|(_, v)| v),
+            Some("AB-9".to_string())
+        );
     }
 
     /// ③ URL 字段缺失 / 非 http(s) → 用 state 构造 REGION_CN 回退链接；
@@ -661,11 +726,19 @@ mod oauth_tests {
         );
         // 非法 authUrl（javascript:）视同缺失 → 构造，绝不打开
         assert_eq!(
-            resolve_cn(&oauth_body(r#"{"authUrl":"javascript:alert(1)","state":"s1"}"#), "s1").unwrap(),
+            resolve_cn(
+                &oauth_body(r#"{"authUrl":"javascript:alert(1)","state":"s1"}"#),
+                "s1"
+            )
+            .unwrap(),
             "https://www.workbuddy.cn/login?platform=workbuddy&state=s1&version=5.8.3"
         );
         // 入参 state 为空（响应亦无 state 字段可兜底）→ 报错
-        assert!(resolve_cn(&oauth_body(r#"{"authUrl":"https://cb.cn/login?state=x"}"#), "").is_err());
+        assert!(resolve_cn(
+            &oauth_body(r#"{"authUrl":"https://cb.cn/login?state=x"}"#),
+            ""
+        )
+        .is_err());
         assert!(resolve_cn(&serde_json::json!({}), "  ").is_err());
     }
 
@@ -686,7 +759,8 @@ mod oauth_tests {
         let hit = find_uid_or_id(&mut pool, "u1", "wb-newnewnewnew").expect("same uid must match");
         assert_eq!(hit.id, "wb-oldoldoldold");
         // login/account 未返回 uid（uid 为空）：按 id 兜底匹配
-        let hit2 = find_uid_or_id(&mut pool, "", "wb-oldoldoldold").expect("id fallback must match");
+        let hit2 =
+            find_uid_or_id(&mut pool, "", "wb-oldoldoldold").expect("id fallback must match");
         assert_eq!(hit2.uid, "u1");
         // 异账号：未命中 → 走新增分支
         assert!(find_uid_or_id(&mut pool, "u2", "wb-otherotherob").is_none());

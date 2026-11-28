@@ -3,12 +3,12 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use serde::Deserialize;
+use crate::commands::accounts::{build_account_views, resolve_user_ids};
 use crate::fs_utils;
 use crate::models::RawAccount;
 use crate::state::AppState;
-use crate::commands::accounts::{build_account_views, resolve_user_ids};
 use crate::tasks::trae_checkin;
+use serde::Deserialize;
 
 /// 签到运行防重入锁（应用级）：页面手动签到 / 托盘签到 / 静默签到共用，
 /// 占用期间 try_lock 失败即拒绝新的签到请求。
@@ -144,11 +144,19 @@ pub fn start_checkin_core(
         run_checkin_worker(&app2, &st, opts, notify_done, tx);
     });
     // 等待启动阶段结果（抢锁 + 筛选 + 候选凭据准备），通常毫秒级
-    rx.recv().unwrap_or_else(|_| Err("签到工作线程异常退出".into()))
+    rx.recv()
+        .unwrap_or_else(|_| Err("签到工作线程异常退出".into()))
 }
 
 /// 发送最终汇总 done 事件（checkin-progress + checkin-done），并按需发系统通知
-fn emit_final_done(app: &AppHandle, ok: usize, already: usize, failed: usize, total: usize, notify_done: bool) {
+fn emit_final_done(
+    app: &AppHandle,
+    ok: usize,
+    already: usize,
+    failed: usize,
+    total: usize,
+    notify_done: bool,
+) {
     let payload = serde_json::json!({
         "type": "done", "ok": ok, "already": already, "failed": failed, "total": total
     });
@@ -219,8 +227,7 @@ fn run_checkin_worker(
                 skip_reasons.insert(u.clone(), "checked_in");
                 return false;
             }
-            if opts.skip_expired && (v.jwt_exp_hours.is_none() || v.jwt_exp_hours.unwrap() <= 0.0)
-            {
+            if opts.skip_expired && (v.jwt_exp_hours.is_none() || v.jwt_exp_hours.unwrap() <= 0.0) {
                 skip_reasons.insert(u.clone(), "expired");
                 return false;
             }
@@ -245,10 +252,7 @@ fn run_checkin_worker(
         });
         let skipped = before - uids.len();
         if skipped > 0 {
-            crate::fs_utils::app_log(
-                &state.data_dir,
-                &format!("跳过 {} 个冷却中账号", skipped),
-            );
+            crate::fs_utils::app_log(&state.data_dir, &format!("跳过 {} 个冷却中账号", skipped));
         }
         // 积分过期感知调度：按 credits_expire_at 升序排列（最近过期的优先签到）
         // 无过期时间的账号排在最后；过期时间相同的按剩余积分降序
@@ -351,16 +355,17 @@ fn run_checkin_worker(
         "checkin-progress",
         serde_json::json!({ "type": "start", "total": total_all, "accounts": accounts_payload(None) }),
     );
-    crate::fs_utils::app_log(&state.data_dir, &format!("签到已启动: {} 个账号", total_all));
+    crate::fs_utils::app_log(
+        &state.data_dir,
+        &format!("签到已启动: {} 个账号", total_all),
+    );
     // 启动阶段完成，通知调用方（页面/托盘只关心是否成功启动）
     let _ = tx.send(Ok(()));
 
     // 汇总各轮 per-uid 最终状态：初始全部置 fail，实际结果逐轮覆盖；
     // 保证 ok + already + failed == total_all（异常退出/丢事件的账号按失败计）
-    let mut final_status: std::collections::HashMap<String, &'static str> = uids
-        .iter()
-        .map(|u| (u.clone(), "fail"))
-        .collect();
+    let mut final_status: std::collections::HashMap<String, &'static str> =
+        uids.iter().map(|u| (u.clone(), "fail")).collect();
     let outcome = execute_round(app, state, &accounts, retry, &log_path);
     // 跨轮失败类型登记（重试轮覆盖旧值），供重试筛选排除 SessionDead/AuthRejected/DeviceSigned 等当日不可恢复账号
     let mut round_error_types: std::collections::HashMap<String, String> = outcome.error_types;
@@ -511,7 +516,10 @@ fn group_device_conflicts(
         by_device
             .entry(dev)
             .or_default()
-            .push(DeviceConflictAccount { user_id: (*uid).to_string(), name: name_of(uid) });
+            .push(DeviceConflictAccount {
+                user_id: (*uid).to_string(),
+                name: name_of(uid),
+            });
     }
     by_device
         .into_iter()

@@ -17,10 +17,30 @@ use sha2::Digest as _;
 /// byteCrypto 四常量表（Trae CN resources/app/out/main.js 2026-09-16 实测提取；
 /// Woe^Voe=AES 模式 pepper / joe^Hoe=AES_PRIVATE 模式 pepper，经本机真实信封
 /// 解密验证通过。上游版本更新表变化时重新提取即可）
-const WOE_T: [u8; 64] = [82, 9, 106, 213, 48, 54, 165, 56, 191, 64, 163, 158, 129, 243, 215, 251, 124, 227, 57, 130, 155, 47, 255, 135, 52, 142, 67, 68, 196, 222, 233, 203, 84, 123, 148, 50, 166, 194, 35, 61, 238, 76, 149, 11, 66, 250, 195, 78, 8, 46, 161, 102, 40, 217, 36, 178, 118, 91, 162, 73, 109, 139, 209, 37];
-const VOE_T: [u8; 64] = [31, 221, 168, 51, 136, 7, 199, 49, 177, 18, 16, 89, 39, 128, 236, 95, 96, 81, 127, 169, 25, 181, 74, 13, 45, 229, 122, 159, 147, 201, 156, 239, 160, 224, 59, 77, 174, 42, 245, 176, 200, 235, 187, 60, 131, 83, 153, 97, 23, 43, 4, 126, 186, 119, 214, 38, 225, 105, 20, 99, 85, 33, 12, 125];
-const JOE_T: [u8; 64] = [191, 192, 216, 250, 122, 246, 220, 97, 31, 254, 98, 27, 8, 72, 71, 176, 135, 99, 96, 18, 127, 101, 203, 104, 211, 102, 191, 125, 37, 72, 150, 156, 51, 229, 121, 35, 17, 153, 141, 177, 110, 131, 150, 128, 172, 255, 254, 6, 18, 140, 55, 62, 236, 249, 135, 64, 135, 12, 117, 4, 89, 149, 168, 209];
-const HOE_T: [u8; 64] = [246, 204, 26, 232, 232, 70, 129, 109, 223, 146, 169, 242, 23, 241, 105, 145, 50, 196, 165, 42, 254, 120, 3, 54, 244, 207, 209, 85, 53, 6, 138, 106, 175, 148, 31, 204, 186, 186, 165, 182, 87, 142, 49, 10, 39, 110, 26, 154, 86, 56, 173, 125, 18, 64, 198, 225, 99, 99, 83, 82, 191, 134, 76, 170];
+const WOE_T: [u8; 64] = [
+    82, 9, 106, 213, 48, 54, 165, 56, 191, 64, 163, 158, 129, 243, 215, 251, 124, 227, 57, 130,
+    155, 47, 255, 135, 52, 142, 67, 68, 196, 222, 233, 203, 84, 123, 148, 50, 166, 194, 35, 61,
+    238, 76, 149, 11, 66, 250, 195, 78, 8, 46, 161, 102, 40, 217, 36, 178, 118, 91, 162, 73, 109,
+    139, 209, 37,
+];
+const VOE_T: [u8; 64] = [
+    31, 221, 168, 51, 136, 7, 199, 49, 177, 18, 16, 89, 39, 128, 236, 95, 96, 81, 127, 169, 25,
+    181, 74, 13, 45, 229, 122, 159, 147, 201, 156, 239, 160, 224, 59, 77, 174, 42, 245, 176, 200,
+    235, 187, 60, 131, 83, 153, 97, 23, 43, 4, 126, 186, 119, 214, 38, 225, 105, 20, 99, 85, 33,
+    12, 125,
+];
+const JOE_T: [u8; 64] = [
+    191, 192, 216, 250, 122, 246, 220, 97, 31, 254, 98, 27, 8, 72, 71, 176, 135, 99, 96, 18, 127,
+    101, 203, 104, 211, 102, 191, 125, 37, 72, 150, 156, 51, 229, 121, 35, 17, 153, 141, 177, 110,
+    131, 150, 128, 172, 255, 254, 6, 18, 140, 55, 62, 236, 249, 135, 64, 135, 12, 117, 4, 89, 149,
+    168, 209,
+];
+const HOE_T: [u8; 64] = [
+    246, 204, 26, 232, 232, 70, 129, 109, 223, 146, 169, 242, 23, 241, 105, 145, 50, 196, 165, 42,
+    254, 120, 3, 54, 244, 207, 209, 85, 53, 6, 138, 106, 175, 148, 31, 204, 186, 186, 165, 182, 87,
+    142, 49, 10, 39, 110, 26, 154, 86, 56, 173, 125, 18, 64, 198, 225, 99, 99, 83, 82, 191, 134,
+    76, 170,
+];
 
 /// tc 信封常量（对齐 byteCrypto：magic [116,99,5,16,0,0]，random 32B，header 6B）
 const HEADER: [u8; 6] = [116, 99, 5, 16, 0, 0];
@@ -114,7 +134,11 @@ pub struct DeviceCredential {
 /// 字段缺失/类型不符/空串返回 None）
 pub fn device_credential_from_json(v: &serde_json::Value) -> Option<DeviceCredential> {
     let obj = v.as_object()?;
-    let s = |k: &str| -> Option<&str> { obj.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty()) };
+    let s = |k: &str| -> Option<&str> {
+        obj.get(k)
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+    };
     Some(DeviceCredential {
         device_id: s("device_id")?.to_string(),
         private_key_pem: s("private_key_pem")?.to_string(),
@@ -156,7 +180,10 @@ pub fn generate_synthetic_device_credential(app_version: &str) -> Result<DeviceC
     // 原随机逻辑同口径，仅需唯一性非密码学均匀）
     let device_id: String = (0..15)
         .map(|_| {
-            let n = (crate::commands::oauth::random_hex(2).chars().next().unwrap_or('0') as u8)
+            let n = (crate::commands::oauth::random_hex(2)
+                .chars()
+                .next()
+                .unwrap_or('0') as u8)
                 .wrapping_rem(10);
             (b'0' + n) as char
         })
@@ -426,8 +453,7 @@ mod tests {
         assert!(cred.private_key_pem.contains("BEGIN PRIVATE KEY"));
         // 私钥可被 DeviceProof 签名链路解析（与真实凭证同一消费口径）
         use p256::pkcs8::DecodePrivateKey;
-        p256::ecdsa::SigningKey::from_pkcs8_pem(&cred.private_key_pem)
-            .expect("合成私钥必须可解析");
+        p256::ecdsa::SigningKey::from_pkcs8_pem(&cred.private_key_pem).expect("合成私钥必须可解析");
         assert_eq!(cred.source_app, "synthetic");
     }
 
@@ -480,12 +506,19 @@ mod tests {
     /// F-70 探针：解密成功 + 明文 JWT 宽容挖掘；非 icube-dc 键/非数字 uid/解密失败均排除
     #[test]
     fn probe_credential_entries_digs_jwt_from_synthetic_envelope() {
-        let jwt = format!("eyJ{}.{}.{}", "e".repeat(57), "f".repeat(40), "g".repeat(60));
-        let env = synthetic_envelope(&serde_json::json!({
-            "privateKeyPEM": "-----BEGIN PRIVATE KEY-----\nabc\n",
-            "accessToken": jwt,
-        })
-        .to_string());
+        let jwt = format!(
+            "eyJ{}.{}.{}",
+            "e".repeat(57),
+            "f".repeat(40),
+            "g".repeat(60)
+        );
+        let env = synthetic_envelope(
+            &serde_json::json!({
+                "privateKeyPEM": "-----BEGIN PRIVATE KEY-----\nabc\n",
+                "accessToken": jwt,
+            })
+            .to_string(),
+        );
         let storage = serde_json::json!({
             "iCubeAuthInfo://icube-dc:123456789012345": env,
             "iCubeAuthInfo://icube-dc:not-a-number": "x",

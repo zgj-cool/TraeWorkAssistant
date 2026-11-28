@@ -29,8 +29,8 @@ mod groups;
 mod ide_store;
 mod oauth;
 mod sessions;
-pub(crate) mod web_cookies;
 mod web_collect;
+pub(crate) mod web_cookies;
 
 pub use accounts::*;
 pub use checkin::*;

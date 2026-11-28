@@ -112,10 +112,7 @@ fn parse_proxy_entry(raw: &str, file_name: &str, index: usize) -> Option<ProxyLo
     // 找到时间戳行: [2024-01-15 10:30:00] METHOD host/path
     // 或: [2024-01-15 10:30:00] [WebSocket Upgrade] host/path
     let header_line = lines.iter().find(|l| l.starts_with('['))?;
-    let timestamp = header_line
-        .get(1..20)
-        .unwrap_or("")
-        .to_string();
+    let timestamp = header_line.get(1..20).unwrap_or("").to_string();
 
     let rest = &header_line[header_line.find("] ").map(|i| i + 2).unwrap_or(0)..];
 
@@ -123,7 +120,12 @@ fn parse_proxy_entry(raw: &str, file_name: &str, index: usize) -> Option<ProxyLo
         // WebSocket 条目
         let hp = rest.find("] ").map(|i| &rest[i + 2..]).unwrap_or(rest);
         let (host, path) = split_host_path(hp);
-        ("WebSocket".to_string(), host, path, "101 Upgrade".to_string())
+        (
+            "WebSocket".to_string(),
+            host,
+            path,
+            "101 Upgrade".to_string(),
+        )
     } else {
         // 普通请求
         let parts: Vec<&str> = rest.splitn(2, ' ').collect();
@@ -159,7 +161,9 @@ fn parse_proxy_entry(raw: &str, file_name: &str, index: usize) -> Option<ProxyLo
 
 /// 从 SSE Summary 区块中提取指定字段
 fn extract_sse_field(raw: &str, field: &str) -> Option<String> {
-    let in_summary = raw.lines().skip_while(|l| !l.starts_with("--- SSE Summary ---"));
+    let in_summary = raw
+        .lines()
+        .skip_while(|l| !l.starts_with("--- SSE Summary ---"));
     for line in in_summary {
         let line = line.trim();
         if line.starts_with("--- ") && !line.starts_with("--- SSE Summary") {
@@ -306,7 +310,9 @@ fn retain_alive_indexes(log_dir: &Path, files: &[String]) {
         .iter()
         .map(|n| log_dir.join(n).to_string_lossy().to_string())
         .collect();
-    let mut cache = proxy_index_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = proxy_index_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     cache.retain(|k, _| alive.contains(k));
 }
 
@@ -398,7 +404,9 @@ fn proxy_file_index(path: &Path) -> Result<Arc<ProxyFileIndex>, String> {
     let key = path.to_string_lossy().to_string();
 
     let cached = {
-        let cache = proxy_index_cache().lock().unwrap_or_else(|e| e.into_inner());
+        let cache = proxy_index_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         cache.get(&key).cloned()
     };
     if let Some(idx) = &cached {
@@ -419,7 +427,11 @@ fn proxy_file_index(path: &Path) -> Result<Arc<ProxyFileIndex>, String> {
         let bytes = read_range(path, from, len)?;
         entries.extend(scan_index_entries(&bytes, from));
     }
-    let idx = Arc::new(ProxyFileIndex { len, mtime_ms, entries });
+    let idx = Arc::new(ProxyFileIndex {
+        len,
+        mtime_ms,
+        entries,
+    });
     proxy_index_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -535,7 +547,10 @@ fn proxy_logs_list_impl(
                 .collect();
             handles
                 .into_iter()
-                .map(|h| h.join().unwrap_or_else(|_| Err("日志扫描线程异常退出".to_string())))
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("日志扫描线程异常退出".to_string()))
+                })
                 .collect()
         });
     let mut candidates: Vec<(String, usize, ProxyIndexedEntry)> = Vec::new();
@@ -769,9 +784,18 @@ pub fn notify_test(state: State<AppState>) -> Result<String, String> {
     let s = state.settings();
     let channels = crate::notify::NotifyChannels {
         bark_url: s.notify_bark_url.clone().filter(|x| !x.trim().is_empty()),
-        wechat_webhook: s.notify_webhook_url.clone().filter(|x| !x.trim().is_empty()),
-        serverchan_sendkey: s.notify_serverchan_sendkey.clone().filter(|x| !x.trim().is_empty()),
-        pushplus_token: s.notify_pushplus_token.clone().filter(|x| !x.trim().is_empty()),
+        wechat_webhook: s
+            .notify_webhook_url
+            .clone()
+            .filter(|x| !x.trim().is_empty()),
+        serverchan_sendkey: s
+            .notify_serverchan_sendkey
+            .clone()
+            .filter(|x| !x.trim().is_empty()),
+        pushplus_token: s
+            .notify_pushplus_token
+            .clone()
+            .filter(|x| !x.trim().is_empty()),
         pushplus_template: s.notify_pushplus_template.clone(),
         pushplus_topic: s.notify_pushplus_topic.clone(),
     };
@@ -784,29 +808,51 @@ pub fn notify_test(state: State<AppState>) -> Result<String, String> {
     let title = "AI Work Assistant 测试通知";
     let body = "这是一条测试消息：如果你收到它，说明对应通知渠道配置生效。";
     let mut errs: Vec<String> = Vec::new();
-    if let Some(bark) = channels.bark_url.as_deref().filter(|x| !x.trim().is_empty()) {
+    if let Some(bark) = channels
+        .bark_url
+        .as_deref()
+        .filter(|x| !x.trim().is_empty())
+    {
         let res = crate::notify::notify_bark(bark, title, body);
         if let Err(e) = &res {
             errs.push(format!("Bark: {e}"));
         }
         crate::notify::record_channel_result(&state.data_dir, "bark", "test", &res);
     }
-    if let Some(wh) = channels.wechat_webhook.as_deref().filter(|x| !x.trim().is_empty()) {
+    if let Some(wh) = channels
+        .wechat_webhook
+        .as_deref()
+        .filter(|x| !x.trim().is_empty())
+    {
         let res = crate::notify::notify_wechat_webhook(wh, title, body);
         if let Err(e) = &res {
             errs.push(format!("Webhook: {e}"));
         }
         crate::notify::record_channel_result(&state.data_dir, "wechat", "test", &res);
     }
-    if let Some(sk) = channels.serverchan_sendkey.as_deref().filter(|x| !x.trim().is_empty()) {
+    if let Some(sk) = channels
+        .serverchan_sendkey
+        .as_deref()
+        .filter(|x| !x.trim().is_empty())
+    {
         let res = crate::notify::notify_serverchan(sk, title, body);
         if let Err(e) = &res {
             errs.push(format!("Server酱: {e}"));
         }
         crate::notify::record_channel_result(&state.data_dir, "serverchan", "test", &res);
     }
-    if let Some(pp) = channels.pushplus_token.as_deref().filter(|x| !x.trim().is_empty()) {
-        let res = crate::notify::notify_pushplus(pp, title, body, channels.pushplus_template.as_deref(), channels.pushplus_topic.as_deref());
+    if let Some(pp) = channels
+        .pushplus_token
+        .as_deref()
+        .filter(|x| !x.trim().is_empty())
+    {
+        let res = crate::notify::notify_pushplus(
+            pp,
+            title,
+            body,
+            channels.pushplus_template.as_deref(),
+            channels.pushplus_topic.as_deref(),
+        );
         if let Err(e) = &res {
             errs.push(format!("PushPlus: {e}"));
         }
@@ -841,9 +887,7 @@ pub fn settings_set(state: State<AppState>, patch: serde_json::Value) -> Result<
     // kv_update 同一连接锁区完成；校验 Err 整体放弃写回（语义同先校验后写）
     let store = crate::store::db(&state.data_dir);
     store.kv_update("app_settings", |current| {
-        if let (Some(current_obj), Some(patch_obj)) =
-            (current.as_object_mut(), patch.as_object())
-        {
+        if let (Some(current_obj), Some(patch_obj)) = (current.as_object_mut(), patch.as_object()) {
             for (k, v) in patch_obj {
                 // 调度时刻防御性校验：空 hhmm 的既有语义是「从未配置」（state.rs 据此回填
                 // 默认开+默认时刻），显式存空串会破坏该前提（回填覆盖显式关闭）；
@@ -908,8 +952,8 @@ pub fn invite_link(_app: AppHandle, _state: State<AppState>) -> Invite {
 /// 可执行/脚本扩展名（小写无点）：导出到应用数据目录之外一律拒绝，
 /// 防止「用户自选导出路径」被滥用为开机/登录持久化植入
 const BLOCKED_EXEC_EXTS: &[&str] = &[
-    "exe", "dll", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse",
-    "wsf", "hta", "scr", "lnk", "msi", "com", "pif",
+    "exe", "dll", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "scr", "lnk",
+    "msi", "com", "pif",
 ];
 
 /// Windows 路径归一化（仅用于前缀比较）：分隔符统一为 `\`、剥离 verbatim
@@ -940,16 +984,29 @@ fn starts_with_dir(path_norm: &str, prefix_norm: &str) -> bool {
 fn blocked_system_dirs() -> Vec<std::path::PathBuf> {
     let env_or = |k: &str, fb: &str| std::env::var(k).unwrap_or_else(|_| fb.to_string());
     let mut v = Vec::new();
-    v.push(std::path::PathBuf::from(env_or("SystemRoot", r"C:\Windows")));
-    v.push(std::path::PathBuf::from(env_or("ProgramFiles", r"C:\Program Files")));
-    v.push(std::path::PathBuf::from(env_or("ProgramFiles(x86)", r"C:\Program Files (x86)")));
+    v.push(std::path::PathBuf::from(env_or(
+        "SystemRoot",
+        r"C:\Windows",
+    )));
+    v.push(std::path::PathBuf::from(env_or(
+        "ProgramFiles",
+        r"C:\Program Files",
+    )));
+    v.push(std::path::PathBuf::from(env_or(
+        "ProgramFiles(x86)",
+        r"C:\Program Files (x86)",
+    )));
     let program_data = env_or("ProgramData", r"C:\ProgramData");
     v.push(std::path::PathBuf::from(&program_data).join(r"Microsoft\Windows\Start Menu"));
-    v.push(std::path::PathBuf::from(&program_data)
-        .join(r"Microsoft\Windows\Start Menu\Programs\Startup"));
+    v.push(
+        std::path::PathBuf::from(&program_data)
+            .join(r"Microsoft\Windows\Start Menu\Programs\Startup"),
+    );
     if let Ok(appdata) = std::env::var("APPDATA") {
-        v.push(std::path::PathBuf::from(appdata)
-            .join(r"Microsoft\Windows\Start Menu\Programs\Startup"));
+        v.push(
+            std::path::PathBuf::from(appdata)
+                .join(r"Microsoft\Windows\Start Menu\Programs\Startup"),
+        );
     }
     v
 }
@@ -989,7 +1046,11 @@ fn check_export_path(
 }
 
 #[tauri::command]
-pub fn write_text_file(state: State<AppState>, path: String, content: String) -> Result<(), String> {
+pub fn write_text_file(
+    state: State<AppState>,
+    path: String,
+    content: String,
+) -> Result<(), String> {
     let p = std::path::PathBuf::from(&path);
     check_export_path(&p, &state.data_dir, &blocked_system_dirs())?;
     std::fs::write(&p, content.as_bytes()).map_err(|e| format!("写入文件失败: {e}"))
@@ -1021,8 +1082,7 @@ pub fn read_text_file(path: String) -> Result<String, String> {
     if meta.len() > 10 * 1024 * 1024 {
         return Err("文件过大（超过 10MB），请确认选择的是账号/配置 JSON 文件".into());
     }
-    let bytes =
-        std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
     String::from_utf8(bytes).map_err(|_| "文件不是有效的 UTF-8 文本".into())
 }
 
@@ -1322,7 +1382,9 @@ pub(crate) fn parse_task_names_from_csv(stdout: &str) -> Vec<String> {
     for line in stdout.lines() {
         for field in line.split(',') {
             let f = field.trim().trim_matches('"');
-            let Some(name) = f.strip_prefix('\\') else { continue };
+            let Some(name) = f.strip_prefix('\\') else {
+                continue;
+            };
             let name = name.rsplit('\\').next().unwrap_or(name);
             if !name.is_empty() {
                 out.push(name.to_string());
@@ -1344,7 +1406,9 @@ pub(crate) fn list_task_names() -> Vec<String> {
 /// 输出为 UTF-16LE（带 BOM），需按 UTF-16 解码；失败返回 None。
 fn query_task_xml(name: &str) -> Option<String> {
     let out = Command::new("cmd")
-        .args(["/c", "chcp", "65001", ">nul", "&&", "schtasks", "/Query", "/TN", name, "/XML"])
+        .args([
+            "/c", "chcp", "65001", ">nul", "&&", "schtasks", "/Query", "/TN", name, "/XML",
+        ])
         .creation_flags(0x08000000)
         .output()
         .ok()?;
@@ -1397,15 +1461,24 @@ fn parse_task_schedule(xml: &str) -> Option<TaskSchedule> {
     if xml.contains("<ScheduleByDay>") {
         return Some(TaskSchedule::Daily);
     }
-    let week = xml.split("<ScheduleByWeek>").nth(1)?.split("</ScheduleByWeek>").next()?;
+    let week = xml
+        .split("<ScheduleByWeek>")
+        .nth(1)?
+        .split("</ScheduleByWeek>")
+        .next()?;
     if let Some(interval) = xml_tag_text(week, "WeeksInterval") {
         if interval.trim() != "1" {
             return None;
         }
     }
     const DAYS: [(&str, &str); 7] = [
-        ("Monday", "MON"), ("Tuesday", "TUE"), ("Wednesday", "WED"), ("Thursday", "THU"),
-        ("Friday", "FRI"), ("Saturday", "SAT"), ("Sunday", "SUN"),
+        ("Monday", "MON"),
+        ("Tuesday", "TUE"),
+        ("Wednesday", "WED"),
+        ("Thursday", "THU"),
+        ("Friday", "FRI"),
+        ("Saturday", "SAT"),
+        ("Sunday", "SUN"),
     ];
     // 真实 schtasks XML 自闭合标签为 `<Sunday />`（斜杠前带空格，2026-10-16 实测
     // Win11），归一化空白后匹配，同时兼容 `<Sunday/>` 紧凑形态
@@ -1453,13 +1526,18 @@ fn task_cli_arg(name: &str) -> Option<&'static str> {
 /// main.rs 启动期后台线程调用（CSV 枚举 + 逐任务 XML 查询可达数秒，不阻塞启动）。
 pub fn try_migrate_cmd_wrapped_tasks(data_dir: &std::path::Path) -> Option<String> {
     // 一次性完成标记：全量迁移成功后置位，跳过后续启动的枚举扫描
-    let done: serde_json::Value =
-        crate::store::db(data_dir).kv_get("schtasks_direct_tr_migrated");
+    let done: serde_json::Value = crate::store::db(data_dir).kv_get("schtasks_direct_tr_migrated");
     if done.as_bool() == Some(true) {
         return None;
     }
-    let prefix_wb = format!("{}_", crate::commands::workbuddy::checkin::WB_CHECKIN_TASK_PREFIX);
-    let prefix_qoder = format!("{}_", crate::commands::qoder::checkin::QODER_CHECKIN_TASK_PREFIX);
+    let prefix_wb = format!(
+        "{}_",
+        crate::commands::workbuddy::checkin::WB_CHECKIN_TASK_PREFIX
+    );
+    let prefix_qoder = format!(
+        "{}_",
+        crate::commands::qoder::checkin::QODER_CHECKIN_TASK_PREFIX
+    );
     let targets: Vec<String> = list_task_names()
         .into_iter()
         .filter(|n| {
@@ -1477,25 +1555,30 @@ pub fn try_migrate_cmd_wrapped_tasks(data_dir: &std::path::Path) -> Option<Strin
     let mut failed = 0usize;
     let mut notes: Vec<String> = Vec::new();
     for name in targets {
-        let Some(arg) = task_cli_arg(&name) else { continue };
+        let Some(arg) = task_cli_arg(&name) else {
+            continue;
+        };
         let Some(xml) = query_task_xml(&name) else {
             // 计入 failed：进摘要落日志留痕，且不置完成标记 → 下次启动重试
             failed += 1;
             notes.push(format!("任务迁移失败 {name}：查询任务定义失败"));
             continue;
         };
-        let Some(command) = xml_tag_text(&xml, "Command") else { continue };
+        let Some(command) = xml_tag_text(&xml, "Command") else {
+            continue;
+        };
         if !is_legacy_tr_command(&command) {
             continue; // 已是直调形态（新版本注册），幂等跳过
         }
         let (Some(hhmm), Some(schedule)) = (xml_start_hhmm(&xml), parse_task_schedule(&xml)) else {
             failed += 1;
-            notes.push(format!("任务迁移跳过 {name}：无法解析触发计划（保留旧任务继续工作）"));
+            notes.push(format!(
+                "任务迁移跳过 {name}：无法解析触发计划（保留旧任务继续工作）"
+            ));
             continue;
         };
         let tr = format!("\"{}\" --task-run {arg}", exe.to_string_lossy());
-        let mut args: Vec<&str> =
-            vec!["/Create", "/TN", name.as_str(), "/TR", tr.as_str()];
+        let mut args: Vec<&str> = vec!["/Create", "/TN", name.as_str(), "/TR", tr.as_str()];
         let days;
         match &schedule {
             TaskSchedule::Daily => args.extend(["/SC", "DAILY"]),
@@ -1513,7 +1596,9 @@ pub fn try_migrate_cmd_wrapped_tasks(data_dir: &std::path::Path) -> Option<Strin
             Ok((true, _, _)) => {
                 enable_task_wakeup_settings(&name);
                 migrated += 1;
-                notes.push(format!("任务迁移完成 {name} → 主 exe 直调（{when}），不再弹黑框"));
+                notes.push(format!(
+                    "任务迁移完成 {name} → 主 exe 直调（{when}），不再弹黑框"
+                ));
             }
             Ok((false, _, stderr)) => {
                 failed += 1;
@@ -1568,8 +1653,8 @@ mod tests {
 
     /// 临时目录（独占 tag，避免测试间互踩）
     fn tmp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("misc_export_test_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("misc_export_test_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1614,7 +1699,10 @@ mod tests {
         let git_hooks = repo.join(".git").join("hooks");
         std::fs::create_dir_all(&git_hooks).unwrap();
         let err = check_export_path(&git_hooks.join("pre-commit"), &data, &[]).unwrap_err();
-        assert!(err.contains("无扩展名") || err.contains("可执行"), "实际错误: {err}");
+        assert!(
+            err.contains("无扩展名") || err.contains("可执行"),
+            "实际错误: {err}"
+        );
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&repo);
     }
@@ -1624,11 +1712,21 @@ mod tests {
     const PROXY_SEP_LINE: &str =
         "================================================================================";
 
-    fn proxy_entry_text(ts: &str, method: &str, host_path: &str, status: &str, extra: &str) -> String {
+    fn proxy_entry_text(
+        ts: &str,
+        method: &str,
+        host_path: &str,
+        status: &str,
+        extra: &str,
+    ) -> String {
         format!("[{ts}] {method} {host_path}\n--- Request Headers ---\nx: y\n--- Response: {status} ---\n{extra}\n")
     }
 
-    fn write_proxy_log(dir: &std::path::Path, name: &str, entries: &[String]) -> std::path::PathBuf {
+    fn write_proxy_log(
+        dir: &std::path::Path,
+        name: &str,
+        entries: &[String],
+    ) -> std::path::PathBuf {
         let p = dir.join(name);
         let mut s = String::new();
         for e in entries {
@@ -1665,14 +1763,32 @@ mod tests {
             &dir,
             "proxy_req_2026-10-01.log",
             &[
-                proxy_entry_text("2026-10-01 10:00:00", "GET", "a.example.com/x", "200 OK", "body-one"),
-                proxy_entry_text("2026-10-01 11:00:00", "POST", "b.example.com/y", "500", "needle-here"),
+                proxy_entry_text(
+                    "2026-10-01 10:00:00",
+                    "GET",
+                    "a.example.com/x",
+                    "200 OK",
+                    "body-one",
+                ),
+                proxy_entry_text(
+                    "2026-10-01 11:00:00",
+                    "POST",
+                    "b.example.com/y",
+                    "500",
+                    "needle-here",
+                ),
             ],
         );
         let day2 = write_proxy_log(
             &dir,
             "proxy_req_2026-10-02.log",
-            &[proxy_entry_text("2026-10-02 09:00:00", "GET", "c.example.com/z", "200 OK", "body-three")],
+            &[proxy_entry_text(
+                "2026-10-02 09:00:00",
+                "GET",
+                "c.example.com/z",
+                "200 OK",
+                "body-three",
+            )],
         );
 
         // 全量：新→旧；id 为文件内**原始**序号（不是筛选后的序号）
@@ -1711,8 +1827,8 @@ mod tests {
         assert_eq!(only2.entries[0].timestamp, "2026-10-02 09:00:00");
 
         // 关键字筛选（大小写不敏感）：命中条目的 id 仍是原始序号 1
-        let hit =
-            proxy_logs_list_impl(&dir, &proxy_opts(0, 50, Some("Needle-Here"), None, None)).unwrap();
+        let hit = proxy_logs_list_impl(&dir, &proxy_opts(0, 50, Some("Needle-Here"), None, None))
+            .unwrap();
         assert_eq!(hit.total, 1);
         assert_eq!(hit.entries[0].id, "proxy_req_2026-10-01.log:1");
 
@@ -1753,7 +1869,9 @@ mod tests {
         assert!(dir.is_dir(), "日志目录不存在: {}", dir.display());
         let mut total_bytes = 0u64;
         for name in proxy_log_files(&dir) {
-            total_bytes += std::fs::metadata(dir.join(&name)).map(|m| m.len()).unwrap_or(0);
+            total_bytes += std::fs::metadata(dir.join(&name))
+                .map(|m| m.len())
+                .unwrap_or(0);
         }
 
         let t0 = std::time::Instant::now();
@@ -1769,7 +1887,8 @@ mod tests {
         let deep_ms = t2.elapsed().as_millis();
 
         let t3 = std::time::Instant::now();
-        let kw = proxy_logs_list_impl(&dir, &proxy_opts(0, 30, Some("openai"), None, None)).unwrap();
+        let kw =
+            proxy_logs_list_impl(&dir, &proxy_opts(0, 30, Some("openai"), None, None)).unwrap();
         let kw_ms = t3.elapsed().as_millis();
 
         println!(
@@ -1795,7 +1914,13 @@ mod tests {
             &dir,
             "proxy_req_2026-10-05.log",
             &[
-                proxy_entry_text("2026-10-05 08:00:00", "GET", "e.example.com/a", "200 OK", "x"),
+                proxy_entry_text(
+                    "2026-10-05 08:00:00",
+                    "GET",
+                    "e.example.com/a",
+                    "200 OK",
+                    "x",
+                ),
                 // 首行非时间戳形态（不足 20 字节）→ 时间戳为空串，带时间筛选时应被排除
                 "short\n--- Response: 200 OK ---\n".to_string() + PROXY_SEP_LINE + "\n",
             ],
@@ -1820,7 +1945,13 @@ mod tests {
         write_proxy_log(
             &dir,
             "proxy_req_2026-10-01.log",
-            &[proxy_entry_text("2026-10-01 10:00:00", "GET", "a.example.com/x", "200 OK", "body-one")],
+            &[proxy_entry_text(
+                "2026-10-01 10:00:00",
+                "GET",
+                "a.example.com/x",
+                "200 OK",
+                "body-one",
+            )],
         );
         // 目录名匹配 proxy_req_*.log → 会进文件列表，但读内容必然失败
         std::fs::create_dir(dir.join("proxy_req_2026-10-02.log")).unwrap();
@@ -1846,22 +1977,46 @@ mod tests {
         write_proxy_log(
             &dir,
             "proxy_req_2026-10-01.log",
-            &[proxy_entry_text("2026-10-01 10:00:00", "GET", "a.example.com/x", "200 OK", "day1")],
+            &[proxy_entry_text(
+                "2026-10-01 10:00:00",
+                "GET",
+                "a.example.com/x",
+                "200 OK",
+                "day1",
+            )],
         );
         write_proxy_log(
             &dir,
             "proxy_req_2026-10-02.log",
-            &[proxy_entry_text("2026-10-02 10:00:00", "GET", "a.example.com/x", "200 OK", "shard0")],
+            &[proxy_entry_text(
+                "2026-10-02 10:00:00",
+                "GET",
+                "a.example.com/x",
+                "200 OK",
+                "shard0",
+            )],
         );
         write_proxy_log(
             &dir,
             "proxy_req_2026-10-02.log.1",
-            &[proxy_entry_text("2026-10-02 11:00:00", "GET", "b.example.com/y", "200 OK", "shard1")],
+            &[proxy_entry_text(
+                "2026-10-02 11:00:00",
+                "GET",
+                "b.example.com/y",
+                "200 OK",
+                "shard1",
+            )],
         );
         write_proxy_log(
             &dir,
             "proxy_req_2026-10-02.log.2",
-            &[proxy_entry_text("2026-10-02 12:00:00", "GET", "c.example.com/z", "200 OK", "shard2")],
+            &[proxy_entry_text(
+                "2026-10-02 12:00:00",
+                "GET",
+                "c.example.com/z",
+                "200 OK",
+                "shard2",
+            )],
         );
 
         // 分片计入总数；顺序 = 时间倒序（.log.2 → .log.1 → .log → 前一天）
@@ -1877,7 +2032,8 @@ mod tests {
         assert_eq!(page.entries[0].id, "proxy_req_2026-10-02.log.1:0");
 
         // 关键字筛选命中分片内条目
-        let kw = proxy_logs_list_impl(&dir, &proxy_opts(0, 50, Some("shard2"), None, None)).unwrap();
+        let kw =
+            proxy_logs_list_impl(&dir, &proxy_opts(0, 50, Some("shard2"), None, None)).unwrap();
         assert_eq!(kw.total, 1);
         assert_eq!(kw.entries[0].id, "proxy_req_2026-10-02.log.2:0");
 
@@ -1889,7 +2045,13 @@ mod tests {
         write_proxy_log(
             &dir,
             "proxy_req_2026-10-02.log.10",
-            &[proxy_entry_text("2026-10-02 13:00:00", "GET", "d.example.com/w", "200 OK", "shard10")],
+            &[proxy_entry_text(
+                "2026-10-02 13:00:00",
+                "GET",
+                "d.example.com/w",
+                "200 OK",
+                "shard10",
+            )],
         );
         let many = proxy_logs_list_impl(&dir, &proxy_opts(0, 50, None, None, None)).unwrap();
         assert_eq!(many.entries[0].id, "proxy_req_2026-10-02.log.10:0");
@@ -2030,9 +2192,15 @@ mod tests {
             xml_start_hhmm(LEGACY_CMD_WRAPPED_TASK_XML).as_deref(),
             Some("09:00")
         );
-        assert_eq!(parse_task_schedule(LEGACY_CMD_WRAPPED_TASK_XML), Some(TaskSchedule::Daily));
+        assert_eq!(
+            parse_task_schedule(LEGACY_CMD_WRAPPED_TASK_XML),
+            Some(TaskSchedule::Daily)
+        );
         // 旧形态 .cmd 启动器
-        assert_eq!(xml_start_hhmm(LEGACY_CMD_LAUNCHER_TASK_XML).as_deref(), Some("08:30"));
+        assert_eq!(
+            xml_start_hhmm(LEGACY_CMD_LAUNCHER_TASK_XML).as_deref(),
+            Some("08:30")
+        );
         // 新形态直调：不再迁移
         assert!(!is_legacy_tr_command(
             &xml_tag_text(DIRECT_EXE_TASK_XML, "Command").unwrap()
@@ -2046,7 +2214,10 @@ mod tests {
             Some(TaskSchedule::Weekly(vec!["SUN".to_string()]))
         );
         // 双周计划（WeeksInterval != 1）无法用 /SC WEEKLY 无损重建 → None 跳过迁移
-        let biweekly = WEEKLY_RENEW_TASK_XML.replace("<WeeksInterval>1</WeeksInterval>", "<WeeksInterval>2</WeeksInterval>");
+        let biweekly = WEEKLY_RENEW_TASK_XML.replace(
+            "<WeeksInterval>1</WeeksInterval>",
+            "<WeeksInterval>2</WeeksInterval>",
+        );
         assert_eq!(parse_task_schedule(&biweekly), None);
         // 多星期（如 MON+FRI）：真实带空格形态 `<Sunday />`（fixture 主形态）与
         // 紧凑形态 `<Monday/><Friday/>` 均需命中（回归：2026-10-16 实测 Win11
@@ -2054,21 +2225,35 @@ mod tests {
         let multi = WEEKLY_RENEW_TASK_XML.replace("<Sunday />", "<Monday /><Friday />");
         assert_eq!(
             parse_task_schedule(&multi),
-            Some(TaskSchedule::Weekly(vec!["MON".to_string(), "FRI".to_string()]))
+            Some(TaskSchedule::Weekly(vec![
+                "MON".to_string(),
+                "FRI".to_string()
+            ]))
         );
-        let multi_compact =
-            WEEKLY_RENEW_TASK_XML.replace("<Sunday />", "<Monday/><Friday/>");
+        let multi_compact = WEEKLY_RENEW_TASK_XML.replace("<Sunday />", "<Monday/><Friday/>");
         assert_eq!(
             parse_task_schedule(&multi_compact),
-            Some(TaskSchedule::Weekly(vec!["MON".to_string(), "FRI".to_string()]))
+            Some(TaskSchedule::Weekly(vec![
+                "MON".to_string(),
+                "FRI".to_string()
+            ]))
         );
         // 既非每日也非每周（如登录触发）→ None
-        assert_eq!(parse_task_schedule(&DIRECT_EXE_TASK_XML.replace("<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>", "")), None);
+        assert_eq!(
+            parse_task_schedule(&DIRECT_EXE_TASK_XML.replace(
+                "<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>",
+                ""
+            )),
+            None
+        );
     }
 
     #[test]
     fn xml_解析_边界与畸形输入() {
-        assert_eq!(xml_start_hhmm("<StartBoundary>2026-09-07T9:00:00</StartBoundary>"), None);
+        assert_eq!(
+            xml_start_hhmm("<StartBoundary>2026-09-07T9:00:00</StartBoundary>"),
+            None
+        );
         assert_eq!(xml_start_hhmm("<StartBoundary>bad</StartBoundary>"), None);
         assert_eq!(xml_start_hhmm("no trigger"), None);
         assert_eq!(xml_tag_text("no tag", "Command"), None);

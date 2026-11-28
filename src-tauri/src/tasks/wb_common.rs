@@ -66,18 +66,25 @@ fn s_of(v: Option<&Value>) -> String {
 /// 宽容整数：数字或数字字符串（对齐 python int(v) 兜底）
 fn i_of(v: Option<&Value>) -> Option<i64> {
     let v = v?;
-    v.as_i64().or_else(|| v.as_str()?.trim().parse::<i64>().ok())
+    v.as_i64()
+        .or_else(|| v.as_str()?.trim().parse::<i64>().ok())
 }
 
 /// 从 auth 文件 / token store 记录中提取凭证字段（兼容多种嵌套形态，F-04）。
 pub fn creds_of(source: &Value) -> Creds {
-    let auth = source.get("auth").filter(|v| v.is_object()).unwrap_or(source);
+    let auth = source
+        .get("auth")
+        .filter(|v| v.is_object())
+        .unwrap_or(source);
     let account = source
         .get("account")
         .filter(|v| v.is_object())
         .unwrap_or(source);
     Creds {
-        access_token: s_of(fs_utils::dig(auth, &["accessToken", "access_token", "token"])),
+        access_token: s_of(fs_utils::dig(
+            auth,
+            &["accessToken", "access_token", "token"],
+        )),
         refresh_token: s_of(fs_utils::dig(auth, &["refreshToken", "refresh_token"])),
         expires_at_ms: i_of(fs_utils::dig(
             auth,
@@ -91,12 +98,19 @@ pub fn creds_of(source: &Value) -> Creds {
         )),
         refresh_expires_at_ms: i_of(fs_utils::dig(
             auth,
-            &["refreshExpiresAtMs", "refresh_expires_at_ms", "refreshExpiresAt"],
+            &[
+                "refreshExpiresAtMs",
+                "refresh_expires_at_ms",
+                "refreshExpiresAt",
+            ],
         )),
         uid: s_of(fs_utils::dig(account, &["uid", "userId", "user_id", "id"])),
         domain: s_of(fs_utils::dig(source, &["domain"])),
         nickname: s_of(fs_utils::dig(account, &["nickname", "name", "displayName"])),
-        edition: s_of(fs_utils::dig(account, &["editionType", "edition_type", "edition"])),
+        edition: s_of(fs_utils::dig(
+            account,
+            &["editionType", "edition_type", "edition"],
+        )),
     }
 }
 
@@ -127,10 +141,20 @@ pub fn token_store_load_secure(data_dir: &std::path::Path) -> Value {
         return store;
     };
     for (id, rec) in tokens.iter_mut() {
-        let Some(rm) = rec.as_object_mut() else { continue };
-        let Some(sec) = crate::vault::ns_get(data_dir, "wb", id) else { continue };
-        let acc = sec.get("access_token").and_then(Value::as_str).unwrap_or("");
-        let rt = sec.get("refresh_token").and_then(Value::as_str).unwrap_or("");
+        let Some(rm) = rec.as_object_mut() else {
+            continue;
+        };
+        let Some(sec) = crate::vault::ns_get(data_dir, "wb", id) else {
+            continue;
+        };
+        let acc = sec
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let rt = sec
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let mut has_access_key = false;
         let mut has_refresh_key = false;
         for k in TOKEN_SENSITIVE_KEYS {
@@ -146,7 +170,10 @@ pub fn token_store_load_secure(data_dir: &std::path::Path) -> Value {
             }
             // 仅填空值：DB 明文优先（更新鲜，如迁移残留，待下次写入收敛）
             if !val.is_empty()
-                && rm.get(k).and_then(Value::as_str).map_or(true, |s| s.is_empty())
+                && rm
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .map_or(true, |s| s.is_empty())
             {
                 rm.insert(k.to_string(), serde_json::json!(val));
             }
@@ -193,7 +220,8 @@ pub fn token_store_upsert_secure(
         // 无敏感值：直接落库（rec 保持调用方形态）
         return crate::store::docs::wb_token_store_upsert(&crate::store::db(data_dir), id, &rec);
     }
-    let mut entry = crate::vault::ns_get(data_dir, "wb", id).unwrap_or_else(|| serde_json::json!({}));
+    let mut entry =
+        crate::vault::ns_get(data_dir, "wb", id).unwrap_or_else(|| serde_json::json!({}));
     if !acc.is_empty() {
         entry["access_token"] = serde_json::json!(acc);
     }
@@ -206,7 +234,9 @@ pub fn token_store_upsert_secure(
             data_dir,
             &format!("[wb] vault 写入失败，token store 未落库（id={id}，凭据未持久化）: {e}"),
         );
-        return Err(format!("WB 凭据加密存储失败（数据库未改动，凭据未持久化，重新登录可恢复）: {e}"));
+        return Err(format!(
+            "WB 凭据加密存储失败（数据库未改动，凭据未持久化，重新登录可恢复）: {e}"
+        ));
     }
     // vault 已持久化 → DB 占位落库（明文唯一驻留地是 vault）
     for k in TOKEN_SENSITIVE_KEYS {
@@ -234,10 +264,20 @@ fn token_store_load_secure_in(data_dir: &std::path::Path, table: &str, ns: &str)
         return store;
     };
     for (id, rec) in tokens.iter_mut() {
-        let Some(rm) = rec.as_object_mut() else { continue };
-        let Some(sec) = crate::vault::ns_get(data_dir, ns, id) else { continue };
-        let acc = sec.get("access_token").and_then(Value::as_str).unwrap_or("");
-        let rt = sec.get("refresh_token").and_then(Value::as_str).unwrap_or("");
+        let Some(rm) = rec.as_object_mut() else {
+            continue;
+        };
+        let Some(sec) = crate::vault::ns_get(data_dir, ns, id) else {
+            continue;
+        };
+        let acc = sec
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let rt = sec
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let mut has_access_key = false;
         let mut has_refresh_key = false;
         for k in TOKEN_SENSITIVE_KEYS {
@@ -252,7 +292,10 @@ fn token_store_load_secure_in(data_dir: &std::path::Path, table: &str, ns: &str)
                 has_refresh_key = true;
             }
             if !val.is_empty()
-                && rm.get(k).and_then(Value::as_str).map_or(true, |s| s.is_empty())
+                && rm
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .map_or(true, |s| s.is_empty())
             {
                 rm.insert(k.to_string(), serde_json::json!(val));
             }
@@ -278,7 +321,12 @@ fn token_store_upsert_secure_in(
 ) -> Result<(), String> {
     let mut rec = rec.clone();
     let Some(rm) = rec.as_object_mut() else {
-        return crate::store::docs::token_store_upsert(&crate::store::db(data_dir), table, id, &rec);
+        return crate::store::docs::token_store_upsert(
+            &crate::store::db(data_dir),
+            table,
+            id,
+            &rec,
+        );
     };
     let mut acc = String::new();
     let mut rt = String::new();
@@ -294,7 +342,12 @@ fn token_store_upsert_secure_in(
         }
     }
     if acc.is_empty() && rt.is_empty() {
-        return crate::store::docs::token_store_upsert(&crate::store::db(data_dir), table, id, &rec);
+        return crate::store::docs::token_store_upsert(
+            &crate::store::db(data_dir),
+            table,
+            id,
+            &rec,
+        );
     }
     let mut entry = crate::vault::ns_get(data_dir, ns, id).unwrap_or_else(|| serde_json::json!({}));
     // vault 旧条目损坏为非对象（String/Array 等）时 index 赋值会 panic——
@@ -314,7 +367,9 @@ fn token_store_upsert_secure_in(
             data_dir,
             &format!("[{ns}] vault 写入失败，token store 未落库（id={id}，凭据未持久化）: {e}"),
         );
-        return Err(format!("凭据加密存储失败（数据库未改动，凭据未持久化，重新登录可恢复）: {e}"));
+        return Err(format!(
+            "凭据加密存储失败（数据库未改动，凭据未持久化，重新登录可恢复）: {e}"
+        ));
     }
     // vault 已持久化 → DB 占位落库（明文唯一驻留地是 vault）
     for k in TOKEN_SENSITIVE_KEYS {
@@ -428,10 +483,7 @@ pub(crate) fn cross_refresh_lock(
     let (guard, fail) =
         crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(data_dir, "wb", acct_id, 5000);
     if guard.is_none() {
-        let reason = fail
-            .as_ref()
-            .map(|f| f.describe())
-            .unwrap_or_default();
+        let reason = fail.as_ref().map(|f| f.describe()).unwrap_or_default();
         fs_utils::app_log(
             data_dir,
             &format!("[wb-fresh] 跨进程刷新锁未获取(id={acct_id}, {reason})，本轮沿用现有凭证"),
@@ -446,7 +498,9 @@ pub(crate) fn cross_refresh_lock(
 /// vault 写失败时仅落占位并返回 Err（禁止明文落库）。
 pub fn save_token_store(state: &AppState, id: &str, creds: &Creds) -> Result<(), String> {
     // H-1：表级读改写互斥（与 commands 侧 upsert_token_store 共锁）
-    let _table = WB_TOKEN_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _table = WB_TOKEN_STORE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut store: Value = load_token_store(state);
     if !store.is_object() {
         store = serde_json::json!({});
@@ -552,12 +606,16 @@ pub fn post_json_raw(
     match req.send_string(&body.to_string()) {
         Ok(resp) => {
             // 审查 P2：读取失败不再吞成空串（调用方诊断日志需区分「空响应」与「读取失败」）
-            let raw = resp.into_string().unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
+            let raw = resp
+                .into_string()
+                .unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
             let parsed = serde_json::from_str(&raw).ok();
             (200, parsed, raw)
         }
         Err(ureq::Error::Status(code, resp)) => {
-            let raw = resp.into_string().unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
+            let raw = resp
+                .into_string()
+                .unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
             let parsed = serde_json::from_str(&raw).ok();
             (code, parsed, raw)
         }
@@ -591,12 +649,16 @@ pub fn get_json(
     match req.call() {
         Ok(resp) => {
             // 审查 P2：读取失败不再吞成空串（调用方诊断日志需区分「空响应」与「读取失败」）
-            let raw = resp.into_string().unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
+            let raw = resp
+                .into_string()
+                .unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
             let parsed = serde_json::from_str(&raw).ok();
             (200, parsed, raw)
         }
         Err(ureq::Error::Status(code, resp)) => {
-            let raw = resp.into_string().unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
+            let raw = resp
+                .into_string()
+                .unwrap_or_else(|e| format!("<响应体读取失败: {e}>"));
             let parsed = serde_json::from_str(&raw).ok();
             (code, parsed, raw)
         }
@@ -815,7 +877,10 @@ pub fn refresh_fail_hint(detail: &str) -> &'static str {
         || d.contains("blocked")
     {
         "疑似账号被禁用/限制，请到官方平台确认"
-    } else if d.contains("invalid_grant") || d.contains("session") || d.contains("token is not active") {
+    } else if d.contains("invalid_grant")
+        || d.contains("session")
+        || d.contains("token is not active")
+    {
         "服务端会话已失效（被迫下线，非账号封禁），重新登录即可恢复"
     } else {
         "refresh token 已被服务端拒绝，重新登录或重新导入凭证可恢复"
@@ -867,10 +932,7 @@ pub fn refresh_token_once_ex(
     }
     let mut h = build_auth_headers(creds, false);
     h.push(("X-Refresh-Token".to_string(), creds.refresh_token.clone()));
-    h.push((
-        "X-Auth-Refresh-Source".to_string(),
-        "workbuddy".to_string(),
-    ));
+    h.push(("X-Auth-Refresh-Source".to_string(), "workbuddy".to_string()));
     let (status, parsed, raw) = post_json_raw(agent, REFRESH_URL, &h, &serde_json::json!({}));
     if status == 0 {
         return (None, RefreshFail::Network, None);
@@ -1012,10 +1074,7 @@ fn quota_probe_port(agent: &ureq::Agent, port: u16) -> Option<Value> {
 
 /// 发现本机 quota 服务：*.port 声明端口 → 固定候选 → 有界端口段。
 /// 返回已确认可用的 (port, 响应)（按发现序，至多 limit 个）。
-pub fn discover_local_quota_services(
-    agent: &ureq::Agent,
-    limit: usize,
-) -> Vec<(u16, Value)> {
+pub fn discover_local_quota_services(agent: &ureq::Agent, limit: usize) -> Vec<(u16, Value)> {
     // 审查修复（quota 探测闸门）：AIWORK_DISABLE_LOCAL_QUOTA=1/true 时视本地
     // quota 数据不可用，跳过 *.port / 固定候选 / 端口段的逐端口探测循环，直接空返回
     if local_quota_disabled() {
@@ -1251,7 +1310,9 @@ mod tests {
         assert_eq!(mid.len(), 32);
         // web 平台附加
         let hw = build_auth_headers(&creds, true);
-        assert!(hw.iter().any(|(k, v)| k == "X-Client-Platform" && v == "web"));
+        assert!(hw
+            .iter()
+            .any(|(k, v)| k == "X-Client-Platform" && v == "web"));
         // uid/domain 缺失：X-No-* 占位、不带指纹与域标识
         let empty = build_auth_headers(&Creds::default(), false);
         assert_eq!(get(&empty, "X-No-User-Id").as_deref(), Some("1"));
@@ -1271,12 +1332,16 @@ mod tests {
         )
         .unwrap();
         let d = refresh_fail_detail(Some(&v), "").unwrap();
-        assert!(d.contains("invalid_grant") && d.contains("required client"), "{d}");
+        assert!(
+            d.contains("invalid_grant") && d.contains("required client"),
+            "{d}"
+        );
 
         // 同文案去重：description 与 error_description 相同时不重复拼接
-        let v: Value =
-            serde_json::from_str(r#"{"error":"invalid_grant","error_description":"gone","description":"gone"}"#)
-                .unwrap();
+        let v: Value = serde_json::from_str(
+            r#"{"error":"invalid_grant","error_description":"gone","description":"gone"}"#,
+        )
+        .unwrap();
         let d = refresh_fail_detail(Some(&v), "").unwrap();
         assert_eq!(d.matches("gone").count(), 1, "{d}");
 
@@ -1310,7 +1375,10 @@ mod tests {
     #[test]
     fn refresh_fail_hint_classifies_by_keywords() {
         // 会话失效类（issue #118 原始场景）
-        assert!(refresh_fail_hint("invalid_grant: Session doesn't have required client").contains("会话已失效"));
+        assert!(
+            refresh_fail_hint("invalid_grant: Session doesn't have required client")
+                .contains("会话已失效")
+        );
         assert!(refresh_fail_hint("token is not active").contains("会话已失效"));
         // 封禁关键词优先于会话词：混合文案不得被会话分支误安抚为「重登可恢复」
         assert!(refresh_fail_hint("Session terminated (account blocked)").contains("禁用"));

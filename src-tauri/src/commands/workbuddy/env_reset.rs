@@ -15,36 +15,102 @@ use crate::state::AppState;
 use super::common::{as_str, auth_file_path, auth_file_path_of, push_notify, wb_data_dir};
 use super::oauth::{jwt_claims, open_in_browser};
 
-const WB_ACCESS_TOKEN_SECRET_KEY: &str =
-    r#"secret://{"extensionId":"tencent-cloud.coding-copilot","key":"planning-genie.new.accessTokencn"}"#;
+const WB_ACCESS_TOKEN_SECRET_KEY: &str = r#"secret://{"extensionId":"tencent-cloud.coding-copilot","key":"planning-genie.new.accessTokencn"}"#;
 
 fn wb_roaming_dir() -> PathBuf {
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("WorkBuddy")
 }
 
 fn wb_state_vscdb() -> PathBuf {
-    wb_roaming_dir().join("User").join("globalStorage").join("state.vscdb")
+    wb_roaming_dir()
+        .join("User")
+        .join("globalStorage")
+        .join("state.vscdb")
 }
 
 /// 16 项清单（id, label, detail）——存在性检查在命令层动态计算
 fn wb_reset_catalog() -> &'static [(&'static str, &'static str, &'static str)] {
     &[
-        ("auth_files", "认证文件", "删除 workbuddy-desktop.info（新版登录文件）与 .neodata_token（旧版 JWT）"),
-        ("vscdb_access_token", "vscdb AccessToken", "删除 state.vscdb 中加密账号凭证 secret://…accessTokencn"),
-        ("storage_json_uid", "storage.json 用户标识", "清除 globalStorage/storage.json 的 genie.userId"),
-        ("local_storage", "local_storage 目录", "删除 ~/.workbuddy/local_storage/（userId 与 agent 配置）"),
-        ("app_session", "内嵌浏览器 session", "删除 ~/.workbuddy/app/session/ 整个会话目录"),
-        ("roaming_sessions", "主进程浏览器会话", "清空 %APPDATA%/WorkBuddy 下 Network/Session Storage/Local Storage 等 9 个会话目录"),
-        ("vscdb_copilot", "copilot 产品缓存", "删除 state.vscdb 的 Tencent-Cloud.coding-copilot 配置缓存"),
-        ("vscdb_secrets", "secret:// 条目", "删除 state.vscdb 中所有 secret:// 加密条目"),
-        ("claw_channels", "claw.channels", "清除两处 settings.json 中的 claw.channels 通道配置"),
-        ("memory_uid_files", "memory 用户记忆", "删除 ~/.workbuddy/memory/ 中以 userId(UUID) 命名的记忆文件"),
-        ("memery_uid_files", "memery 用户文件", "删除 ~/.workbuddy/memery/ 中以 userId(UUID) 命名的文件"),
-        ("sessions_dir", "sessions 目录", "删除 ~/.workbuddy/sessions/ 整个目录"),
-        ("vscdb_marker", "存储标记", "删除 state.vscdb 的 __$__targetStorageMarker（防启动回写恢复）"),
-        ("wb_db_sessions", "workbuddy.db 会话", "清空 workbuddy.db 的 sessions / workspaces 表"),
-        ("codebuddy_sessions_vscdb", "codebuddy 会话库", "清空 codebuddy-sessions.vscdb 中 session:% 记录"),
-        ("vscdb_backup", "state.vscdb.backup", "清理 backup 中认证数据（防 VS Code 启动时从 backup 恢复已删条目）"),
+        (
+            "auth_files",
+            "认证文件",
+            "删除 workbuddy-desktop.info（新版登录文件）与 .neodata_token（旧版 JWT）",
+        ),
+        (
+            "vscdb_access_token",
+            "vscdb AccessToken",
+            "删除 state.vscdb 中加密账号凭证 secret://…accessTokencn",
+        ),
+        (
+            "storage_json_uid",
+            "storage.json 用户标识",
+            "清除 globalStorage/storage.json 的 genie.userId",
+        ),
+        (
+            "local_storage",
+            "local_storage 目录",
+            "删除 ~/.workbuddy/local_storage/（userId 与 agent 配置）",
+        ),
+        (
+            "app_session",
+            "内嵌浏览器 session",
+            "删除 ~/.workbuddy/app/session/ 整个会话目录",
+        ),
+        (
+            "roaming_sessions",
+            "主进程浏览器会话",
+            "清空 %APPDATA%/WorkBuddy 下 Network/Session Storage/Local Storage 等 9 个会话目录",
+        ),
+        (
+            "vscdb_copilot",
+            "copilot 产品缓存",
+            "删除 state.vscdb 的 Tencent-Cloud.coding-copilot 配置缓存",
+        ),
+        (
+            "vscdb_secrets",
+            "secret:// 条目",
+            "删除 state.vscdb 中所有 secret:// 加密条目",
+        ),
+        (
+            "claw_channels",
+            "claw.channels",
+            "清除两处 settings.json 中的 claw.channels 通道配置",
+        ),
+        (
+            "memory_uid_files",
+            "memory 用户记忆",
+            "删除 ~/.workbuddy/memory/ 中以 userId(UUID) 命名的记忆文件",
+        ),
+        (
+            "memery_uid_files",
+            "memery 用户文件",
+            "删除 ~/.workbuddy/memery/ 中以 userId(UUID) 命名的文件",
+        ),
+        (
+            "sessions_dir",
+            "sessions 目录",
+            "删除 ~/.workbuddy/sessions/ 整个目录",
+        ),
+        (
+            "vscdb_marker",
+            "存储标记",
+            "删除 state.vscdb 的 __$__targetStorageMarker（防启动回写恢复）",
+        ),
+        (
+            "wb_db_sessions",
+            "workbuddy.db 会话",
+            "清空 workbuddy.db 的 sessions / workspaces 表",
+        ),
+        (
+            "codebuddy_sessions_vscdb",
+            "codebuddy 会话库",
+            "清空 codebuddy-sessions.vscdb 中 session:% 记录",
+        ),
+        (
+            "vscdb_backup",
+            "state.vscdb.backup",
+            "清理 backup 中认证数据（防 VS Code 启动时从 backup 恢复已删条目）",
+        ),
     ]
 }
 
@@ -71,7 +137,8 @@ fn vscdb_execute(db: &std::path::Path, sql: &str, key: Option<&str>) -> Result<u
     if !db.exists() {
         return Ok(0);
     }
-    let conn = rusqlite::Connection::open(db).map_err(|e| format!("打开 {} 失败: {e}", db.display()))?;
+    let conn =
+        rusqlite::Connection::open(db).map_err(|e| format!("打开 {} 失败: {e}", db.display()))?;
     let n = match key {
         Some(k) => conn.execute(sql, [k]).map_err(|e| e.to_string())?,
         None => conn.execute(sql, []).map_err(|e| e.to_string())?,
@@ -118,7 +185,11 @@ fn clear_claw_channels(path: &std::path::Path) -> Result<bool, String> {
             obj.remove("claw");
         }
     }
-    let keys: Vec<String> = obj.keys().filter(|k| k.contains("claw.channels")).cloned().collect();
+    let keys: Vec<String> = obj
+        .keys()
+        .filter(|k| k.contains("claw.channels"))
+        .cloned()
+        .collect();
     for k in keys {
         obj.remove(&k);
         changed = true;
@@ -149,7 +220,10 @@ fn run_reset_item(id: &str) -> Result<String, String> {
     let home = wb_data_dir();
     let roaming = wb_roaming_dir();
     let state_vscdb = wb_state_vscdb();
-    let state_vscdb_backup = roaming.join("User").join("globalStorage").join("state.vscdb.backup");
+    let state_vscdb_backup = roaming
+        .join("User")
+        .join("globalStorage")
+        .join("state.vscdb.backup");
     match id {
         "auth_files" => {
             let mut removed = 0;
@@ -166,12 +240,25 @@ fn run_reset_item(id: &str) -> Result<String, String> {
             Ok(format!("已删除 {removed} 个认证文件"))
         }
         "vscdb_access_token" => {
-            let n = vscdb_execute(&state_vscdb, "DELETE FROM ItemTable WHERE key = ?", Some(WB_ACCESS_TOKEN_SECRET_KEY))?;
+            let n = vscdb_execute(
+                &state_vscdb,
+                "DELETE FROM ItemTable WHERE key = ?",
+                Some(WB_ACCESS_TOKEN_SECRET_KEY),
+            )?;
             Ok(format!("已删除 AccessToken 条目（{n} 行）"))
         }
         "storage_json_uid" => {
-            let changed = clear_storage_uid(&roaming.join("User").join("globalStorage").join("storage.json"))?;
-            Ok(if changed { "已清除 genie.userId".into() } else { "未发现 genie.userId（跳过）".into() })
+            let changed = clear_storage_uid(
+                &roaming
+                    .join("User")
+                    .join("globalStorage")
+                    .join("storage.json"),
+            )?;
+            Ok(if changed {
+                "已清除 genie.userId".into()
+            } else {
+                "未发现 genie.userId（跳过）".into()
+            })
         }
         "local_storage" => match force_rmtree(&home.join("local_storage"))? {
             true => Ok("已删除 local_storage 目录".into()),
@@ -201,17 +288,27 @@ fn run_reset_item(id: &str) -> Result<String, String> {
             Ok(format!("已清理 {done}/9 个主进程会话目录"))
         }
         "vscdb_copilot" => {
-            let n = vscdb_execute(&state_vscdb, "DELETE FROM ItemTable WHERE key = ?", Some("Tencent-Cloud.coding-copilot"))?;
+            let n = vscdb_execute(
+                &state_vscdb,
+                "DELETE FROM ItemTable WHERE key = ?",
+                Some("Tencent-Cloud.coding-copilot"),
+            )?;
             Ok(format!("已删除 copilot 产品缓存（{n} 行）"))
         }
         "vscdb_secrets" => {
-            let n = vscdb_execute(&state_vscdb, "DELETE FROM ItemTable WHERE key LIKE 'secret://%'", None)?;
+            let n = vscdb_execute(
+                &state_vscdb,
+                "DELETE FROM ItemTable WHERE key LIKE 'secret://%'",
+                None,
+            )?;
             Ok(format!("已删除 secret:// 条目（{n} 行）"))
         }
         "claw_channels" => {
             let a = clear_claw_channels(&home.join("settings.json"))?;
             let b = clear_claw_channels(&roaming.join("User").join("settings.json"))?;
-            Ok(format!("已清除 claw.channels（.workbuddy: {a}，AppData: {b}）"))
+            Ok(format!(
+                "已清除 claw.channels（.workbuddy: {a}，AppData: {b}）"
+            ))
         }
         "memory_uid_files" => {
             let n = clear_user_id_files(&home.join("memory"))?;
@@ -226,7 +323,11 @@ fn run_reset_item(id: &str) -> Result<String, String> {
             false => Ok("目录不存在（跳过）".into()),
         },
         "vscdb_marker" => {
-            let n = vscdb_execute(&state_vscdb, "DELETE FROM ItemTable WHERE key = '__$__targetStorageMarker'", None)?;
+            let n = vscdb_execute(
+                &state_vscdb,
+                "DELETE FROM ItemTable WHERE key = '__$__targetStorageMarker'",
+                None,
+            )?;
             Ok(format!("已删除存储标记（{n} 行）"))
         }
         "wb_db_sessions" => {
@@ -256,12 +357,22 @@ fn run_reset_item(id: &str) -> Result<String, String> {
             if !state_vscdb_backup.exists() {
                 return Ok("backup 不存在（跳过）".into());
             }
-            let conn = rusqlite::Connection::open(&state_vscdb_backup).map_err(|e| e.to_string())?;
+            let conn =
+                rusqlite::Connection::open(&state_vscdb_backup).map_err(|e| e.to_string())?;
             let steps: [(&str, Option<&str>); 4] = [
-                ("DELETE FROM ItemTable WHERE key = ?", Some(WB_ACCESS_TOKEN_SECRET_KEY)),
+                (
+                    "DELETE FROM ItemTable WHERE key = ?",
+                    Some(WB_ACCESS_TOKEN_SECRET_KEY),
+                ),
                 ("DELETE FROM ItemTable WHERE key LIKE 'secret://%'", None),
-                ("DELETE FROM ItemTable WHERE key = 'Tencent-Cloud.coding-copilot'", None),
-                ("DELETE FROM ItemTable WHERE key = '__$__targetStorageMarker'", None),
+                (
+                    "DELETE FROM ItemTable WHERE key = 'Tencent-Cloud.coding-copilot'",
+                    None,
+                ),
+                (
+                    "DELETE FROM ItemTable WHERE key = '__$__targetStorageMarker'",
+                    None,
+                ),
             ];
             let mut done = 0;
             for (sql, k) in steps {
@@ -299,8 +410,14 @@ pub fn workbuddy_env_reset_items() -> Vec<WbResetItem> {
         .map(|(id, label, detail)| {
             let exists = match *id {
                 "auth_files" => auth_file_path().exists() || home.join(".neodata_token").exists(),
-                "vscdb_access_token" | "vscdb_copilot" | "vscdb_secrets" | "vscdb_marker" => state_vscdb.exists(),
-                "storage_json_uid" => roaming.join("User").join("globalStorage").join("storage.json").exists(),
+                "vscdb_access_token" | "vscdb_copilot" | "vscdb_secrets" | "vscdb_marker" => {
+                    state_vscdb.exists()
+                }
+                "storage_json_uid" => roaming
+                    .join("User")
+                    .join("globalStorage")
+                    .join("storage.json")
+                    .exists(),
                 "local_storage" => home.join("local_storage").exists(),
                 "app_session" => home.join("app").join("session").exists(),
                 "roaming_sessions" => [
@@ -347,7 +464,10 @@ fn state_vscdb_backup_exists() -> bool {
 fn current_access_token(state: &AppState) -> Option<String> {
     let raw = fs_utils::read_json::<serde_json::Value>(&auth_file_path_of(state));
     // token 键对齐 creds_of 超集（issue #51）：原仅 accessToken，access_token/token 命中不了
-    if let Some(t) = as_str(fs_utils::dig(&raw, &["accessToken", "access_token", "token"])) {
+    if let Some(t) = as_str(fs_utils::dig(
+        &raw,
+        &["accessToken", "access_token", "token"],
+    )) {
         if !t.is_empty() {
             return Some(t);
         }
@@ -360,7 +480,9 @@ fn current_access_token(state: &AppState) -> Option<String> {
             if t.is_empty() {
                 continue;
             }
-            let exp = fs_utils::dig(&rec, &["expires_at_ms"]).and_then(|v| v.as_i64()).unwrap_or(0);
+            let exp = fs_utils::dig(&rec, &["expires_at_ms"])
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
             if best.as_ref().map(|(e, _)| exp > *e).unwrap_or(true) {
                 best = Some((exp, t));
             }
@@ -412,7 +534,9 @@ pub fn workbuddy_env_reset(
     // 2) 按勾选项执行（单项失败不中断其余项）
     for id in &items {
         match run_reset_item(id) {
-            Ok(detail) => results.push(serde_json::json!({ "id": id, "ok": true, "detail": detail })),
+            Ok(detail) => {
+                results.push(serde_json::json!({ "id": id, "ok": true, "detail": detail }))
+            }
             Err(e) => results.push(serde_json::json!({ "id": id, "ok": false, "detail": e })),
         }
     }

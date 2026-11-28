@@ -293,7 +293,9 @@ fn list_campaigns(
     if campaigns.is_empty() {
         return Err((
             "fail".into(),
-            format!("{EMPTY_CAMPAIGNS_TAG}：当前无签到任务（活动未开放或账号不在投放范围），已跳过"),
+            format!(
+                "{EMPTY_CAMPAIGNS_TAG}：当前无签到任务（活动未开放或账号不在投放范围），已跳过"
+            ),
         ));
     }
     Ok(campaigns)
@@ -327,7 +329,10 @@ fn list_campaigns_with_fallback(
                 Ok(c) => {
                     fs_utils::app_log(
                         &state.data_dir,
-                        &format!("[qoder] 完整头空表、最小头复取得 {} 条活动（{aid}）", c.len()),
+                        &format!(
+                            "[qoder] 完整头空表、最小头复取得 {} 条活动（{aid}）",
+                            c.len()
+                        ),
                     );
                     Ok((c, true))
                 }
@@ -358,8 +363,7 @@ fn filter_claimable(campaigns: &[Value]) -> Vec<Value> {
     campaigns
         .iter()
         .filter(|c| {
-            let st =
-                s_of(fs_utils::dig(c, &["claimStatus", "claim_status"])).to_ascii_uppercase();
+            let st = s_of(fs_utils::dig(c, &["claimStatus", "claim_status"])).to_ascii_uppercase();
             st == "CLAIMABLE"
         })
         .cloned()
@@ -384,17 +388,22 @@ fn filter_claimable(campaigns: &[Value]) -> Vec<Value> {
 /// 新领取（CLAIMED+!replayed）则说明列表记录陈旧/未入账，本次真实到账。
 fn daily_credits_claimed_grant(campaigns: &[Value], now_secs: i64) -> Option<Value> {
     campaigns.iter().find_map(|c| {
-        let claimed =
-            s_of(fs_utils::dig(c, &["claimStatus", "claim_status"])).to_ascii_uppercase()
-                == "CLAIMED";
+        let claimed = s_of(fs_utils::dig(c, &["claimStatus", "claim_status"])).to_ascii_uppercase()
+            == "CLAIMED";
         let action = s_of(c.get("actionType")).to_ascii_uppercase() == "CLAIM_BENEFIT";
         let credits = c
             .get("benefit")
             .and_then(|x| x.get("kind"))
             .map(|v| s_of(Some(v)).to_ascii_uppercase() == "CREDITS")
             .unwrap_or(false);
-        let start = c.get("startAt").and_then(|v| num_or_none(Some(v))).map(|v| v as i64);
-        let end = c.get("endAt").and_then(|v| num_or_none(Some(v))).map(|v| v as i64);
+        let start = c
+            .get("startAt")
+            .and_then(|v| num_or_none(Some(v)))
+            .map(|v| v as i64);
+        let end = c
+            .get("endAt")
+            .and_then(|v| num_or_none(Some(v)))
+            .map(|v| v as i64);
         let in_window = match (start, end) {
             (Some(s), Some(e)) => now_secs >= s && now_secs <= e,
             _ => false,
@@ -454,8 +463,7 @@ fn campaign_is_claimed(campaigns: &[Value], campaign_id: &str) -> bool {
     campaigns.iter().any(|c| {
         let cid = s_of(fs_utils::dig(c, &["campaignId", "campaign_id"]));
         cid == campaign_id
-            && s_of(fs_utils::dig(c, &["claimStatus", "claim_status"]))
-                .to_ascii_uppercase()
+            && s_of(fs_utils::dig(c, &["claimStatus", "claim_status"])).to_ascii_uppercase()
                 == "CLAIMED"
     })
 }
@@ -578,7 +586,11 @@ fn claim_one(
     // 必须先于 2xx 宽容成功分支排除：实测形态为 HTTP 200 + status=BLOCKED，
     // 若放在非 2xx 尾部，200+BLOCKED 会被上面的宽容分支误判为「领取成功」
     if claimed_status.as_deref() == Some("BLOCKED") {
-        return ("fail".into(), describe_blind_failure(status, Some("BLOCKED"), &raw), None);
+        return (
+            "fail".into(),
+            describe_blind_failure(status, Some("BLOCKED"), &raw),
+            None,
+        );
     }
     if (200..=201).contains(&status) {
         // claim 响应顶层 benefit.amount（R-9 抓包实测含完整 benefit{kind,amount,validity}）
@@ -645,9 +657,8 @@ fn claim_one(
 ///（路径安全白名单，known_daily_fallback 内强制校验）。
 /// 当前条目 = act-20261013-603（2026-10-14 探针实测，窗口 10-14 10:00 →
 /// 10-15 10:29 CST，盲发直领 4/4 账号 200+CLAIMED+replayed=false）。
-const KNOWN_DAILY_CAMPAIGNS: &[(&str, &str)] = &[
-    ("01a130ea-7c31-71b3-a22b-cbe019571350", "每日领 100 Credits"),
-];
+const KNOWN_DAILY_CAMPAIGNS: &[(&str, &str)] =
+    &[("01a130ea-7c31-71b3-a22b-cbe019571350", "每日领 100 Credits")];
 
 /// 从活动条目提取 (campaignId, 展示名)（id 过路径白名单 [A-Za-z0-9_-]，非法
 /// 丢弃；展示名取 name/title/campaignName/campaign_name 候选键，缺失回退 id 前 8 位）。
@@ -655,7 +666,9 @@ const KNOWN_DAILY_CAMPAIGNS: &[(&str, &str)] = &[
 fn learned_entry_from(c: &Value) -> Option<(String, String)> {
     let cid = s_of(fs_utils::dig(c, &["campaignId", "campaign_id"]));
     if cid.is_empty()
-        || !cid.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+        || !cid
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
     {
         return None;
     }
@@ -663,7 +676,11 @@ fn learned_entry_from(c: &Value) -> Option<(String, String)> {
         c,
         &["name", "title", "campaignName", "campaign_name"],
     ));
-    let cname = if cname.is_empty() { cid.chars().take(8).collect() } else { cname };
+    let cname = if cname.is_empty() {
+        cid.chars().take(8).collect()
+    } else {
+        cname
+    };
     Some((cid, cname))
 }
 
@@ -686,8 +703,14 @@ fn learn_daily_campaign_ids(campaigns: &[Value], now_secs: i64) -> Vec<(String, 
             .and_then(|x| x.get("kind"))
             .map(|v| s_of(Some(v)).to_ascii_uppercase() == "CREDITS")
             .unwrap_or(false);
-        let start = c.get("startAt").and_then(|v| num_or_none(Some(v))).map(|v| v as i64);
-        let end = c.get("endAt").and_then(|v| num_or_none(Some(v))).map(|v| v as i64);
+        let start = c
+            .get("startAt")
+            .and_then(|v| num_or_none(Some(v)))
+            .map(|v| v as i64);
+        let end = c
+            .get("endAt")
+            .and_then(|v| num_or_none(Some(v)))
+            .map(|v| v as i64);
         let in_window = match (start, end) {
             (Some(s), Some(e)) => now_secs >= s && now_secs <= e,
             _ => false,
@@ -788,7 +811,9 @@ fn parse_conf_campaigns(raw: &str) -> Vec<(String, String)> {
         };
         if id.is_empty()
             || id.len() > 128
-            || !id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            || !id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
         {
             continue;
         }
@@ -831,7 +856,10 @@ fn load_campaign_table(state: &AppState) -> Vec<(String, String)> {
     } else if !conf.is_empty() {
         fs_utils::app_log(
             &state.data_dir,
-            &format!("[qoder] conf 覆盖表载入 {} 条活动 id（优先于内置常量表）", conf.len()),
+            &format!(
+                "[qoder] conf 覆盖表载入 {} 条活动 id（优先于内置常量表）",
+                conf.len()
+            ),
         );
     }
     merge_campaign_table(conf, KNOWN_DAILY_CAMPAIGNS)
@@ -851,9 +879,18 @@ fn load_campaign_table(state: &AppState) -> Vec<(String, String)> {
 /// 主列表 / 余额 GET 维持完整头主请求形态不变。
 fn minimal_auth_headers(access_token: &str) -> Vec<(String, String)> {
     vec![
-        ("Authorization".to_string(), format!("Bearer {access_token}")),
-        ("Cosy-ClientType".to_string(), qoder_common::COSY_CLIENT_TYPE.to_string()),
-        ("User-Agent".to_string(), qoder_common::CLIENT_USER_AGENT.to_string()),
+        (
+            "Authorization".to_string(),
+            format!("Bearer {access_token}"),
+        ),
+        (
+            "Cosy-ClientType".to_string(),
+            qoder_common::COSY_CLIENT_TYPE.to_string(),
+        ),
+        (
+            "User-Agent".to_string(),
+            qoder_common::CLIENT_USER_AGENT.to_string(),
+        ),
         ("Content-Type".to_string(), "application/json".to_string()),
     ]
 }
@@ -959,7 +996,12 @@ enum BlindStep {
     Failed(u16),
 }
 
-fn classify_blind_step(status: u16, claimed: Option<&str>, replayed: bool, kind: Option<&str>) -> BlindStep {
+fn classify_blind_step(
+    status: u16,
+    claimed: Option<&str>,
+    replayed: bool,
+    kind: Option<&str>,
+) -> BlindStep {
     if status == 401 {
         return BlindStep::Auth;
     }
@@ -974,7 +1016,11 @@ fn classify_blind_step(status: u16, claimed: Option<&str>, replayed: bool, kind:
                 if kind.is_some_and(|k| !k.eq_ignore_ascii_case("CREDITS")) {
                     return BlindStep::Failed(status);
                 }
-                if replayed { BlindStep::Replay } else { BlindStep::FreshClaim }
+                if replayed {
+                    BlindStep::Replay
+                } else {
+                    BlindStep::FreshClaim
+                }
             }
             // 200 但非 CLAIMED 形态（未知响应结构）不宽容——盲发语义已探针锁定
             _ => BlindStep::Failed(status),
@@ -1167,7 +1213,9 @@ fn blind_round(
     for (cid, cname) in candidates {
         // 路径安全防线：候选含非法字符时拒绝该条（与 claim_one 同白名单）
         if cid.is_empty()
-            || !cid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            || !cid
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         {
             continue;
         }
@@ -1223,7 +1271,9 @@ fn blind_round(
                 if code == 409 && raw.contains(CAMPAIGN_NOT_ACTIVE_TAG) {
                     learned.retain(|(e, _)| e != cid);
                     table.retain(|(e, _)| e != cid);
-                    round.stale_parts.push(format!("{cname} 盲发失败：{reason}"));
+                    round
+                        .stale_parts
+                        .push(format!("{cname} 盲发失败：{reason}"));
                 } else {
                     round.fail_parts.push(format!("{cname} 盲发失败：{reason}"));
                 }
@@ -1281,8 +1331,7 @@ fn known_daily_fallback(
     // already 只能来自服务端 replayed/CLAIMED 回放确认（classify_blind_step），
     // 学习值本身不会把未领活动误归 already
     let mut retry: Vec<(String, String)> = Vec::new();
-    if let Ok(campaigns) =
-        fetch_campaigns(state, agent, &minimal_auth_headers(access_token), urls)
+    if let Ok(campaigns) = fetch_campaigns(state, agent, &minimal_auth_headers(access_token), urls)
     {
         merge_learned(&mut retry, learn_daily_campaign_ids_lenient(&campaigns));
     }
@@ -1390,9 +1439,11 @@ fn run_fallback(
 ) -> (String, String, Option<f64>) {
     match fallback_with_relearn(state, agent, access_token, urls, learned, table) {
         FallbackOutcome::Success(m, r) => ("success".into(), m, r),
-        FallbackOutcome::AlreadyReplayed => {
-            ("already".into(), "每日奖励已领取（盲发回放确认）".into(), None)
-        }
+        FallbackOutcome::AlreadyReplayed => (
+            "already".into(),
+            "每日奖励已领取（盲发回放确认）".into(),
+            None,
+        ),
         FallbackOutcome::Auth(r) => ("auth".into(), "登录态失效（401）".into(), r),
         FallbackOutcome::Failed(fm, r) => match fail_ctx {
             Some((k, _)) => (k.into(), compose_fallback_failed(fail_ctx, &fm), r),
@@ -1425,7 +1476,11 @@ fn process_account(
         .map(String::from)
         .unwrap_or_else(|| {
             let uid = s_of(acct.get("uid"));
-            if uid.is_empty() { aid.clone() } else { uid.chars().take(12).collect() }
+            if uid.is_empty() {
+                aid.clone()
+            } else {
+                uid.chars().take(12).collect()
+            }
         });
     let base_ev = json!({"user_id": aid, "name": name});
     // 未满足活动资格判定（issue #223）：plan 由 userinfo 回填（free | pro | pro+ |
@@ -1537,7 +1592,12 @@ fn process_account(
                         // 复核失败（409 过期/网络异常等）：盲发兜底再试一轮，
                         // 全 miss 才维持 fail（原复核消息保留在前供排障）
                         run_fallback(
-                            state, agent, &min_token, &urls, learned, table,
+                            state,
+                            agent,
+                            &min_token,
+                            &urls,
+                            learned,
+                            table,
                             Some((k.as_str(), m.as_str())),
                         )
                     }
@@ -1598,7 +1658,11 @@ fn process_account(
                         reward = Some(reward.unwrap_or(0.0) + r);
                     }
                 }
-                campaigns_detail = if campaigns_log.is_empty() { None } else { Some(campaigns_log) };
+                campaigns_detail = if campaigns_log.is_empty() {
+                    None
+                } else {
+                    Some(campaigns_log)
+                };
                 if kind == "auth" {
                     (kind, auth_msg, reward)
                 } else {
@@ -1623,12 +1687,21 @@ fn process_account(
                 if plan_free {
                     (
                         "skip".into(),
-                        "体验版账号不参与每日 100 Credits 活动（开通试用/订阅/会员卡后可领取）".into(),
+                        "体验版账号不参与每日 100 Credits 活动（开通试用/订阅/会员卡后可领取）"
+                            .into(),
                         None,
                     )
                 } else {
                     // Failed 分支保留原空表分类 + 详情追加的完整语义说明见 run_fallback 文档
-                    run_fallback(state, agent, &min_token, &urls, learned, table, Some((k.as_str(), m.as_str())))
+                    run_fallback(
+                        state,
+                        agent,
+                        &min_token,
+                        &urls,
+                        learned,
+                        table,
+                        Some((k.as_str(), m.as_str())),
+                    )
                 }
             } else {
                 (k, m, None)
@@ -1643,8 +1716,11 @@ fn process_account(
     // 自愈必失败且误报「需重新登录」。令牌未变不重试（对齐 credits 401 自愈）
     if kind == "auth" {
         let (new, refreshed, _) = qoder_common::ensure_fresh(state, agent, &aid, i64::MAX);
-        let retry_cred =
-            if refreshed && new.access_token != creds.access_token { Some(new) } else { None };
+        let retry_cred = if refreshed && new.access_token != creds.access_token {
+            Some(new)
+        } else {
+            None
+        };
         match retry_cred {
             Some(new) => {
                 qoder_common::sync_pool_expiry(state, &aid, &new);
@@ -1685,15 +1761,20 @@ fn process_account(
                             // CLAIMED grant 候选重发幂等 claim 裁决，复核 fail/already
                             // 均盲发兜底直领（learned 优先），失败如实归 fail（不掩盖）
                             let now = chrono::Utc::now().timestamp();
-                            let reclaimed = daily_credits_claimed_grant(&campaigns, now)
-                                .map(|entry| {
+                            let reclaimed =
+                                daily_credits_claimed_grant(&campaigns, now).map(|entry| {
                                     reclaim_list_claimed_grant(
                                         state, agent, &min_token, &urls, &entry, &aid,
                                     )
                                 });
                             match reclaimed {
                                 Some((ref k, ref m, _)) if k == "fail" => run_fallback(
-                                    state, agent, &min_token, &urls, learned, table,
+                                    state,
+                                    agent,
+                                    &min_token,
+                                    &urls,
+                                    learned,
+                                    table,
                                     Some((k.as_str(), m.as_str())),
                                 ),
                                 // 审查 H-2：与首次路径同口径——already 不直接短路，
@@ -1708,9 +1789,9 @@ fn process_account(
                                     }
                                 }
                                 Some(res) => res,
-                                None => {
-                                    run_fallback(state, agent, &min_token, &urls, learned, table, None)
-                                }
+                                None => run_fallback(
+                                    state, agent, &min_token, &urls, learned, table, None,
+                                ),
                             }
                         } else {
                             // kind 空串起步（对照首次路径）：全部 claim 失败时应判 fail
@@ -1755,7 +1836,13 @@ fn process_account(
                                     prev.extend(retry_log);
                                     Some(prev)
                                 }
-                                None => if retry_log.is_empty() { None } else { Some(retry_log) },
+                                None => {
+                                    if retry_log.is_empty() {
+                                        None
+                                    } else {
+                                        Some(retry_log)
+                                    }
+                                }
                             };
                             (kind, messages.join("；"), reward)
                         }
@@ -1766,7 +1853,15 @@ fn process_account(
                         // （兜底详情追加在原消息后，保持空表前缀不变，同首次路径）
                         if m.starts_with(EMPTY_CAMPAIGNS_TAG) {
                             // 同首次路径：Failed 保留原空表分类 + 详情追加（见 run_fallback 文档）
-                            run_fallback(state, agent, &min_token, &urls, learned, table, Some((k.as_str(), m.as_str())))
+                            run_fallback(
+                                state,
+                                agent,
+                                &min_token,
+                                &urls,
+                                learned,
+                                table,
+                                Some((k.as_str(), m.as_str())),
+                            )
                         } else {
                             (k, m, None)
                         }
@@ -1858,17 +1953,17 @@ fn process_account(
     // UI 中性展示；人工「开始签到」由前端按 done.skipped_empty_campaigns 弹框提示
     // 官网。盲发兜底（issue #141）在此之前已试领，miss 才落到本分类，当日确实
     // 无任务可领，skip 语义成立（对齐 issue #223 体验版跳过口径）
-    let status_txt = if message.starts_with(EMPTY_CAMPAIGNS_TAG) || message.contains(NO_CLAIMABLE_TAG)
-    {
-        "skip"
-    } else {
-        match kind.as_str() {
-            "success" => "success",
-            "already" => "already",
-            "skip" => "skip",
-            _ => "fail",
-        }
-    };
+    let status_txt =
+        if message.starts_with(EMPTY_CAMPAIGNS_TAG) || message.contains(NO_CLAIMABLE_TAG) {
+            "skip"
+        } else {
+            match kind.as_str() {
+                "success" => "success",
+                "already" => "already",
+                "skip" => "skip",
+                _ => "fail",
+            }
+        };
     // 空活动列表诊断（脱敏：只记账号与结论，不含 token/响应原文）
     if message.starts_with(EMPTY_CAMPAIGNS_TAG) {
         fs_utils::app_log(
@@ -1884,8 +1979,16 @@ fn process_account(
             &state.data_dir,
             &format!(
                 "[qoder] 409 过期诊断 {aid}: learned={} table={}",
-                learned.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>().join(","),
-                table.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>().join(","),
+                learned
+                    .iter()
+                    .map(|(i, _)| i.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                table
+                    .iter()
+                    .map(|(i, _)| i.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
             ),
         );
     }
@@ -1926,7 +2029,10 @@ fn process_account(
         } else {
             "凭证已续期"
         };
-        ev["message"] = json!(format!("{}（{suffix}）", ev["message"].as_str().unwrap_or("")));
+        ev["message"] = json!(format!(
+            "{}（{suffix}）",
+            ev["message"].as_str().unwrap_or("")
+        ));
     }
     ev
 }
@@ -1967,7 +2073,10 @@ pub fn run_checkin_round(
     // 设备指纹惰性回填（§5.10：GUI/CLI/启动补签三路共用本漏斗，一处 ensure 全覆盖；
     // 失败不阻塞签到，仅缺注入指纹）
     if let Err(e) = super::qoder_device::ensure_pool_profiles(state) {
-        fs_utils::app_log(&state.data_dir, &format!("Qoder 设备指纹回填失败（继续签到）: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("Qoder 设备指纹回填失败（继续签到）: {e}"),
+        );
     }
     let agent = http_agent(30);
     let pool: Value = crate::store::docs::qoder_pool_load(&crate::store::db(&state.data_dir));
@@ -2157,7 +2266,10 @@ mod tests {
                         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
                 "KNOWN_DAILY_CAMPAIGNS 含非法 campaignId：{cid}"
             );
-            assert!(!cname.is_empty(), "KNOWN_DAILY_CAMPAIGNS 条目缺展示名：{cid}");
+            assert!(
+                !cname.is_empty(),
+                "KNOWN_DAILY_CAMPAIGNS 条目缺展示名：{cid}"
+            );
         }
     }
 
@@ -2218,20 +2330,41 @@ mod tests {
     fn blind_step_classification() {
         use BlindStep::*;
         // 200+CLAIMED+!replayed → 真实新领取（kind 缺失不降级：宁不判负不误杀真实 success）
-        assert!(matches!(classify_blind_step(200, Some("CLAIMED"), false, None), FreshClaim));
-        assert!(matches!(classify_blind_step(201, Some("CLAIMED"), false, None), FreshClaim));
+        assert!(matches!(
+            classify_blind_step(200, Some("CLAIMED"), false, None),
+            FreshClaim
+        ));
+        assert!(matches!(
+            classify_blind_step(201, Some("CLAIMED"), false, None),
+            FreshClaim
+        ));
         // 幂等回放
-        assert!(matches!(classify_blind_step(200, Some("CLAIMED"), true, None), Replay));
+        assert!(matches!(
+            classify_blind_step(200, Some("CLAIMED"), true, None),
+            Replay
+        ));
         // 200 但非 CLAIMED 形态（未知响应结构）→ Failed（不再宽容吞掉）
-        assert!(matches!(classify_blind_step(200, None, false, None), Failed(200)));
+        assert!(matches!(
+            classify_blind_step(200, None, false, None),
+            Failed(200)
+        ));
         assert!(matches!(
             classify_blind_step(200, Some("PENDING"), false, None),
             Failed(200)
         ));
         // 4xx/5xx/网络 status=0 → Failed
-        assert!(matches!(classify_blind_step(400, None, false, None), Failed(400)));
-        assert!(matches!(classify_blind_step(500, None, false, None), Failed(500)));
-        assert!(matches!(classify_blind_step(0, None, false, None), Failed(0)));
+        assert!(matches!(
+            classify_blind_step(400, None, false, None),
+            Failed(400)
+        ));
+        assert!(matches!(
+            classify_blind_step(500, None, false, None),
+            Failed(500)
+        ));
+        assert!(matches!(
+            classify_blind_step(0, None, false, None),
+            Failed(0)
+        ));
         // 401 → Auth
         assert!(matches!(classify_blind_step(401, None, false, None), Auth));
 
@@ -2261,8 +2394,14 @@ mod tests {
             Replay
         ));
         // ⑤ kind 缺失 → 不降级（宁不判负不误杀真实 success）
-        assert!(matches!(classify_blind_step(200, Some("CLAIMED"), false, None), FreshClaim));
-        assert!(matches!(classify_blind_step(200, Some("CLAIMED"), true, None), Replay));
+        assert!(matches!(
+            classify_blind_step(200, Some("CLAIMED"), false, None),
+            FreshClaim
+        ));
+        assert!(matches!(
+            classify_blind_step(200, Some("CLAIMED"), true, None),
+            Replay
+        ));
         // ⑥ 401 Auth 优先，不受 kind 遮蔽
         assert!(matches!(
             classify_blind_step(401, Some("CLAIMED"), false, Some("BOGO")),
@@ -2280,7 +2419,10 @@ mod tests {
         assert!(msg.contains("风控拦截"), "{msg}");
         assert!(msg.contains("BLOCKED"), "{msg}");
         assert!(msg.contains("客户端"), "{msg}");
-        assert!(!msg.contains("grantId"), "BLOCKED 形态不得倾倒原始 JSON：{msg}");
+        assert!(
+            !msg.contains("grantId"),
+            "BLOCKED 形态不得倾倒原始 JSON：{msg}"
+        );
         // 503 风控依赖不可用
         let msg = describe_blind_failure(
             503,
@@ -2318,7 +2460,12 @@ mod tests {
         let h = minimal_auth_headers("tok");
         let keys: Vec<String> = h.iter().map(|(k, _)| k.to_ascii_lowercase()).collect();
         assert_eq!(keys.len(), 4, "最小头应恰为鉴权四件套：{keys:?}");
-        for k in ["authorization", "cosy-clienttype", "user-agent", "content-type"] {
+        for k in [
+            "authorization",
+            "cosy-clienttype",
+            "user-agent",
+            "content-type",
+        ] {
             assert!(keys.iter().any(|x| x == k), "最小头缺 {k}：{keys:?}");
         }
         for k in [
@@ -2395,7 +2542,10 @@ mod tests {
         let mut learned = vec![("id-a".to_string(), "先到".to_string())];
         merge_learned(
             &mut learned,
-            vec![("id-a".to_string(), "后到".to_string()), ("id-b".to_string(), "新".to_string())],
+            vec![
+                ("id-a".to_string(), "后到".to_string()),
+                ("id-b".to_string(), "新".to_string()),
+            ],
         );
         assert_eq!(learned.len(), 2);
         assert_eq!(learned[0], ("id-a".to_string(), "先到".to_string()));
@@ -2407,10 +2557,11 @@ mod tests {
     #[test]
     fn parse_conf_campaigns_shapes() {
         // 裸数组
-        let out = parse_conf_campaigns(
-            r#"[{"id":"abc-123","name":"每日领 100 Credits"}]"#,
+        let out = parse_conf_campaigns(r#"[{"id":"abc-123","name":"每日领 100 Credits"}]"#);
+        assert_eq!(
+            out,
+            vec![("abc-123".to_string(), "每日领 100 Credits".to_string())]
         );
-        assert_eq!(out, vec![("abc-123".to_string(), "每日领 100 Credits".to_string())]);
         // 对象包裹 + campaignId 键 + name 缺失回退 id 前 8 位
         let out = parse_conf_campaigns(
             r#"{"campaigns":[{"campaignId":"01a130ea-7c31-71b3-a22b-cbe019571350"}]}"#,
@@ -2418,9 +2569,7 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].1, "01a130ea");
         // 非法 id（路径白名单外字符）与缺 id 条目跳过；合法条目保留
-        let out = parse_conf_campaigns(
-            r#"[{"id":"../evil?"},{"id":"ok-1"},{"name":"no-id"}]"#,
-        );
+        let out = parse_conf_campaigns(r#"[{"id":"../evil?"},{"id":"ok-1"},{"name":"no-id"}]"#);
         assert_eq!(out, vec![("ok-1".to_string(), "ok-1".to_string())]);
         // 超长 id 拒绝
         let long = "a".repeat(129);
@@ -2545,7 +2694,10 @@ mod tests {
         fresh.auth = true;
         let merged = stale_only().merge(fresh);
         assert!(merged.auth);
-        assert!(matches!(merged.aggregate(), FallbackOutcome::Success(_, Some(100.0))));
+        assert!(matches!(
+            merged.aggregate(),
+            FallbackOutcome::Success(_, Some(100.0))
+        ));
         // stale 轮 + 再 stale 轮 → Failed（两轮 stale 文案拼接，触发调度器重试）
         let merged = stale_only().merge(stale_only());
         assert!(matches!(
@@ -2561,7 +2713,14 @@ mod tests {
         let fresh = vec!["每日领 100 Credits（盲发直领）".to_string()];
         // 新鲜成功 + stale → Success（id 错不掩码真实到账）
         assert!(matches!(
-            aggregate_fallback(true, false, &fresh, &[], &["stale".to_string()], Some(100.0)),
+            aggregate_fallback(
+                true,
+                false,
+                &fresh,
+                &[],
+                &["stale".to_string()],
+                Some(100.0)
+            ),
             FallbackOutcome::Success(_, Some(100.0))
         ));
         // 回放 + stale → AlreadyReplayed（服务端确认已领）
@@ -2647,9 +2806,8 @@ mod tests {
     /// MachineCode/MachineType/Hostname 无真值时用占位——服务端若校验配对即拒绝，
     /// 拒绝本身也是证据）
     fn probe_full_client_headers(base: &[(String, String)]) -> Vec<(String, String)> {
-        let has = |h: &[(String, String)], k: &str| {
-            h.iter().any(|(a, _)| a.eq_ignore_ascii_case(k))
-        };
+        let has =
+            |h: &[(String, String)], k: &str| h.iter().any(|(a, _)| a.eq_ignore_ascii_case(k));
         let mut h = base.to_vec();
         for (k, v) in [
             ("Cosy-Version", "0.4.3"),
@@ -2709,7 +2867,11 @@ mod tests {
             .unwrap_or_default();
         assert!(!accounts.is_empty(), "Qoder 账号池为空");
         for a in &accounts {
-            let acct_id = a.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
+            let acct_id = a
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
             let (creds, _r, note) = qoder_common::ensure_fresh(&state, &agent, &acct_id, 24);
             println!("===== acct {acct_id} ensure_fresh={note}");
             if creds.access_token.is_empty() {
@@ -2724,8 +2886,11 @@ mod tests {
                 !creds.machine_token.is_empty(),
             );
             // A 组：工具现状头（build_auth_headers 原样）
-            let (st, body, raw) =
-                qoder_common::get_json(&agent, &urls.campaigns, &qoder_common::build_auth_headers(&creds));
+            let (st, body, raw) = qoder_common::get_json(
+                &agent,
+                &urls.campaigns,
+                &qoder_common::build_auth_headers(&creds),
+            );
             print_campaigns_view("A 工具现状头", st, body.as_ref(), &raw);
             // B 组：补齐客户端形态头
             let full = probe_full_client_headers(&qoder_common::build_auth_headers(&creds));
@@ -2745,9 +2910,10 @@ mod tests {
                 post_empty(&agent, &c_url, &qoder_common::build_auth_headers(&creds));
             println!(
                 "[C 盲发claim {cid}] HTTP {st3} body={}",
-                body3.as_ref().map(|b| b.to_string()).unwrap_or_else(|| {
-                    raw3.chars().take(300).collect()
-                })
+                body3
+                    .as_ref()
+                    .map(|b| b.to_string())
+                    .unwrap_or_else(|| { raw3.chars().take(300).collect() })
             );
             // D 组（issue #114 探针口径）：最小头盲发 claim 对照——上游风控按请求
             // 头形态拦截 claim（2026-10-16 实证：完整头 503 RISK_DEPENDENCY_
@@ -2758,9 +2924,10 @@ mod tests {
                 post_empty(&agent, &c_url, &minimal_auth_headers(&creds.access_token));
             println!(
                 "[D 最小头claim {cid}] HTTP {st4} body={}",
-                body4.as_ref().map(|b| b.to_string()).unwrap_or_else(|| {
-                    raw4.chars().take(300).collect()
-                })
+                body4
+                    .as_ref()
+                    .map(|b| b.to_string())
+                    .unwrap_or_else(|| { raw4.chars().take(300).collect() })
             );
         }
     }

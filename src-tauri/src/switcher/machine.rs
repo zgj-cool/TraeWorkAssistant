@@ -116,17 +116,24 @@ pub fn reset_device_ids_only(sess: &Session, sink: &dyn ProgressSink) -> Result<
             ),
         }
     } else {
-        sink.step("device", StepStatus::Skip, "[1/6] machineid 文件不存在，跳过");
+        sink.step(
+            "device",
+            StepStatus::Skip,
+            "[1/6] machineid 文件不存在，跳过",
+        );
     }
 
     // 2 & 3. storage.json — telemetry.machineId / sqmId + aha.device.device_id
     // 注意：storage.json 在 User\globalStorage\ 下，且使用点号键名（非嵌套对象）
     let storage_file = dir.join("User").join("globalStorage").join("storage.json");
     if storage_file.exists() {
-        match edit_storage_device_ids(&storage_file, &new_machine_id, &new_sqm_id, &new_device_id)
-        {
+        match edit_storage_device_ids(&storage_file, &new_machine_id, &new_sqm_id, &new_device_id) {
             Ok(true) => {
-                sink.step("device", StepStatus::Ok, "[2-3/6] storage.json 设备标识已重置");
+                sink.step(
+                    "device",
+                    StepStatus::Ok,
+                    "[2-3/6] storage.json 设备标识已重置",
+                );
                 reset_count += 1;
             }
             Ok(false) => sink.step("device", StepStatus::Skip, "[2-3/6] storage.json 无需修改"),
@@ -137,7 +144,11 @@ pub fn reset_device_ids_only(sess: &Session, sink: &dyn ProgressSink) -> Result<
             ),
         }
     } else {
-        sink.step("device", StepStatus::Skip, "[2-3/6] storage.json 不存在，跳过");
+        sink.step(
+            "device",
+            StepStatus::Skip,
+            "[2-3/6] storage.json 不存在，跳过",
+        );
     }
 
     // 4. aha/TinyStorage device_id — 清除。递归遍历目录下全部文件，
@@ -160,7 +171,11 @@ pub fn reset_device_ids_only(sess: &Session, sink: &dyn ProgressSink) -> Result<
             ),
         }
     } else {
-        sink.step("device", StepStatus::Skip, "[4/6] aha/TinyStorage 目录不存在，跳过");
+        sink.step(
+            "device",
+            StepStatus::Skip,
+            "[4/6] aha/TinyStorage 目录不存在，跳过",
+        );
     }
 
     // 5. 注册表 MachineGuid（需管理员；写 newSqmId GUID，PS 同款）
@@ -177,7 +192,9 @@ pub fn reset_device_ids_only(sess: &Session, sink: &dyn ProgressSink) -> Result<
         Err(e) => sink.step(
             "device",
             StepStatus::Skip,
-            &format!("[5/6] 注册表 MachineGuid 重置失败，已跳过（如为拒绝访问请以管理员身份运行）: {e}"),
+            &format!(
+                "[5/6] 注册表 MachineGuid 重置失败，已跳过（如为拒绝访问请以管理员身份运行）: {e}"
+            ),
         ),
     }
 
@@ -194,16 +211,32 @@ pub fn reset_device_ids_only(sess: &Session, sink: &dyn ProgressSink) -> Result<
             }
         }
         if ok {
-            sink.step("device", StepStatus::Ok, "[6/6] trae-webview 追踪数据已清除");
+            sink.step(
+                "device",
+                StepStatus::Ok,
+                "[6/6] trae-webview 追踪数据已清除",
+            );
             reset_count += 1;
         } else {
-            sink.step("device", StepStatus::Skip, "[6/6] trae-webview 清除失败: 部分目录删除失败");
+            sink.step(
+                "device",
+                StepStatus::Skip,
+                "[6/6] trae-webview 清除失败: 部分目录删除失败",
+            );
         }
     } else {
-        sink.step("device", StepStatus::Skip, "[6/6] trae-webview 目录不存在，跳过");
+        sink.step(
+            "device",
+            StepStatus::Skip,
+            "[6/6] trae-webview 目录不存在，跳过",
+        );
     }
 
-    let status = if reset_count >= 4 { StepStatus::Ok } else { StepStatus::Info };
+    let status = if reset_count >= 4 {
+        StepStatus::Ok
+    } else {
+        StepStatus::Info
+    };
     sink.step(
         "device",
         status,
@@ -259,8 +292,8 @@ fn edit_storage_device_ids(
     device: &str,
 ) -> Result<bool, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let mut v: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-        .map_err(|e| e.to_string())?;
+    let mut v: serde_json::Value =
+        serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
     let Some(obj) = v.as_object_mut() else {
         return Err("storage.json 非对象".to_string());
     };
@@ -307,7 +340,10 @@ pub fn apply_qoder_fingerprint(data_dir: &Path, machine_id: &str) -> Result<usiz
     }
 
     // ② storage.json（User\globalStorage\ 下；文件不存在 = 首次使用，跳过）
-    let storage_file = data_dir.join("User").join("globalStorage").join("storage.json");
+    let storage_file = data_dir
+        .join("User")
+        .join("globalStorage")
+        .join("storage.json");
     if storage_file.exists() {
         match edit_qoder_storage_ids(&storage_file, machine_id) {
             Ok(true) => ok += 1,
@@ -318,7 +354,10 @@ pub fn apply_qoder_fingerprint(data_dir: &Path, machine_id: &str) -> Result<usiz
 
     // ③ state.vscdb serviceMachineId（upsert；文件不存在 = 首装未启动过，跳过）
     match super::vscdb::upsert_text_key(
-        &data_dir.join("User").join("globalStorage").join("state.vscdb"),
+        &data_dir
+            .join("User")
+            .join("globalStorage")
+            .join("state.vscdb"),
         "storage.serviceMachineId",
         machine_id,
     ) {
@@ -337,15 +376,22 @@ pub fn apply_qoder_fingerprint(data_dir: &Path, machine_id: &str) -> Result<usiz
 /// storage.json Qoder 设备键覆写：点号键名整体替换（仅已存在键）。返回 false = 无键可改。
 fn edit_qoder_storage_ids(path: &Path, machine_id: &str) -> Result<bool, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let mut v: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-        .map_err(|e| e.to_string())?;
+    let mut v: serde_json::Value =
+        serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
     let Some(obj) = v.as_object_mut() else {
         return Err("storage.json 非对象".to_string());
     };
     let mut changed = false;
-    for k in ["telemetry.machineId", "telemetry.sqmId", "telemetry.devDeviceId"] {
+    for k in [
+        "telemetry.machineId",
+        "telemetry.sqmId",
+        "telemetry.devDeviceId",
+    ] {
         if obj.contains_key(k) {
-            obj.insert(k.to_string(), serde_json::Value::String(machine_id.to_string()));
+            obj.insert(
+                k.to_string(),
+                serde_json::Value::String(machine_id.to_string()),
+            );
             changed = true;
         }
     }
@@ -384,7 +430,8 @@ mod tests {
         .unwrap();
         let changed = edit_storage_device_ids(&p, "m32", "g1", "d15").unwrap();
         assert!(changed);
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["telemetry.machineId"], "m32");
         assert_eq!(v["telemetry.sqmId"], "g1");
         assert_eq!(v["aha.device.device_id"], "d15");

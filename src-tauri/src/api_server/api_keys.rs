@@ -27,7 +27,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-
 /// vault 命名空间与记录键（审查 P3-6）：整表存单条加密记录
 const VAULT_NS: &str = "api_keys";
 const VAULT_KEY: &str = "registry";
@@ -136,7 +135,10 @@ impl ResolvedKey {
     /// 非「不限」——D5 风险表的运行时语义）
     pub fn is_mixed_whitelist(&self) -> bool {
         self.org_constrained
-            || self.allowed_accounts.iter().any(|u| split_pool_tagged(u).0.is_some())
+            || self
+                .allowed_accounts
+                .iter()
+                .any(|u| split_pool_tagged(u).0.is_some())
     }
 
     /// 该 Key 的 F-35 约束（allowed_accounts 白名单 + dedicated）是否作用于指定池。
@@ -170,7 +172,10 @@ impl ResolvedKey {
     pub fn pool_constraints(&self, pool: &str) -> Option<PoolConstraint> {
         use std::collections::HashSet;
         // 组/标签维度已配置时不得提前返回 None（空展开 = 该池排除，非「不限」）
-        if self.allowed_accounts.is_empty() && self.dedicated_account.is_empty() && !self.org_constrained {
+        if self.allowed_accounts.is_empty()
+            && self.dedicated_account.is_empty()
+            && !self.org_constrained
+        {
             return None;
         }
         // 专一模式生效的专一账号（空 → allowed 首个），解析归属池与裸 uid
@@ -203,13 +208,20 @@ impl ResolvedKey {
                 Some((dpool, duid)) if dpool == pool => {
                     let mut allowed = scoped;
                     allowed.insert(duid.clone());
-                    Some(PoolConstraint { allowed: Some(allowed), dedicated: Some(duid) })
+                    Some(PoolConstraint {
+                        allowed: Some(allowed),
+                        dedicated: Some(duid),
+                    })
                 }
                 // 专一锁池：非归属池整体排除（预检判不健康 → 走归属池）
-                Some(_) => {
-                    Some(PoolConstraint { allowed: Some(HashSet::new()), dedicated: None })
-                }
-                None => Some(PoolConstraint { allowed: Some(scoped), dedicated: None }),
+                Some(_) => Some(PoolConstraint {
+                    allowed: Some(HashSet::new()),
+                    dedicated: None,
+                }),
+                None => Some(PoolConstraint {
+                    allowed: Some(scoped),
+                    dedicated: None,
+                }),
             }
         } else if self.constrains_pool(pool) {
             // 旧语义：constrains_pool 已判定本池受约束；白名单可空（issue #30
@@ -217,7 +229,10 @@ impl ResolvedKey {
             // 与重构前 wb_route/trae_pool_constraints 的独立提取行为一致）
             let allowed = (!self.allowed_accounts.is_empty())
                 .then(|| self.allowed_accounts.iter().cloned().collect());
-            Some(PoolConstraint { allowed, dedicated: dedicated.map(|(_, u)| u) })
+            Some(PoolConstraint {
+                allowed,
+                dedicated: dedicated.map(|(_, u)| u),
+            })
         } else {
             None
         }
@@ -311,7 +326,10 @@ pub struct ApiKeysFile {
 
 impl Default for ApiKeysFile {
     fn default() -> Self {
-        Self { keys: Vec::new(), auth_disabled: false }
+        Self {
+            keys: Vec::new(),
+            auth_disabled: false,
+        }
     }
 }
 
@@ -450,8 +468,9 @@ pub fn key_snapshot_for(data_dir: &Path, key_id: &str) -> Option<(String, Resolv
 /// 进程级状态锁 + 内存权威副本（批次 E）：api_keys 的「读-改-写」（verify 记账 +
 /// save + flush）全部在同一把锁内完成，保证并发请求计数原子，且替代原
 /// 「每请求 load 全表 + 整表替换事务落盘」的写放大（P1-2 / 批次 E）。
-static KEYS_STATE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, KeysEntry>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static KEYS_STATE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, KeysEntry>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// 单个 data_dir 的缓存条目：内存权威副本 + 待落盘脏标记
 struct KeysEntry {
@@ -509,10 +528,11 @@ fn entry_or_load<'a>(
     reg: &'a mut std::collections::HashMap<std::path::PathBuf, KeysEntry>,
     data_dir: &'a Path,
 ) -> &'a mut KeysEntry {
-    reg.entry(data_dir.to_path_buf()).or_insert_with(|| KeysEntry {
-        file: registry_load(data_dir),
-        dirty: false,
-    })
+    reg.entry(data_dir.to_path_buf())
+        .or_insert_with(|| KeysEntry {
+            file: registry_load(data_dir),
+            dirty: false,
+        })
 }
 
 /// 读（缓存优先；命令层展示与 constraints_for 均走此处，不再每调用一次 SQLite 读）
@@ -622,7 +642,10 @@ pub fn flush_dirty(data_dir: &Path) -> bool {
                 if let Some(e) = reg.get_mut(&data_dir.to_path_buf()) {
                     e.dirty = true;
                 }
-                eprintln!("[api_keys] flush 入 vault 失败（已恢复脏标记待重试）: {}", data_dir.display());
+                eprintln!(
+                    "[api_keys] flush 入 vault 失败（已恢复脏标记待重试）: {}",
+                    data_dir.display()
+                );
             }
             ok
         }
@@ -653,7 +676,9 @@ mod tests {
         let vaulted = vault_file(&dir);
         assert_eq!(vaulted.keys[0].key, "ck-legacy");
         assert_eq!(
-            crate::store::docs::api_keys_load(&crate::store::db(&dir)).keys.len(),
+            crate::store::docs::api_keys_load(&crate::store::db(&dir))
+                .keys
+                .len(),
             1,
             "遗留库保留兜底，防 vault 异常丢 Key"
         );
@@ -697,7 +722,9 @@ mod tests {
             keys: vec![entry("k1", "ck-a", true, 0)],
             auth_disabled: false,
         };
-        assert!(matches!(f.verify_and_consume("ck-a", "2026-09-09"), KeyCheck::Ok(r) if r.id == "k1"));
+        assert!(
+            matches!(f.verify_and_consume("ck-a", "2026-09-09"), KeyCheck::Ok(r) if r.id == "k1")
+        );
         assert_eq!(f.keys[0].used_today, 1);
         assert_eq!(f.keys[0].used_date, "2026-09-09");
         assert_eq!(f.keys[0].daily_stats.len(), 1);
@@ -710,8 +737,14 @@ mod tests {
             keys: vec![entry("k1", "ck-a", false, 0), entry("k2", "ck-b", true, 0)],
             auth_disabled: false,
         };
-        assert!(matches!(f.verify_and_consume("ck-a", "d"), KeyCheck::Invalid));
-        assert!(matches!(f.verify_and_consume("ck-c", "d"), KeyCheck::Invalid));
+        assert!(matches!(
+            f.verify_and_consume("ck-a", "d"),
+            KeyCheck::Invalid
+        ));
+        assert!(matches!(
+            f.verify_and_consume("ck-c", "d"),
+            KeyCheck::Invalid
+        ));
     }
 
     #[test]
@@ -720,14 +753,23 @@ mod tests {
             keys: vec![entry("k1", "ck-a", true, 2)],
             auth_disabled: false,
         };
-        assert!(matches!(f.verify_and_consume("ck-a", "d1"), KeyCheck::Ok(_)));
-        assert!(matches!(f.verify_and_consume("ck-a", "d1"), KeyCheck::Ok(_)));
+        assert!(matches!(
+            f.verify_and_consume("ck-a", "d1"),
+            KeyCheck::Ok(_)
+        ));
+        assert!(matches!(
+            f.verify_and_consume("ck-a", "d1"),
+            KeyCheck::Ok(_)
+        ));
         assert!(matches!(
             f.verify_and_consume("ck-a", "d1"),
             KeyCheck::QuotaExceeded { limit: 2 }
         ));
         // 跨天重置
-        assert!(matches!(f.verify_and_consume("ck-a", "d2"), KeyCheck::Ok(_)));
+        assert!(matches!(
+            f.verify_and_consume("ck-a", "d2"),
+            KeyCheck::Ok(_)
+        ));
         assert_eq!(f.keys[0].used_today, 1);
         // 按日统计：两天各一项
         assert_eq!(f.keys[0].daily_stats.len(), 2);
@@ -1044,7 +1086,10 @@ mod tests {
         let c = rk.pool_constraints("buddy").expect("buddy 应被约束");
         assert!(c.allowed.is_some_and(|a| a.contains("b1") && a.len() == 1));
         assert!(c.dedicated.is_none());
-        assert!(rk.pool_constraints("trae").is_none(), "旧 Key 白名单不得波及 trae");
+        assert!(
+            rk.pool_constraints("trae").is_none(),
+            "旧 Key 白名单不得波及 trae"
+        );
     }
 
     #[test]
@@ -1069,7 +1114,11 @@ mod tests {
         let rk = constraints_of(&e);
         let c = rk.pool_constraints("buddy").expect("buddy 应被约束");
         assert!(c.allowed.is_some_and(|a| a.contains("b1")));
-        assert_eq!(c.dedicated.as_deref(), Some("b1"), "专一空 dedicated 回退 allowed 首个");
+        assert_eq!(
+            c.dedicated.as_deref(),
+            Some("b1"),
+            "专一空 dedicated 回退 allowed 首个"
+        );
         assert!(rk.pool_constraints("trae").is_none());
     }
 
@@ -1086,7 +1135,9 @@ mod tests {
         assert!(ct.dedicated.is_none());
 
         let cb = rk.pool_constraints("buddy").expect("buddy 应被约束");
-        assert!(cb.allowed.is_some_and(|a| a.contains("b1") && a.contains("b2") && a.len() == 2));
+        assert!(cb
+            .allowed
+            .is_some_and(|a| a.contains("b1") && a.contains("b2") && a.len() == 2));
         assert!(cb.dedicated.is_none());
     }
 
@@ -1099,7 +1150,10 @@ mod tests {
         let ct = rk.pool_constraints("trae").expect("trae 应被约束");
         assert!(ct.allowed.is_some_and(|a| a.contains("t1")));
         let cb = rk.pool_constraints("buddy").expect("buddy 应返回空集排除");
-        assert!(cb.allowed.is_some_and(|a| a.is_empty()), "零条目池应为空集（排除），而非不限");
+        assert!(
+            cb.allowed.is_some_and(|a| a.is_empty()),
+            "零条目池应为空集（排除），而非不限"
+        );
 
         // 对称：只勾 buddy
         e.allowed_accounts = vec!["buddy:b1".into()];
@@ -1133,7 +1187,9 @@ mod tests {
         let ct = rk.pool_constraints("trae").expect("归属池应被约束");
         assert!(ct.allowed.is_some_and(|a| a.contains("t1")));
         assert_eq!(ct.dedicated.as_deref(), Some("t1"), "dedicated 应去前缀");
-        let cb = rk.pool_constraints("buddy").expect("非归属池应返回空集排除");
+        let cb = rk
+            .pool_constraints("buddy")
+            .expect("非归属池应返回空集排除");
         assert!(cb.allowed.is_some_and(|a| a.is_empty()));
         assert!(cb.dedicated.is_none());
 
@@ -1143,7 +1199,9 @@ mod tests {
         let ct = rk.pool_constraints("trae").expect("归属池应被约束");
         assert!(ct.allowed.is_some_and(|a| a.contains("t1")));
         assert_eq!(ct.dedicated.as_deref(), Some("t1"));
-        let cb = rk.pool_constraints("buddy").expect("非归属池应返回空集排除");
+        let cb = rk
+            .pool_constraints("buddy")
+            .expect("非归属池应返回空集排除");
         assert!(cb.allowed.is_some_and(|a| a.is_empty()));
     }
 
@@ -1157,9 +1215,16 @@ mod tests {
         e.dedicated_account = "trae:t9".into();
         let rk = constraints_of(&e);
         let ct = rk.pool_constraints("trae").expect("归属池应被约束");
-        assert!(ct.allowed.is_some_and(|a| a.contains("t9") && !a.contains("b1")));
+        assert!(ct
+            .allowed
+            .is_some_and(|a| a.contains("t9") && !a.contains("b1")));
         assert_eq!(ct.dedicated.as_deref(), Some("t9"));
-        let cb = rk.pool_constraints("buddy").expect("非归属池应返回空集排除");
-        assert!(cb.allowed.is_some_and(|a| a.is_empty()), "专一锁池：勾选集 b1 也不得放行");
+        let cb = rk
+            .pool_constraints("buddy")
+            .expect("非归属池应返回空集排除");
+        assert!(
+            cb.allowed.is_some_and(|a| a.is_empty()),
+            "专一锁池：勾选集 b1 也不得放行"
+        );
     }
 }

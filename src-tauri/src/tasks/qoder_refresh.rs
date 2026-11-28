@@ -25,7 +25,8 @@ pub fn run_task(state: &AppState) -> Result<Value, String> {
     //（服务端一次性轮换下后到者误标 needs_relogin）。抢锁失败幂等跳过；
     // 失败原因落日志与返回值——锁创建失败（机制不可用）≠ 他方占用，混报会掩盖根因
     //（2026-10-04 锁名多段路径 err=3 曾致每分钟空转 skip 54+ 分钟）
-    let (_cross, lock_fail) = qoder_common::CrossProcLock::try_acquire(&state.data_dir, "refresh", 3_000);
+    let (_cross, lock_fail) =
+        qoder_common::CrossProcLock::try_acquire(&state.data_dir, "refresh", 3_000);
     let Some(_cross) = _cross else {
         let reason = lock_fail.as_ref().map(|f| f.describe()).unwrap_or_default();
         crate::fs_utils::app_log(
@@ -34,7 +35,9 @@ pub fn run_task(state: &AppState) -> Result<Value, String> {
         );
         // skipped 文案与日志同源（P3 审查修复）：写死「另一进程正在刷新」会在
         // 锁创建失败时误导 CLI/--task-run 输出与日志矛盾
-        return Ok(json!({ "ok": true, "skipped": format!("{reason}，本轮幂等跳过"), "skipped_busy": true }));
+        return Ok(
+            json!({ "ok": true, "skipped": format!("{reason}，本轮幂等跳过"), "skipped_busy": true }),
+        );
     };
     let pool: Value = crate::store::docs::qoder_pool_load(&crate::store::db(&state.data_dir));
     let accounts: Vec<Value> = pool

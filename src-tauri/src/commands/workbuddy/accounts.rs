@@ -12,7 +12,7 @@ use super::cli::{load_cli_rotate_state, save_cli_rotate_state};
 use super::common::{
     account_id_of, as_str, as_ts_seconds, auth_file_path_of, extract_access_token_with_hint,
     is_running, load_pool, save_pool, snapshot_json_path, upsert_token_store, wb_data_dir,
-    wb_renew_locks, WorkBuddyAccount, WbPool,
+    wb_renew_locks, WbPool, WorkBuddyAccount,
 };
 
 // ── 数据结构 ────────────────────────────────────────────────────────────────
@@ -122,13 +122,21 @@ pub fn workbuddy_env_check(state: State<AppState>) -> WorkBuddyEnvCheck {
         auth_file_path: auth_path.display().to_string(),
         auth_file_exists: auth_path.exists(),
         data_dir_exists: wb_data_dir().exists(),
-        snapshot_uid: if has_snap { snap_field(&snap, "uid", &["uid", "accountId"]) } else { None },
+        snapshot_uid: if has_snap {
+            snap_field(&snap, "uid", &["uid", "accountId"])
+        } else {
+            None
+        },
         snapshot_nickname: if has_snap {
             snap_field(&snap, "nickname", &["nickname", "displayName", "name"])
         } else {
             None
         },
-        snapshot_edition: if has_snap { as_str(fs_utils::dig(&snap, &["editionType", "edition"])) } else { None },
+        snapshot_edition: if has_snap {
+            as_str(fs_utils::dig(&snap, &["editionType", "edition"]))
+        } else {
+            None
+        },
     }
 }
 
@@ -153,7 +161,9 @@ pub fn workbuddy_open_auth_dir(state: State<AppState>) -> Result<(), String> {
 // ── 账号池（F-04）──────────────────────────────────────────────────────────
 
 #[tauri::command]
-pub fn workbuddy_accounts_list(state: State<AppState>) -> Result<Vec<WorkBuddyAccountView>, String> {
+pub fn workbuddy_accounts_list(
+    state: State<AppState>,
+) -> Result<Vec<WorkBuddyAccountView>, String> {
     accounts_list_inner(&state)
 }
 
@@ -166,10 +176,9 @@ fn cb_slot_missing_login(slot_dir: &std::path::Path) -> bool {
     if !db.is_file() {
         return false;
     }
-    let Ok(conn) = rusqlite::Connection::open_with_flags(
-        &db,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ) else {
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
         return false;
     };
     let has: i64 = conn
@@ -211,7 +220,11 @@ fn accounts_list_inner(state: &AppState) -> Result<Vec<WorkBuddyAccountView>, St
     // 在线判定：auth 文件 uid 与账号一致（客户端当前生效登录）
     let auth_uid = {
         let raw = fs_utils::read_json::<serde_json::Value>(&auth_file_path_of(state));
-        if raw.is_object() { as_str(fs_utils::dig(&raw, &["uid"])) } else { None }
+        if raw.is_object() {
+            as_str(fs_utils::dig(&raw, &["uid"]))
+        } else {
+            None
+        }
     };
     // live 登录信号优先（仅客户端运行时）：WorkBuddy 切换后不再回写共享 auth 文件
     //（本机实测 auth mtime 停在 10/23，而 skeleton 快照随每次登录/切换重写），
@@ -240,30 +253,33 @@ fn accounts_list_inner(state: &AppState) -> Result<Vec<WorkBuddyAccountView>, St
     // auth 文件 uid（恢复后的登录态由它承载；快照此时是上次会话残留）。
     let cb_live_id = codebuddy_live_uid()
         .and_then(|uid| {
-            pool.accounts.iter().find(|a| a.uid == uid).map(|a| a.id.clone())
+            pool.accounts
+                .iter()
+                .find(|a| a.uid == uid)
+                .map(|a| a.id.clone())
         })
         .or(cur_cb.clone());
     let store: serde_json::Value = crate::tasks::wb_common::load_token_store(state);
-    let store_tokens = store.get("tokens").cloned().unwrap_or(serde_json::Value::Null);
+    let store_tokens = store
+        .get("tokens")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
     let tag_map = crate::store::docs::account_tags_map(&crate::store::db(&state.data_dir));
 
     let views = pool
         .accounts
         .iter()
         .map(|a| {
-            let has_cred = store_tokens.get(&a.id).is_some()
-                || auth_uid.as_deref() == Some(a.uid.as_str());
-            let has_snapshot = snap_path.join(&a.id).is_dir()
-                || snap_path.join(format!("{}.bak", a.id)).is_dir();
+            let has_cred =
+                store_tokens.get(&a.id).is_some() || auth_uid.as_deref() == Some(a.uid.as_str());
+            let has_snapshot =
+                snap_path.join(&a.id).is_dir() || snap_path.join(format!("{}.bak", a.id)).is_dir();
             let has_snapshot_cb = snap_cb_path.join(&a.id).is_dir()
                 || snap_cb_path.join(format!("{}.bak", a.id)).is_dir();
             let meta = |dir: &std::path::Path, id: &str| {
                 let (s, f, t) = crate::switcher::authfile::read_slot_snapshot_meta(dir, id);
                 if s.is_none() && f.is_none() && t.is_none() {
-                    crate::switcher::authfile::read_slot_snapshot_meta(
-                        dir,
-                        &format!("{id}.bak"),
-                    )
+                    crate::switcher::authfile::read_slot_snapshot_meta(dir, &format!("{id}.bak"))
                 } else {
                     (s, f, t)
                 }
@@ -347,7 +363,9 @@ pub fn workbuddy_account_save(
             acct.proxy_url = None;
         } else {
             if !(p.starts_with("http://") || p.starts_with("https://")) {
-                return Err("代理地址需以 http:// 或 https:// 开头（如 http://127.0.0.1:7890）".to_string());
+                return Err(
+                    "代理地址需以 http:// 或 https:// 开头（如 http://127.0.0.1:7890）".to_string(),
+                );
             }
             acct.proxy_url = Some(p);
         }
@@ -356,7 +374,11 @@ pub fn workbuddy_account_save(
 }
 
 #[tauri::command]
-pub fn workbuddy_account_remove(state: State<AppState>, user_id: String, delete_snapshot: Option<bool>) -> Result<(), String> {
+pub fn workbuddy_account_remove(
+    state: State<AppState>,
+    user_id: String,
+    delete_snapshot: Option<bool>,
+) -> Result<(), String> {
     // 审查 P1：id 将作为 profiles_workbuddy/<id> 目录名参与 remove_dir_all，
     // 先过字符集白名单，杜绝 `..`/绝对路径注入导致的目录逃逸删除
     fs_utils::ensure_uid_safe(&user_id)?;
@@ -371,8 +393,14 @@ pub fn workbuddy_account_remove(state: State<AppState>, user_id: String, delete_
     save_pool(&state, &pool)?;
     // 共享标签绑定清理（审查修复，同 Qoder/Trae 删除路径；成员变化同时影响
     // org 展开索引——账号 group_id 与 account_tags 双维度）
-    if let Err(e) = crate::store::docs::account_tags_remove_account(&crate::store::db(&state.data_dir), &user_id) {
-        fs_utils::app_log(&state.data_dir, &format!("workbuddy 账号 {user_id} 标签绑定清理失败: {e}"));
+    if let Err(e) = crate::store::docs::account_tags_remove_account(
+        &crate::store::db(&state.data_dir),
+        &user_id,
+    ) {
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("workbuddy 账号 {user_id} 标签绑定清理失败: {e}"),
+        );
     }
     crate::api_server::org_index::invalidate(&state.data_dir);
     // P3-L：回收该账号的每账号刷新锁表项（对齐 qoder account_remove；
@@ -381,11 +409,19 @@ pub fn workbuddy_account_remove(state: State<AppState>, user_id: String, delete_
     if delete_snapshot.unwrap_or(false) {
         // F2-2：双端快照槽对称清理——只清 WorkBuddy 会留下 CodeBuddy 孤儿槽，
         // 且账号列表徽标虽随池删除消失，孤儿目录持续占用磁盘。
-        let slot = state.data_dir.join("data").join("profiles_workbuddy").join(&user_id);
+        let slot = state
+            .data_dir
+            .join("data")
+            .join("profiles_workbuddy")
+            .join(&user_id);
         if slot.is_dir() {
             let _ = std::fs::remove_dir_all(&slot);
         }
-        let slot_cb = state.data_dir.join("data").join("profiles_codebuddy").join(&user_id);
+        let slot_cb = state
+            .data_dir
+            .join("data")
+            .join("profiles_codebuddy")
+            .join(&user_id);
         if slot_cb.is_dir() {
             let _ = std::fs::remove_dir_all(&slot_cb);
         }
@@ -419,7 +455,9 @@ fn log_atrest_if_imperfect(state: &AppState, atrest: &crate::workbuddy_atrest::D
 
 /// 扫描本机 auth 文件（F-04 导入预览；不写盘）
 #[tauri::command(async)]
-pub fn workbuddy_scan_auth_file(state: State<AppState>) -> Result<Option<WorkBuddyScanResult>, String> {
+pub fn workbuddy_scan_auth_file(
+    state: State<AppState>,
+) -> Result<Option<WorkBuddyScanResult>, String> {
     let path = auth_file_path_of(&state);
     if !path.exists() {
         return Ok(None);
@@ -443,14 +481,22 @@ pub fn workbuddy_scan_auth_file(state: State<AppState>) -> Result<Option<WorkBud
     Ok(Some(WorkBuddyScanResult {
         id,
         uid,
-        nickname: as_str(fs_utils::dig(&raw, &["nickname", "displayName", "name"])).unwrap_or_default(),
+        nickname: as_str(fs_utils::dig(&raw, &["nickname", "displayName", "name"]))
+            .unwrap_or_default(),
         edition_type: as_str(fs_utils::dig(&raw, &["editionType", "edition"])).unwrap_or_default(),
         has_access_token: true,
-        has_refresh_token: as_str(fs_utils::dig(&raw, &["refreshToken", "refresh_token"])).is_some(),
+        has_refresh_token: as_str(fs_utils::dig(&raw, &["refreshToken", "refresh_token"]))
+            .is_some(),
         // expires 键对齐 creds_of 超集：as_ts_seconds 自动识别毫秒级（>1e12 折算秒）
         access_token_expires_at: as_ts_seconds(fs_utils::dig(
             &raw,
-            &["expiresAtMs", "expires_at_ms", "expiresAt", "expires_in_ms", "accessTokenExpiresAtMs"],
+            &[
+                "expiresAtMs",
+                "expires_at_ms",
+                "expiresAt",
+                "expires_in_ms",
+                "accessTokenExpiresAtMs",
+            ],
         )),
         exists,
         already_in_pool,
@@ -460,7 +506,11 @@ pub fn workbuddy_scan_auth_file(state: State<AppState>) -> Result<Option<WorkBud
 /// 池内账号幂等匹配（账号身份以 uid 为准）：uid 非空时按 uid 匹配，或按 id（token 派生）兜底匹配，
 /// 保证「同 uid 换 token」与「同 token（auth 文件缺 uid / uid 漂移）」都不会产生重复条目。
 /// pub(super)：OAuth 自动入池（oauth.rs）复用同一匹配语义，避免同 uid 重复入池。
-pub(super) fn find_uid_or_id<'a>(pool: &'a mut WbPool, uid: &str, id: &str) -> Option<&'a mut WorkBuddyAccount> {
+pub(super) fn find_uid_or_id<'a>(
+    pool: &'a mut WbPool,
+    uid: &str,
+    id: &str,
+) -> Option<&'a mut WorkBuddyAccount> {
     pool.accounts
         .iter_mut()
         .find(|a| (!uid.is_empty() && a.uid == uid) || (!id.is_empty() && a.id == id))
@@ -473,7 +523,11 @@ pub(super) fn find_uid_or_id<'a>(pool: &'a mut WbPool, uid: &str, id: &str) -> O
 fn read_current_account_marker(dir: &std::path::Path) -> Option<String> {
     let s = std::fs::read_to_string(dir.join("current_account.txt")).ok()?;
     let t = s.trim().trim_start_matches('\u{feff}').trim().to_string();
-    if t.is_empty() { None } else { Some(t) }
+    if t.is_empty() {
+        None
+    } else {
+        Some(t)
+    }
 }
 
 /// F-74：读指定端的当前账号标记（桥按端写入的 `profiles_<app>/current_account.txt`）。
@@ -505,7 +559,10 @@ pub fn pool_account_id_by_auth_uid(state: &AppState) -> Option<String> {
         return None;
     }
     let pool = load_pool(state);
-    pool.accounts.iter().find(|a| a.uid == uid).map(|a| a.id.clone())
+    pool.accounts
+        .iter()
+        .find(|a| a.uid == uid)
+        .map(|a| a.id.clone())
 }
 
 /// 池内按真实账号 uid（auth/genie 体系 uuid）反查账号 id（wb-<hash>）。
@@ -621,7 +678,10 @@ pub(crate) fn is_intl_credential(domain: Option<&str>, access_token: Option<&str
 /// auth 文件导入入池（F-04）：写账号池 + 工具侧凭证副本（掩码入池、凭证不外泄）。
 /// 按 uid 幂等：重复导入（同 token 或同账号换 token）原位更新并保留原 id，不产生重复条目。
 #[tauri::command(async)]
-pub fn workbuddy_account_import_auth(state: State<AppState>, name: Option<String>) -> Result<WorkBuddyAccountView, String> {
+pub fn workbuddy_account_import_auth(
+    state: State<AppState>,
+    name: Option<String>,
+) -> Result<WorkBuddyAccountView, String> {
     let path = auth_file_path_of(&state);
     if !path.exists() {
         return Err("未找到 auth 文件，请先在 WorkBuddy 客户端登录".into());
@@ -636,7 +696,9 @@ pub fn workbuddy_account_import_auth(state: State<AppState>, name: Option<String
     // 国际账号统一走 BuddyAi 页导入（buddy-ai 独立池），防混居复发（迁移仅一次性兜底）
     let auth_domain = as_str(fs_utils::dig(&raw, &["domain"]));
     if is_intl_credential(auth_domain.as_deref(), Some(&access)) {
-        return Err("该凭证属国际版账号（workbuddy.ai），请走 BuddyAi 页导入（buddy-ai 独立池）".into());
+        return Err(
+            "该凭证属国际版账号（workbuddy.ai），请走 BuddyAi 页导入（buddy-ai 独立池）".into(),
+        );
     }
     let refresh = as_str(fs_utils::dig(&raw, &["refreshToken", "refresh_token"]));
     let id = account_id_of(&access);
@@ -656,13 +718,23 @@ pub fn workbuddy_account_import_auth(state: State<AppState>, name: Option<String
                 id,
                 uid: uid.clone(),
                 nickname,
-                edition_type: as_str(fs_utils::dig(&raw, &["editionType", "edition"])).unwrap_or_default(),
+                edition_type: as_str(fs_utils::dig(&raw, &["editionType", "edition"]))
+                    .unwrap_or_default(),
                 // expires 键对齐 creds_of 超集（与 scan 同口径）
                 access_token_expires_at: as_ts_seconds(fs_utils::dig(
                     &raw,
-                    &["expiresAtMs", "expires_at_ms", "expiresAt", "expires_in_ms", "accessTokenExpiresAtMs"],
+                    &[
+                        "expiresAtMs",
+                        "expires_at_ms",
+                        "expiresAt",
+                        "expires_in_ms",
+                        "accessTokenExpiresAtMs",
+                    ],
                 )),
-                refresh_token_expires_at: as_ts_seconds(fs_utils::dig(&raw, &["refreshExpiresAt", "refresh_expires_at"])),
+                refresh_token_expires_at: as_ts_seconds(fs_utils::dig(
+                    &raw,
+                    &["refreshExpiresAt", "refresh_expires_at"],
+                )),
             },
         );
         save_pool(&state, &pool)?;
@@ -709,9 +781,7 @@ pub fn workbuddy_refresh_token(
     // 每账号续期互斥（审查 P1）：并发触发同一账号续期时后到者直接拒绝，
     // 避免双请求交错回写 token store / 账号池造成凭证覆盖竞态
     let acct_lock = {
-        let mut table = wb_renew_locks()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut table = wb_renew_locks().lock().unwrap_or_else(|e| e.into_inner());
         table
             .entry(user_id.clone())
             .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
@@ -737,7 +807,8 @@ pub fn workbuddy_refresh_token(
     if !force.unwrap_or(false)
         && lazy_renew_skippable(acct.access_token_expires_at, chrono::Utc::now().timestamp())
     {
-        let remaining = acct.access_token_expires_at.unwrap_or_default() - chrono::Utc::now().timestamp();
+        let remaining =
+            acct.access_token_expires_at.unwrap_or_default() - chrono::Utc::now().timestamp();
         return Err(format!(
             "凭证剩余有效期 {:.1} 小时，暂无需续期（如需立即续期请使用手动续期）",
             remaining as f64 / 3600.0
@@ -751,11 +822,22 @@ pub fn workbuddy_refresh_token(
     // 同新/均无到期时优先工具侧 store 副本（保持原有语义）。
     // auth 文件仅在 uid 与本账号匹配时采信，防止把客户端当前登录的其他账号 token 串号。
     let store: serde_json::Value = crate::tasks::wb_common::load_token_store(&state);
-    let rec = store.get("tokens").and_then(|t| t.get(&acct.id)).cloned().unwrap_or_default();
+    let rec = store
+        .get("tokens")
+        .and_then(|t| t.get(&acct.id))
+        .cloned()
+        .unwrap_or_default();
     let store_cand = (
         as_str(fs_utils::dig(&rec, &["refresh_token"])),
-        as_ts_seconds(fs_utils::dig(&rec, &["refresh_expires_at_ms", "refreshExpiresAt", "refresh_expires_at"]))
-            .or_else(|| as_ts_seconds(fs_utils::dig(&rec, &["expires_at_ms"]))),
+        as_ts_seconds(fs_utils::dig(
+            &rec,
+            &[
+                "refresh_expires_at_ms",
+                "refreshExpiresAt",
+                "refresh_expires_at",
+            ],
+        ))
+        .or_else(|| as_ts_seconds(fs_utils::dig(&rec, &["expires_at_ms"]))),
     );
     let mut auth_raw = fs_utils::read_json::<serde_json::Value>(&auth_file_path_of(&state));
     // issue #198：新格式 auth 文件 refreshToken 为 $wbEncrypted 包裹——续期是用户
@@ -768,29 +850,33 @@ pub fn workbuddy_refresh_token(
         if fuid.as_deref() == Some(acct.uid.as_str()) && !acct.uid.is_empty() {
             (
                 as_str(fs_utils::dig(&auth_raw, &["refreshToken", "refresh_token"])),
-                as_ts_seconds(fs_utils::dig(&auth_raw, &["refreshExpiresAt", "refresh_expires_at"]))
-                    .or_else(|| as_ts_seconds(fs_utils::dig(&auth_raw, &["expiresAtMs", "expiresAt"]))),
+                as_ts_seconds(fs_utils::dig(
+                    &auth_raw,
+                    &["refreshExpiresAt", "refresh_expires_at"],
+                ))
+                .or_else(|| as_ts_seconds(fs_utils::dig(&auth_raw, &["expiresAtMs", "expiresAt"]))),
             )
         } else {
             (None, None)
         }
     };
-    let pick_newer = |a: &(Option<String>, Option<i64>), b: &(Option<String>, Option<i64>)| -> Option<String> {
-        let a_tok = a.0.as_deref().filter(|t| !t.is_empty());
-        let b_tok = b.0.as_deref().filter(|t| !t.is_empty());
-        match (a_tok, b_tok) {
-            (Some(x), Some(y)) => {
-                if b.1.unwrap_or(0) > a.1.unwrap_or(0) {
-                    Some(y.to_string())
-                } else {
-                    Some(x.to_string())
+    let pick_newer =
+        |a: &(Option<String>, Option<i64>), b: &(Option<String>, Option<i64>)| -> Option<String> {
+            let a_tok = a.0.as_deref().filter(|t| !t.is_empty());
+            let b_tok = b.0.as_deref().filter(|t| !t.is_empty());
+            match (a_tok, b_tok) {
+                (Some(x), Some(y)) => {
+                    if b.1.unwrap_or(0) > a.1.unwrap_or(0) {
+                        Some(y.to_string())
+                    } else {
+                        Some(x.to_string())
+                    }
                 }
+                (Some(x), None) => Some(x.to_string()),
+                (None, Some(y)) => Some(y.to_string()),
+                (None, None) => None,
             }
-            (Some(x), None) => Some(x.to_string()),
-            (None, Some(y)) => Some(y.to_string()),
-            (None, None) => None,
-        }
-    };
+        };
     let refresh = pick_newer(&store_cand, &auth_cand).ok_or_else(|| {
         // issue #198 口径拉齐：auth 源 refreshToken 仍为 $wbEncrypted 包裹（解密失败）
         // 且 store 副本亦无值时，报「需重新登录」会误导——重登录后 auth 文件仍是加密
@@ -839,11 +925,12 @@ pub fn workbuddy_refresh_token(
         }
         Err(e) => return Err(format!("刷新请求失败: {e}")),
     };
-    let new_access = as_str(fs_utils::dig(&body, &["accessToken"])).ok_or("刷新响应中无 accessToken")?;
+    let new_access =
+        as_str(fs_utils::dig(&body, &["accessToken"])).ok_or("刷新响应中无 accessToken")?;
     let new_refresh = as_str(fs_utils::dig(&body, &["refreshToken"]));
     // 审查修复（第五/六轮收敛）：expires_in_secs 过滤 0/负值/数字串漂移，非法回 None
-    let expires_in: Option<i64> =
-        fs_utils::dig(&body, &["expiresIn"]).and_then(|v| crate::tasks::wb_common::expires_in_secs(&v));
+    let expires_in: Option<i64> = fs_utils::dig(&body, &["expiresIn"])
+        .and_then(|v| crate::tasks::wb_common::expires_in_secs(&v));
     let refresh_expires_in: Option<i64> = fs_utils::dig(&body, &["refreshExpiresIn"])
         .and_then(|v| crate::tasks::wb_common::expires_in_secs(&v));
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -860,7 +947,12 @@ pub fn workbuddy_refresh_token(
     // 审查修复（M19）：上游未回发新 refreshToken（缺失/空串）时保留本次刷新成功
     // 所用的旧 rt——upsert_token_store 是「非 null 才覆盖」的合并语义，空串非 null
     // 会穿透覆盖 store 旧 rt，导致下轮刷新拿已作废的空串必然失败（被迫重登）
-    if new_refresh.as_deref().map(str::trim).unwrap_or("").is_empty() {
+    if new_refresh
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
         creds["refresh_token"] = serde_json::json!(refresh);
     }
     upsert_token_store(&state, &acct.id, &creds)?;
@@ -880,7 +972,10 @@ pub fn workbuddy_refresh_token(
             save_pool(&state, &pool)?;
         }
     }
-    fs_utils::app_log(&state.data_dir, &format!("WorkBuddy 凭证续期成功: {}", acct.id));
+    fs_utils::app_log(
+        &state.data_dir,
+        &format!("WorkBuddy 凭证续期成功: {}", acct.id),
+    );
     Ok("凭证已续期".into())
 }
 
@@ -900,7 +995,9 @@ fn lazy_renew_skippable(access_token_expires_at: Option<i64>, now_ts: i64) -> bo
 /// 汇总 WB 上游账号：账号池启用账号 + token store 凭证 → WbSyncAccount。
 /// 区域判定（§5.2）：domain 含 `.workbuddy.ai` → Global（chat 全走 www.workbuddy.ai）。
 /// 仅纳入有工具侧凭证副本的账号（auth 文件为只读态，不在此兜底）。
-pub(crate) fn wb_upstream_accounts(state: &AppState) -> Vec<crate::api_server::pool::WbSyncAccount> {
+pub(crate) fn wb_upstream_accounts(
+    state: &AppState,
+) -> Vec<crate::api_server::pool::WbSyncAccount> {
     let pool = load_pool(state);
     let store: serde_json::Value = crate::tasks::wb_common::load_token_store(state);
     let tokens = store
@@ -916,10 +1013,15 @@ pub(crate) fn wb_upstream_accounts(state: &AppState) -> Vec<crate::api_server::p
             continue;
         }
         let domain = as_str(fs_utils::dig(&rec, &["domain"])).unwrap_or_default();
-        let eid = as_str(fs_utils::dig(&rec, &["enterprise_id", "enterpriseId"])).unwrap_or_default();
+        let eid =
+            as_str(fs_utils::dig(&rec, &["enterprise_id", "enterpriseId"])).unwrap_or_default();
         out.push(crate::api_server::pool::WbSyncAccount {
             uid: a.id.clone(),
-            name: if a.nickname.is_empty() { a.id.clone() } else { a.nickname.clone() },
+            name: if a.nickname.is_empty() {
+                a.id.clone()
+            } else {
+                a.nickname.clone()
+            },
             token,
             domain: domain.clone(),
             enterprise_id: eid,
@@ -945,7 +1047,10 @@ pub(crate) fn wb_upstream_accounts(state: &AppState) -> Vec<crate::api_server::p
 /// 导出账号池（F-46 扩展）：元数据必含；include_credentials=true 时附工具侧凭证副本
 ///（迁移场景用；导出文件等同密码，由调用方提示）。与 Trae accounts_export_raw 同语义。
 #[tauri::command(async)]
-pub fn workbuddy_accounts_export(state: State<AppState>, include_credentials: Option<bool>) -> Result<serde_json::Value, String> {
+pub fn workbuddy_accounts_export(
+    state: State<AppState>,
+    include_credentials: Option<bool>,
+) -> Result<serde_json::Value, String> {
     let pool = load_pool(&state);
     let include_cred = include_credentials.unwrap_or(false);
     let store: serde_json::Value = if include_cred {
@@ -953,7 +1058,10 @@ pub fn workbuddy_accounts_export(state: State<AppState>, include_credentials: Op
     } else {
         serde_json::json!({})
     };
-    let tokens = store.get("tokens").cloned().unwrap_or(serde_json::Value::Null);
+    let tokens = store
+        .get("tokens")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
     let tag_map = crate::store::docs::account_tags_map(&crate::store::db(&state.data_dir));
     let accounts: Vec<serde_json::Value> = pool
         .accounts
@@ -973,7 +1081,10 @@ pub fn workbuddy_accounts_export(state: State<AppState>, include_credentials: Op
                 "tags": tag_map.get(&a.id).cloned().unwrap_or_default(),
             });
             if include_cred {
-                v["credential"] = tokens.get(&a.id).cloned().unwrap_or(serde_json::Value::Null);
+                v["credential"] = tokens
+                    .get(&a.id)
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
             }
             v
         })
@@ -1022,8 +1133,7 @@ pub fn workbuddy_accounts_import(
             .group_defs_lock
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let tag_defs =
-            crate::store::docs::tags_load(&crate::store::db(&state.data_dir));
+        let tag_defs = crate::store::docs::tags_load(&crate::store::db(&state.data_dir));
         let valid_group_ids: std::collections::HashSet<String> =
             crate::store::docs::group_defs_load(&crate::store::db(&state.data_dir))
                 .into_iter()
@@ -1037,7 +1147,11 @@ pub fn workbuddy_accounts_import(
     // 循环内 upsert_token_store 带 ?，某条失败整次导入中断且无明细，账号半成品
     let mut cred_writes: Vec<(String, serde_json::Value)> = Vec::new();
     for a in accounts {
-        let id = a.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let id = a
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if id.is_empty() {
             rejected.push(serde_json::json!({ "id": id, "reason": "缺少 id" }));
             continue;
@@ -1049,14 +1163,20 @@ pub fn workbuddy_accounts_import(
         }
         // id 规则校验（审查 P1）：须与池内生成规则一致——wb-<sha256 前 12 位十六进制小写>
         let hex = id.strip_prefix("wb-").unwrap_or("");
-        let id_valid = hex.len() == 12 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let id_valid =
+            hex.len() == 12 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         if !id_valid {
-            rejected.push(serde_json::json!({ "id": id, "reason": "id 不符合 wb-<12位十六进制小写> 规则" }));
+            rejected.push(
+                serde_json::json!({ "id": id, "reason": "id 不符合 wb-<12位十六进制小写> 规则" }),
+            );
             continue;
         }
         // §4.7 兼容窗口：凭证 rec 的 domain 含 .workbuddy.ai = 国际账号，拒绝入 CN 池
         // （迁移仅一次性兜底，导入侧拦截防混居复发；国际账号统一走 BuddyAi 页导入）
-        let cred_domain = a.get("credential").and_then(|c| c.get("domain")).and_then(|v| v.as_str());
+        let cred_domain = a
+            .get("credential")
+            .and_then(|c| c.get("domain"))
+            .and_then(|v| v.as_str());
         if is_intl_credential(cred_domain, None) {
             rejected.push(serde_json::json!({
                 "id": id,
@@ -1067,16 +1187,28 @@ pub fn workbuddy_accounts_import(
         // 按 uid 幂等（uid 优先，id 兜底，同 find_uid_or_id）：命中 → 原位更新并保留原 id
         // （换 token / 异机 id 的同账号不再产生重复条目，快照与分组引用不悬空）。
         // group_id/note/phone_masked 属本地/用户可编辑数据，更新时不覆盖，仅新增时采用。
-        let entry_uid = a.get("uid").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let entry_uid = a
+            .get("uid")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         if let Some(x) = find_uid_or_id(&mut pool, &entry_uid, &id) {
             if !entry_uid.is_empty() {
                 x.uid = entry_uid;
             }
-            let nickname = a.get("nickname").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let nickname = a
+                .get("nickname")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
             if !nickname.is_empty() {
                 x.nickname = nickname;
             }
-            let edition = a.get("edition_type").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let edition = a
+                .get("edition_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
             if !edition.is_empty() {
                 x.edition_type = edition;
             }
@@ -1088,7 +1220,13 @@ pub fn workbuddy_accounts_import(
             }
             x.auth_saved_at = Some(chrono::Utc::now().timestamp());
             updated += 1;
-            crate::commands::tags::collect_import_tags(a, &x.id, &tag_defs, &mut tag_bindings, &mut tags_ignored);
+            crate::commands::tags::collect_import_tags(
+                a,
+                &x.id,
+                &tag_defs,
+                &mut tag_bindings,
+                &mut tags_ignored,
+            );
             // 凭证副本收集（导出时含凭证才有效）：写回保留的原 id 名下，与池条目对齐
             if let Some(cred) = a.get("credential").filter(|c| c.is_object()) {
                 cred_writes.push((x.id.clone(), cred.clone()));
@@ -1096,7 +1234,11 @@ pub fn workbuddy_accounts_import(
             continue;
         }
         // 新增条目 group_id 指向不存在分组 → 回落「未分组」（空串）
-        let entry_gid = a.get("group_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let entry_gid = a
+            .get("group_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         let entry_gid = if entry_gid.is_empty() || valid_group_ids.contains(&entry_gid) {
             entry_gid
         } else {
@@ -1105,18 +1247,40 @@ pub fn workbuddy_accounts_import(
         pool.accounts.push(WorkBuddyAccount {
             id: id.clone(),
             uid: entry_uid,
-            nickname: a.get("nickname").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-            phone_masked: a.get("phone_masked").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-            edition_type: a.get("edition_type").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            nickname: a
+                .get("nickname")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            phone_masked: a
+                .get("phone_masked")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            edition_type: a
+                .get("edition_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
             access_token_expires_at: a.get("access_token_expires_at").and_then(|v| v.as_i64()),
             refresh_token_expires_at: a.get("refresh_token_expires_at").and_then(|v| v.as_i64()),
             group_id: entry_gid,
-            note: a.get("note").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            note: a
+                .get("note")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
             auth_saved_at: Some(chrono::Utc::now().timestamp()),
             ..Default::default()
         });
         added += 1;
-        crate::commands::tags::collect_import_tags(a, &id, &tag_defs, &mut tag_bindings, &mut tags_ignored);
+        crate::commands::tags::collect_import_tags(
+            a,
+            &id,
+            &tag_defs,
+            &mut tag_bindings,
+            &mut tags_ignored,
+        );
         // 凭证副本收集（导出时含凭证才有效）
         if let Some(cred) = a.get("credential").filter(|c| c.is_object()) {
             cred_writes.push((id.clone(), cred.clone()));
@@ -1164,14 +1328,16 @@ pub fn workbuddy_accounts_import(
     drop(_guard);
     crate::commands::api_server::reload_pools_if_running(&state, runtime.inner());
     // skipped 保留为旧版前端兼容字段：旧语义「同 id 跳过」已改为按 uid 原位合并（updated）
-    Ok(serde_json::json!({ "added": added, "updated": updated, "skipped": 0, "with_credentials": with_cred, "rejected": rejected, "tags_restored": tags_restored, "tags_ignored": tags_ignored }))
+    Ok(
+        serde_json::json!({ "added": added, "updated": updated, "skipped": 0, "with_credentials": with_cred, "rejected": rejected, "tags_restored": tags_restored, "tags_ignored": tags_ignored }),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         as_str, as_ts_seconds, extract_access_token_with_hint, is_intl_credential,
-        lazy_renew_skippable, merge_auth_entry, AuthMerge, WorkBuddyAccount, WbPool,
+        lazy_renew_skippable, merge_auth_entry, AuthMerge, WbPool, WorkBuddyAccount,
     };
     // auth_key_names / extract_access_token 仅测试直用（非测试代码已改经
     // extract_access_token_with_hint 间接引用）
@@ -1231,11 +1397,12 @@ mod tests {
         // 内容身份一致但缺令牌（登出态残留）→ 仍判异常
         std::fs::remove_file(&db).unwrap();
         let conn2 = rusqlite::Connection::open(&db).unwrap();
-        conn2.execute(
-            "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)",
-            [],
-        )
-        .unwrap();
+        conn2
+            .execute(
+                "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)",
+                [],
+            )
+            .unwrap();
         drop(conn2);
         assert!(
             super::cb_slot_invalid(&dir, "slot-1", acct_uid),
@@ -1322,10 +1489,16 @@ mod tests {
         assert!(is_intl_credential(Some("www.workbuddy.ai"), None));
         assert!(is_intl_credential(Some("ap-sg.workbuddy.ai"), None));
         // JWT iss 兜底（auth 文件无 domain 场景）
-        assert!(is_intl_credential(None, Some(&jwt_with_iss("https://sso.workbuddy.ai/realms/wb"))));
+        assert!(is_intl_credential(
+            None,
+            Some(&jwt_with_iss("https://sso.workbuddy.ai/realms/wb"))
+        ));
         // CN 形态放行（fail-open：不误伤国内导入）
         assert!(!is_intl_credential(Some("copilot.tencent.com"), None));
-        assert!(!is_intl_credential(None, Some(&jwt_with_iss("https://copilot.tencent.com"))));
+        assert!(!is_intl_credential(
+            None,
+            Some(&jwt_with_iss("https://copilot.tencent.com"))
+        ));
         assert!(!is_intl_credential(None, Some("not-a-jwt")));
         assert!(!is_intl_credential(None, None));
     }
@@ -1333,7 +1506,9 @@ mod tests {
     /// 重复导入同 token：池大小不变、id 不变、字段以新值覆盖
     #[test]
     fn merge_same_token_keeps_pool_size_and_id() {
-        let mut pool = WbPool { accounts: vec![entry("wb-aaaaaaaaaaaa", "u1", "old")] };
+        let mut pool = WbPool {
+            accounts: vec![entry("wb-aaaaaaaaaaaa", "u1", "old")],
+        };
         let target_id = merge_auth_entry(&mut pool, auth_merge("wb-aaaaaaaaaaaa", "u1", Some(123)));
         assert_eq!(pool.accounts.len(), 1);
         assert_eq!(target_id, "wb-aaaaaaaaaaaa");
@@ -1347,7 +1522,9 @@ mod tests {
     /// 同 uid 不同 token（客户端换发 token）：池大小不变、凭证（过期时间）更新、id 保持旧值
     #[test]
     fn merge_same_uid_new_token_updates_and_keeps_old_id() {
-        let mut pool = WbPool { accounts: vec![entry("wb-oldoldoldold", "u1", "old")] };
+        let mut pool = WbPool {
+            accounts: vec![entry("wb-oldoldoldold", "u1", "old")],
+        };
         let target_id = merge_auth_entry(&mut pool, auth_merge("wb-newnewnewnew", "u1", Some(456)));
         assert_eq!(pool.accounts.len(), 1);
         assert_eq!(pool.accounts[0].id, "wb-oldoldoldold"); // 保留旧 id：快照/分组引用不悬空
@@ -1359,7 +1536,9 @@ mod tests {
     /// 新 uid（新账号）：新增条目，沿用传入 id
     #[test]
     fn merge_new_uid_appends_entry() {
-        let mut pool = WbPool { accounts: vec![entry("wb-aaaaaaaaaaaa", "u1", "a")] };
+        let mut pool = WbPool {
+            accounts: vec![entry("wb-aaaaaaaaaaaa", "u1", "a")],
+        };
         let target_id = merge_auth_entry(&mut pool, auth_merge("wb-bbbbbbbbbbbb", "u2", None));
         assert_eq!(pool.accounts.len(), 2);
         assert_eq!(target_id, "wb-bbbbbbbbbbbb");
@@ -1372,8 +1551,11 @@ mod tests {
     /// 且 uid 以 auth 文件新值修正
     #[test]
     fn merge_same_id_drifted_uid_does_not_duplicate() {
-        let mut pool = WbPool { accounts: vec![entry("wb-cccccccccccc", "u-old", "old")] };
-        let target_id = merge_auth_entry(&mut pool, auth_merge("wb-cccccccccccc", "u-new", Some(789)));
+        let mut pool = WbPool {
+            accounts: vec![entry("wb-cccccccccccc", "u-old", "old")],
+        };
+        let target_id =
+            merge_auth_entry(&mut pool, auth_merge("wb-cccccccccccc", "u-new", Some(789)));
         assert_eq!(pool.accounts.len(), 1);
         assert_eq!(target_id, "wb-cccccccccccc");
         assert_eq!(pool.accounts[0].uid, "u-new");
@@ -1382,7 +1564,9 @@ mod tests {
     /// auth 文件缺 uid（uid 为空）：按 id 匹配原位更新，且不以空 uid 回填覆盖旧 uid
     #[test]
     fn merge_empty_uid_falls_back_to_id_and_keeps_old_uid() {
-        let mut pool = WbPool { accounts: vec![entry("wb-dddddddddddd", "u1", "old")] };
+        let mut pool = WbPool {
+            accounts: vec![entry("wb-dddddddddddd", "u1", "old")],
+        };
         let target_id = merge_auth_entry(&mut pool, auth_merge("wb-dddddddddddd", "", None));
         assert_eq!(pool.accounts.len(), 1);
         assert_eq!(target_id, "wb-dddddddddddd");
@@ -1449,7 +1633,10 @@ mod tests {
     /// 诊断键名：非对象 / 空对象兜底
     #[test]
     fn auth_key_names_non_object_and_empty() {
-        assert_eq!(auth_key_names(&serde_json::json!("str")), "（非 JSON 对象）");
+        assert_eq!(
+            auth_key_names(&serde_json::json!("str")),
+            "（非 JSON 对象）"
+        );
         assert_eq!(auth_key_names(&serde_json::json!([1])), "（非 JSON 对象）");
         assert_eq!(auth_key_names(&serde_json::json!({})), "（对象无键）");
     }
@@ -1479,7 +1666,10 @@ mod tests {
         let err = extract_access_token(&raw).unwrap_err();
         assert!(err.contains("null"), "错误应标注值类型: {err}");
         assert!(err.contains("登录"), "null 应提示登录而非结构变更: {err}");
-        assert!(!err.contains("结构可能已变更"), "null 不应误报结构变更: {err}");
+        assert!(
+            !err.contains("结构可能已变更"),
+            "null 不应误报结构变更: {err}"
+        );
     }
 
     /// 键存在但值为空字符串：报「为空（可能未登录）」
@@ -1529,7 +1719,10 @@ mod tests {
         let kid = {
             use sha2::{Digest, Sha256};
             let h = Sha256::digest(&key);
-            h[..8].iter().map(|b| format!("{b:02x}")).collect::<String>()
+            h[..8]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         };
         let mut raw = serde_json::json!({
             "uid": "cf1473ce-a60e-4f7c-a9aa-b4e19480d90e",
@@ -1572,19 +1765,27 @@ mod tests {
             "auth": { "token": "t", "accessTokenExpiresAtMs": 1_700_000_000_000i64 }
         });
         assert_eq!(
-            as_str(fs_utils::dig(&raw, &["accessToken", "access_token", "token"])),
+            as_str(fs_utils::dig(
+                &raw,
+                &["accessToken", "access_token", "token"]
+            )),
             Some("t".into())
         );
         assert_eq!(
             as_ts_seconds(fs_utils::dig(
                 &raw,
-                &["expiresAtMs", "expires_at_ms", "expiresAt", "expires_in_ms", "accessTokenExpiresAtMs"]
+                &[
+                    "expiresAtMs",
+                    "expires_at_ms",
+                    "expiresAt",
+                    "expires_in_ms",
+                    "accessTokenExpiresAtMs"
+                ]
             )),
             Some(1_700_000_000)
         );
     }
 }
-
 
 /// 人工清除「需重登」标记（2026-10-30）：标记由「签到/续期时 refresh 被拒」写入，
 /// 之后该账号的切换按钮会被硬禁用。现实中存在两种误判场景——标记已过期（用户已在

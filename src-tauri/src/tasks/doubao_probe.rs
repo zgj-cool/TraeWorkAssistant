@@ -49,7 +49,9 @@ struct LogSink {
 
 impl LogSink {
     fn new(data_dir: &std::path::Path) -> Self {
-        LogSink { data_dir: data_dir.to_path_buf() }
+        LogSink {
+            data_dir: data_dir.to_path_buf(),
+        }
     }
 }
 
@@ -64,8 +66,10 @@ impl ProgressSink for LogSink {
 
 /// 读取 vault probe 的 captured_at（新旧判据；键不存在/损坏返回 None）
 fn probe_captured_at(data_dir: &std::path::Path, key: &str) -> Option<String> {
-    crate::vault::ns_get(data_dir, "doubao", key)
-        .and_then(|v| v.get("captured_at").and_then(|t| t.as_str().map(str::to_string)))
+    crate::vault::ns_get(data_dir, "doubao", key).and_then(|v| {
+        v.get("captured_at")
+            .and_then(|t| t.as_str().map(str::to_string))
+    })
 }
 
 /// 保活前该账号是否已有新鲜 probe（**仅看本账号自己的键**）：
@@ -102,10 +106,15 @@ fn keepalive_one(
     let sink = LogSink::new(&state.data_dir);
     fs_utils::app_log(
         &state.data_dir,
-        &format!("[probe-keepalive] 以账号打开豆包抓取参数: uid={uid} name={name} 代理端口={proxy_port}"),
+        &format!(
+            "[probe-keepalive] 以账号打开豆包抓取参数: uid={uid} name={name} 代理端口={proxy_port}"
+        ),
     );
     run_action(args, &sink).map_err(|e| {
-        fs_utils::app_log(&state.data_dir, &format!("[probe-keepalive] Switch 失败 uid={uid}: {e}"));
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("[probe-keepalive] Switch 失败 uid={uid}: {e}"),
+        );
         e
     })?;
 
@@ -194,13 +203,15 @@ pub(crate) fn ensure_fresh_probes(
             return Err("代理未运行且无法自动启动（CLI 任务模式）".to_string());
         };
         let port = state.settings().proxy_port;
-        fs_utils::app_log(&state.data_dir, &format!("[probe-keepalive] 代理未运行，自动启动: port={port}"));
-        crate::commands::proxy::start_proxy_blocking(app, state, port)
-            .map_err(|e| {
-                let msg = format!("[probe-keepalive] 代理自动启动失败: {e}");
-                fs_utils::app_log(&state.data_dir, &msg);
-                e
-            })?;
+        fs_utils::app_log(
+            &state.data_dir,
+            &format!("[probe-keepalive] 代理未运行，自动启动: port={port}"),
+        );
+        crate::commands::proxy::start_proxy_blocking(app, state, port).map_err(|e| {
+            let msg = format!("[probe-keepalive] 代理自动启动失败: {e}");
+            fs_utils::app_log(&state.data_dir, &msg);
+            e
+        })?;
         true
     };
 
@@ -228,7 +239,9 @@ pub(crate) fn ensure_fresh_probes(
             ),
         );
         if captured == 0 {
-            return Err("所有账号均未抓到新 probe（客户端未发出 campaign 请求或上游拒绝）".to_string());
+            return Err(
+                "所有账号均未抓到新 probe（客户端未发出 campaign 请求或上游拒绝）".to_string(),
+            );
         }
         Ok(())
     })();
@@ -236,7 +249,10 @@ pub(crate) fn ensure_fresh_probes(
     if started_here {
         match app {
             Some(app) => {
-                fs_utils::app_log(&state.data_dir, "[probe-keepalive] 停止本轮自启代理并还原系统代理");
+                fs_utils::app_log(
+                    &state.data_dir,
+                    "[probe-keepalive] 停止本轮自启代理并还原系统代理",
+                );
                 if let Err(e) = crate::commands::proxy::stop_proxy_blocking(state, Some(app)) {
                     fs_utils::app_log(
                         &state.data_dir,

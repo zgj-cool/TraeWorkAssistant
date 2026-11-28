@@ -3,18 +3,18 @@ pub mod api_logger;
 pub mod auth;
 pub mod config_cache;
 pub mod context_window;
+pub mod cross_pool;
 pub mod custom_lb;
 pub mod custom_models;
 pub mod custom_route;
-pub mod cross_pool;
 pub mod dispatch;
 pub mod efforts;
 pub mod gateway_settings;
 pub mod model_alias;
 pub mod models_sync;
 pub mod org_index;
-pub mod pool;
 pub mod payload;
+pub mod pool;
 pub mod qoder_route;
 pub mod retry;
 pub mod routes;
@@ -156,12 +156,12 @@ pub struct ApiSharedState {
     /// 跨池回退日志节流（审查中等项 + 二审细化）：key = "model|reason"，
     /// value = 上次落盘 Unix 毫秒；60s 窗口内同 model 同因回退只落盘一次，
     /// 防逐请求刷盘放大；不同 model/reason 互不抑制
-    pub fallback_log_last_ms:
-        Mutex<std::collections::HashMap<String, i64>>,
+    pub fallback_log_last_ms: Mutex<std::collections::HashMap<String, i64>>,
     /// Trae 上游 401 自愈回调（issue #27 方案 B；网关层无 AppState 引用，由启动方注入）：
     /// 入参 user_id，内部走 refresh_jwt_impl 全防护链路强制刷新并持久化。
     /// None（单测/降级构造）时 401 维持原「note_error + 换号」语义
-    pub trae_jwt_refresh: Option<std::sync::Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>>,
+    pub trae_jwt_refresh:
+        Option<std::sync::Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>>,
     /// Trae 池参与调度开关（api_pool.json.trae_enabled，默认开）：关闭后 Trae 目录
     /// 模型不路由 Trae 池（每个资源池管理自己的开关，与 wb_enabled/qoder_enabled 同族）
     pub trae_enabled: std::sync::atomic::AtomicBool,
@@ -176,8 +176,11 @@ pub struct ApiSharedState {
     /// 入参账号 uid（token store 键），返回经 secure 回填与 effective 合并的
     /// 完整凭证（PAT 换 24h 作业令牌 / 刷新链路在闭包内走全防护）。
     /// None（单测/未启用 Qoder）时 Qoder 池不参与路由
-    pub qoder_identity:
-        Option<std::sync::Arc<dyn Fn(&str) -> Result<crate::tasks::qoder_common::QoderCreds, String> + Send + Sync>>,
+    pub qoder_identity: Option<
+        std::sync::Arc<
+            dyn Fn(&str) -> Result<crate::tasks::qoder_common::QoderCreds, String> + Send + Sync,
+        >,
+    >,
     /// Qoder 慢请求竞速对冲阈值毫秒（F-80-余 v2，0 = 关闭；默认 8000，
     /// 运行时 clamp 1s–8s 同 WB）：流式/聚合首字节超阈值且池内有其他健康账号时
     /// 向第二账号发对冲请求，先出首字者胜
@@ -214,7 +217,8 @@ pub struct ApiSharedState {
         Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
     /// custom 上游组加权轮询计数（P2）：canonical 模型名 → 组内共享计数器——
     /// 按模型分组各计各的，避免单全局计数器跨组交替破坏组内分布
-    pub custom_lb_counters: Mutex<std::collections::HashMap<String, std::sync::atomic::AtomicUsize>>,
+    pub custom_lb_counters:
+        Mutex<std::collections::HashMap<String, std::sync::atomic::AtomicUsize>>,
 }
 
 /// 测试专用：全字段默认构造（custom_route 端到端轮换测试等无 fixture 的
@@ -293,13 +297,21 @@ impl ApiSharedState {
 
     /// 伪流式开关判定（issue #213）：routes.rs 分流点用（无 WbView 上下文）
     pub fn pseudo_stream_on(&self, buddy_ai: bool) -> bool {
-        let flag = if buddy_ai { &self.buddy_ai_pseudo_stream } else { &self.wb_pseudo_stream };
+        let flag = if buddy_ai {
+            &self.buddy_ai_pseudo_stream
+        } else {
+            &self.wb_pseudo_stream
+        };
         flag.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 换号重试预算（issue #213 阶段2）：0 = 旧行为
     pub fn retry_budget(&self, buddy_ai: bool) -> u32 {
-        let v = if buddy_ai { &self.buddy_ai_retry_budget } else { &self.wb_retry_budget };
+        let v = if buddy_ai {
+            &self.buddy_ai_retry_budget
+        } else {
+            &self.wb_retry_budget
+        };
         v.load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -319,8 +331,16 @@ impl ApiSharedState {
         completion_tokens: u64,
     ) {
         self.record_usage_ttfb(
-            is_wb, model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, None,
+            is_wb,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            None,
         );
     }
 
@@ -340,16 +360,25 @@ impl ApiSharedState {
         completion_tokens: u64,
         ttfb_ms: Option<u64>,
     ) {
-        let mut guard = self
-            .usage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.usage.lock().unwrap_or_else(|e| e.into_inner());
         guard.record_ttfb(
-            is_wb, model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, ttfb_ms,
+            is_wb,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            ttfb_ms,
         );
         // 批次 C 削峰：只记内存 + 标脏，SQLite 落盘由 flusher（2s）/stop 时统一执行
-        let bucket = if is_wb { usage::UsageBucket::Wb } else { usage::UsageBucket::Trae };
+        let bucket = if is_wb {
+            usage::UsageBucket::Wb
+        } else {
+            usage::UsageBucket::Trae
+        };
         let day = usage::today_key();
         drop(guard);
         self.usage_dirty
@@ -373,8 +402,16 @@ impl ApiSharedState {
         completion_tokens: u64,
     ) {
         self.record_usage_bucket_ttfb(
-            bucket, model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, None,
+            bucket,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            None,
         );
     }
 
@@ -393,13 +430,18 @@ impl ApiSharedState {
         completion_tokens: u64,
         ttfb_ms: Option<u64>,
     ) {
-        let mut guard = self
-            .usage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.usage.lock().unwrap_or_else(|e| e.into_inner());
         guard.record_in_ttfb(
-            bucket, model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens,
-            completion_tokens, ttfb_ms,
+            bucket,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
+            ttfb_ms,
         );
         // 批次 C 削峰：只记内存 + 标脏，SQLite 落盘由 flusher（2s）/stop 时统一执行
         let day = usage::today_key();
@@ -429,13 +471,17 @@ impl ApiSharedState {
         // day 先取定（同 record_usage_qoder）：用量行、流水行与标脏行共用同一日期键，
         // 杜绝跨零点时三者分裂到不同日期
         let day = usage::today_key();
-        let mut guard = self
-            .usage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.usage.lock().unwrap_or_else(|e| e.into_inner());
         guard.record_in(
             usage::UsageBucket::Custom,
-            model, "custom", key_id, ok, is_stream, duration_ms, prompt_tokens, completion_tokens,
+            model,
+            "custom",
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
         );
         // 批次 C 削峰：同 record_usage_ttfb，仅标脏不落盘
         drop(guard);
@@ -470,10 +516,7 @@ impl ApiSharedState {
         if cached == 0 {
             return;
         }
-        let mut guard = self
-            .usage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.usage.lock().unwrap_or_else(|e| e.into_inner());
         // 审查修复（用量跨日归行）：day 在持锁期间取定一次，cached_tokens 写入
         // 与标脏落盘共用同一日期键，杜绝跨零点时写入行与标脏行分裂到两日
         let day = usage::today_key();
@@ -511,16 +554,20 @@ impl ApiSharedState {
         session: &usage::QoderSessionCtx,
     ) {
         let day = usage::today_key();
-        let mut guard = self
-            .usage
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.usage.lock().unwrap_or_else(|e| e.into_inner());
         guard.record_credits_qoder(uid, model, &day, credits, original_credits);
         // G3：ttfb 统计用入口取定的 day（与积分/流水同行），不自取 today 分裂日期行
         guard.record_in_ttfb_on(
             usage::UsageBucket::Qoder,
             &day,
-            model, uid, key_id, ok, is_stream, duration_ms, prompt_tokens, completion_tokens,
+            model,
+            uid,
+            key_id,
+            ok,
+            is_stream,
+            duration_ms,
+            prompt_tokens,
+            completion_tokens,
             ttfb_ms,
         );
         // 批次 C 削峰：同 record_usage_custom，仅标脏不落盘
@@ -553,10 +600,7 @@ impl ApiSharedState {
     /// SQLite 写在锁外执行，避免拖住记账路径
     pub fn flush_usage_dirty(&self) {
         let dirty: std::collections::HashSet<(usage::UsageBucket, String)> = {
-            let mut q = self
-                .usage_dirty
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut q = self.usage_dirty.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *q).into_iter().collect()
         };
         if dirty.is_empty() {
@@ -584,9 +628,8 @@ impl ApiSharedState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(failed);
-            self.logger.log_debug_line(
-                "[WARN] 用量落盘失败（已恢复脏标记待重试）".to_string(),
-            );
+            self.logger
+                .log_debug_line("[WARN] 用量落盘失败（已恢复脏标记待重试）".to_string());
         }
     }
 
@@ -610,6 +653,11 @@ pub struct InflightGuard {
     counter: Arc<AtomicU64>,
     /// 账号级在途计数（F-77）：账号 uid → 计数器的共享句柄（存于 ApiPool）
     account: Option<Arc<std::sync::atomic::AtomicU32>>,
+    /// 入站 `X-Agent-Purpose` 头（2026-11-29）：客户端按用途标注每次模型调用
+    /// （`conversation` / `conversation_topic` / `subagent:Explore` 等），上游据此
+    /// 生成本地化会话说明前缀（如子 agent 的「子Agent代码搜索：」）。随 guard 全链
+    /// 透传——guard 是唯一从 HTTP 入口贯穿到执行内核的每请求载体
+    agent_purpose: Option<String>,
 }
 
 impl InflightGuard {
@@ -618,7 +666,21 @@ impl InflightGuard {
         InflightGuard {
             counter: counter.clone(),
             account: None,
+            agent_purpose: None,
         }
+    }
+
+    /// 记录入站 `X-Agent-Purpose`（空值/缺失 → None，执行侧按既有规则回退）
+    pub fn with_agent_purpose(mut self, purpose: Option<String>) -> InflightGuard {
+        self.agent_purpose = purpose
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        self
+    }
+
+    /// 入站客户端声明的用途（缺省 None）
+    pub fn agent_purpose(&self) -> Option<&str> {
+        self.agent_purpose.as_deref()
     }
 
     /// F-77：取号成功后绑定账号在途计数（+1）；guard 存续至请求/流结束。
@@ -636,7 +698,11 @@ impl InflightGuard {
     /// 失败时 guard 保持原绑定不变，由调用方换下一候选（tried 已含该 uid，
     /// 轮换自然排除，不会无限循环）。CAS 循环消除「取号快照 → 绑定」窗口内
     /// 多请求同时通过 busy 过滤导致的同账号超载
-    pub fn bind_account_cas(&mut self, acct: Arc<std::sync::atomic::AtomicU32>, limit: u32) -> bool {
+    pub fn bind_account_cas(
+        &mut self,
+        acct: Arc<std::sync::atomic::AtomicU32>,
+        limit: u32,
+    ) -> bool {
         let mut cur = acct.load(std::sync::atomic::Ordering::Relaxed);
         loop {
             if limit > 0 && cur >= limit {
@@ -661,7 +727,8 @@ impl InflightGuard {
 
 impl Drop for InflightGuard {
     fn drop(&mut self) {
-        self.counter.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        self.counter
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(acct) = self.account.take() {
             acct.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -699,10 +766,9 @@ impl ErrKind {
             ErrKind::Server => std::time::Duration::from_secs(30 * 60),
             ErrKind::Client => std::time::Duration::from_secs(10 * 60),
             // 由 note_error 特殊处理（次日 04:00 / 直接禁用 / no-op），无固定时长
-            ErrKind::HardCredit
-            | ErrKind::Forbidden
-            | ErrKind::PaidRestricted
-            | ErrKind::None => std::time::Duration::ZERO,
+            ErrKind::HardCredit | ErrKind::Forbidden | ErrKind::PaidRestricted | ErrKind::None => {
+                std::time::Duration::ZERO
+            }
         }
     }
 
@@ -947,8 +1013,12 @@ pub fn is_transport_cut(code: i64, msg: &str) -> bool {
 pub fn transport_cut_from_slot(
     slot: &crate::api_server::wb_upstream::ReadErrSlot,
 ) -> Option<(i64, String)> {
-    crate::api_server::wb_upstream::take_read_error_slot(slot)
-        .map(|e| (TRANSPORT_CUT_CODE, format!("{TRANSPORT_CUT_MSG_PREFIX} {e}")))
+    crate::api_server::wb_upstream::take_read_error_slot(slot).map(|e| {
+        (
+            TRANSPORT_CUT_CODE,
+            format!("{TRANSPORT_CUT_MSG_PREFIX} {e}"),
+        )
+    })
 }
 
 /// 聚合响应是否零内容（OpenAI chat / legacy text / Anthropic message 三形态）：
@@ -1209,7 +1279,10 @@ mod classify_tests {
             ErrKind::PaidRestricted
         );
         // 对照：无付费短语的 exceeded 报文仍按既有口径归 SoftRate
-        assert_eq!(classify_solo_error(4008, "quota exceeded"), ErrKind::SoftRate);
+        assert_eq!(
+            classify_solo_error(4008, "quota exceeded"),
+            ErrKind::SoftRate
+        );
     }
 
     /// 冷却语义：零时长（note_error no-op 的前置约定）、标识串、不解绑粘性

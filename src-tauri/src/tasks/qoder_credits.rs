@@ -139,7 +139,11 @@ fn quota_pair(q: Option<&Value>) -> (Option<f64>, Option<f64>) {
 /// 毫秒时间戳 → YYYY-MM-DD（到期日历展示）
 fn ms_to_date(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -159,7 +163,11 @@ fn earliest_expire_secs(row: &Value) -> Option<i64> {
     };
     if let Some(arr) = row.get("packages").and_then(Value::as_array) {
         for p in arr {
-            if let Some(ms) = p.get("expire_ms").and_then(Value::as_i64).filter(|m| *m > 0) {
+            if let Some(ms) = p
+                .get("expire_ms")
+                .and_then(Value::as_i64)
+                .filter(|m| *m > 0)
+            {
                 consider(ms, &mut earliest_ms);
             }
         }
@@ -169,7 +177,11 @@ fn earliest_expire_secs(row: &Value) -> Option<i64> {
         None => f64::INFINITY,
     };
     if plan_left > 0.0 {
-        if let Some(ms) = row.get("plan_expires_ms").and_then(Value::as_i64).filter(|m| *m > 0) {
+        if let Some(ms) = row
+            .get("plan_expires_ms")
+            .and_then(Value::as_i64)
+            .filter(|m| *m > 0)
+        {
             consider(ms, &mut earliest_ms);
         }
     }
@@ -198,16 +210,20 @@ fn parse_usage(b: &Value) -> UsageParsed {
     let q = b.get("qoderUsage");
     let (plan, plan_used) = quota_pair(q.and_then(|v| v.get("userQuota")));
     let (addon, addon_used) = quota_pair(q.and_then(|v| v.get("addOnQuota")));
-    let expires_at_ms = q
-        .and_then(|v| v.get("expiresAt"))
-        .and_then(Value::as_i64);
+    let expires_at_ms = q.and_then(|v| v.get("expiresAt")).and_then(Value::as_i64);
     let plan_expires_at = expires_at_ms.map(ms_to_date).unwrap_or_default();
     let total = match (plan, addon) {
         (Some(p), Some(a)) => Some(p + a),
         (Some(p), None) | (None, Some(p)) => Some(p),
         _ => num_or_none(fs_utils::dig(
             b,
-            &["totalRemaining", "remainingCredits", "remaining_credits", "remaining", "balance"],
+            &[
+                "totalRemaining",
+                "remainingCredits",
+                "remaining_credits",
+                "remaining",
+                "balance",
+            ],
         ))
         .or_else(|| deep_balance_dig(b, 0)),
     };
@@ -236,8 +252,9 @@ fn parse_usage(b: &Value) -> UsageParsed {
         for d in arr {
             let used = num_or_none(d.get("used"));
             // remaining 缺失时 total-used 推导并钳 0（同 quota_pair 负余额防护）
-            let amount = num_or_none(d.get("remaining"))
-                .or_else(|| num_or_none(d.get("total")).map(|t| (t - used.unwrap_or(0.0)).max(0.0)));
+            let amount = num_or_none(d.get("remaining")).or_else(|| {
+                num_or_none(d.get("total")).map(|t| (t - used.unwrap_or(0.0)).max(0.0))
+            });
             // 已用完的包无到期提醒价值，不进明细（Trae/Buddy 同款口径）
             if amount.map(|a| a <= 0.0).unwrap_or(true) {
                 continue;
@@ -245,7 +262,9 @@ fn parse_usage(b: &Value) -> UsageParsed {
             let status = s_of(d.get("status"));
             // sash 侧 status 为枚举全前缀形态（QUOTA_DETAIL_STATUS_ACTIVE，Work 客户端
             // 同款），web big_model 侧为裸 ACTIVE——剥离前缀后归一比较
-            let status = status.strip_prefix("QUOTA_DETAIL_STATUS_").unwrap_or(&status);
+            let status = status
+                .strip_prefix("QUOTA_DETAIL_STATUS_")
+                .unwrap_or(&status);
             if !status.is_empty() && status != "ACTIVE" {
                 continue;
             }
@@ -254,7 +273,11 @@ fn parse_usage(b: &Value) -> UsageParsed {
                 .or_else(|| d.get("expiresAt"))
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
-            let expire_at = if exp_ms > 0 { ms_to_date(exp_ms) } else { plan_expires_at.clone() };
+            let expire_at = if exp_ms > 0 {
+                ms_to_date(exp_ms)
+            } else {
+                plan_expires_at.clone()
+            };
             // 包名取值序：name → display_labels[0].value → 「专属资源包」（Work 客户端同款）
             let name = {
                 let n = s_of(d.get("name"));
@@ -285,11 +308,30 @@ fn parse_usage(b: &Value) -> UsageParsed {
     }
     // 宽容兜底：数组形态积分包（结构变更时尽力展示）
     if packages.is_empty() {
-        for key in ["packages", "creditPackages", "credit_packages", "items", "resources"] {
+        for key in [
+            "packages",
+            "creditPackages",
+            "credit_packages",
+            "items",
+            "resources",
+        ] {
             if let Some(arr) = fs_utils::dig(b, &[key]).and_then(Value::as_array) {
                 for p in arr {
-                    let amount = num_or_none(fs_utils::dig(p, &["amount", "remaining", "balance", "credits", "value"]));
-                    let expire = s_of(fs_utils::dig(p, &["expireAt", "expire_at", "endAt", "end_at", "expiredAt", "expiresAt"]));
+                    let amount = num_or_none(fs_utils::dig(
+                        p,
+                        &["amount", "remaining", "balance", "credits", "value"],
+                    ));
+                    let expire = s_of(fs_utils::dig(
+                        p,
+                        &[
+                            "expireAt",
+                            "expire_at",
+                            "endAt",
+                            "end_at",
+                            "expiredAt",
+                            "expiresAt",
+                        ],
+                    ));
                     if amount.is_some() || !expire.is_empty() {
                         packages.push(json!({ "amount": amount, "expire_at": expire, "source": s_of(fs_utils::dig(p, &["source", "type", "kind"])) }));
                     }
@@ -300,7 +342,15 @@ fn parse_usage(b: &Value) -> UsageParsed {
             }
         }
     }
-    UsageParsed { plan, plan_used, addon, addon_used, total, plan_expires_at, packages }
+    UsageParsed {
+        plan,
+        plan_used,
+        addon,
+        addon_used,
+        total,
+        plan_expires_at,
+        packages,
+    }
 }
 
 // ── 逐包明细端点（R-11 抓包 2026-10-04，官网 account/usage 页）─────────────
@@ -394,7 +444,15 @@ fn parse_big_model(b: &Value, plan_expires_at: &str) -> BigModelParsed {
             }));
         }
     }
-    BigModelParsed { total, plan, plan_used, addon, addon_used, next_reset_ms, packages }
+    BigModelParsed {
+        total,
+        plan,
+        plan_used,
+        addon,
+        addon_used,
+        next_reset_ms,
+        packages,
+    }
 }
 
 /// 当前余额（签到奖励差值兜底数据源）：plan + addon remaining 之和；失败 None。
@@ -553,14 +611,23 @@ fn fetch_account(
     // 随 credits_balance 同链路由池回写落 QoderAccount
     row["credits_expire_at"] = json!(earliest_expire_secs(&row));
     // source 徽标：PAT 通道（access_token 已换为作业令牌，kind 恒为 pat）/ 客户端 token（dt- 等）
-    row["source"] = json!(if creds.kind == "pat" || creds.access_token.starts_with("pt-") { "pat" } else { "client_token" });
+    row["source"] = json!(
+        if creds.kind == "pat" || creds.access_token.starts_with("pt-") {
+            "pat"
+        } else {
+            "client_token"
+        }
+    );
     row
 }
 
 /// 缓存读取（TTL 内命中返回 Some；过期/损坏返回 None）
 fn cache_valid(cache: &Value, now_ms: i64) -> bool {
     let fetched = cache.get("fetched_at_ms").and_then(Value::as_i64);
-    cache.get("accounts").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+    cache
+        .get("accounts")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
         && fetched.is_some_and(|t| now_ms - t < CACHE_TTL_SECS * 1000)
 }
 
@@ -570,11 +637,11 @@ fn filter_cache_by_user(mut cache: Value, user_id: &str) -> Value {
     if let Some(arr) = cache.get_mut("accounts").and_then(Value::as_array_mut) {
         arr.retain(|a| a.get("user_id").and_then(Value::as_str) == Some(user_id));
     }
-    if let Some(total) = cache
-        .get("accounts")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|r| r.get("total").and_then(Value::as_f64)).sum::<f64>())
-    {
+    if let Some(total) = cache.get("accounts").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(|r| r.get("total").and_then(Value::as_f64))
+            .sum::<f64>()
+    }) {
         cache["total_balance"] = json!(total);
     }
     cache
@@ -598,7 +665,11 @@ fn checkin_recharge_today(store: &std::sync::Arc<crate::store::Store>, today: &s
 /// user_id=None 查全部账号；fresh=true 跳过缓存。stale-on-error：刷新全失败时
 /// 回退历史缓存并标记 stale=true（F-59 模式，前端不白屏）。
 /// 成功后同日覆盖写积分快照（qoder_credits_history，365 天裁剪）。
-pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Result<Value, String> {
+pub fn fetch_credits(
+    state: &AppState,
+    user_id: Option<&str>,
+    fresh: bool,
+) -> Result<Value, String> {
     let db = crate::store::db(&state.data_dir);
     let now_ms = chrono::Utc::now().timestamp_millis();
     let cache: Value = db.kv_get("qoder_credits_cache");
@@ -609,7 +680,11 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
             None => cache.clone(),
         };
         // 过滤后无该账号行（缓存未覆盖目标账号）→ 放弃缓存走实时拉取
-        if out.get("accounts").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+        if out
+            .get("accounts")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+        {
             out["ok"] = json!(true);
             out["cached"] = json!(true);
             out["stale"] = json!(false);
@@ -627,7 +702,9 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
         accounts.retain(|a| a.get("id").and_then(Value::as_str) == Some(uid));
     }
     if accounts.is_empty() {
-        return Ok(json!({ "ok": false, "cached": false, "accounts": [], "message": "账号池为空" }));
+        return Ok(
+            json!({ "ok": false, "cached": false, "accounts": [], "message": "账号池为空" }),
+        );
     }
     // 跨进程互斥（审查 major，对齐 checkin/refresh scope 模式）：schtasks 调度的
     // qoder-credits-snapshot（CLI 进程）与应用内 UI 拉积分分属两进程，401 自愈
@@ -646,7 +723,11 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
             Some(uid) => filter_cache_by_user(cache, uid),
             None => cache,
         };
-        if fallback.get("accounts").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+        if fallback
+            .get("accounts")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+        {
             let mut out = fallback;
             out["ok"] = json!(false);
             out["cached"] = json!(true);
@@ -676,36 +757,45 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
                     .get("message")
                     .and_then(Value::as_str)
                     .is_some_and(|m| m.contains("401"));
-            let (creds, mut row) =
-                if row.get("ok").and_then(Value::as_bool) != Some(true) && is_401 {
-                    let (new_creds, refreshed, _) =
-                        qoder_common::ensure_fresh(state, &agent, aid, i64::MAX);
-                    if refreshed && new_creds.access_token != creds.access_token {
-                        // 401 自愈成功：回写池过期时间/登录态（原自愈路径只刷新不回写，
-                        // 池内 token_expires_at 仍是旧值，到期看板会误报「已过期」）
-                        qoder_common::sync_pool_expiry(state, aid, &new_creds);
-                        let retry_row = fetch_account(&agent, a, &new_creds, &state.data_dir);
-                        (new_creds, retry_row)
-                    } else {
-                        (creds, row)
-                    }
+            let (creds, mut row) = if row.get("ok").and_then(Value::as_bool) != Some(true) && is_401
+            {
+                let (new_creds, refreshed, _) =
+                    qoder_common::ensure_fresh(state, &agent, aid, i64::MAX);
+                if refreshed && new_creds.access_token != creds.access_token {
+                    // 401 自愈成功：回写池过期时间/登录态（原自愈路径只刷新不回写，
+                    // 池内 token_expires_at 仍是旧值，到期看板会误报「已过期」）
+                    qoder_common::sync_pool_expiry(state, aid, &new_creds);
+                    let retry_row = fetch_account(&agent, a, &new_creds, &state.data_dir);
+                    (new_creds, retry_row)
                 } else {
                     (creds, row)
-                };
+                }
+            } else {
+                (creds, row)
+            };
             // 套餐档位回填（余额刷新顺带拉 /api/v2/user/plan）。门控决策在
             // qoder_common::need_plan_fetch（含单测）：行成功且池内无套餐/存量值
             // 待归一时才发起查询，已归一账号零额外 HTTP 往返
             let row_ok = row.get("ok").and_then(Value::as_bool) == Some(true);
-            let stored_plan = a.get("plan").and_then(Value::as_str).unwrap_or("").to_string();
+            let stored_plan = a
+                .get("plan")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             row["plan_tier"] = json!(if qoder_common::need_plan_fetch(row_ok, &stored_plan) {
-                qoder_common::fetch_plan(&agent, &creds).0.unwrap_or_default()
+                qoder_common::fetch_plan(&agent, &creds)
+                    .0
+                    .unwrap_or_default()
             } else {
                 stored_plan
             });
             row
         })
         .collect();
-    let ok_count = rows.iter().filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true)).count();
+    let ok_count = rows
+        .iter()
+        .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+        .count();
     let total_balance = rows
         .iter()
         .filter_map(|r| r.get("total").and_then(Value::as_f64))
@@ -717,7 +807,11 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
             Some(uid) => filter_cache_by_user(cache, uid),
             None => cache,
         };
-        if fallback.get("accounts").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+        if fallback
+            .get("accounts")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+        {
             let mut out = fallback;
             out["ok"] = json!(false);
             out["cached"] = json!(true);
@@ -734,12 +828,17 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
     // 池回写（QoderAccount.credits_balance/credits_fetched_at 为 Overview 余额展示数据源，
     // 原实现只写快照/缓存不回写池，Overview 永远显示空余额）：
     // I09：直操原始 JSON 保留未知字段（不可走 with_pool_mut），持池锁防并发整池覆盖丢写
-    let _guard = state.qoder_pool_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = state
+        .qoder_pool_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut pool = crate::store::docs::qoder_pool_load(&db);
     let mut changed = false;
     if let Some(accounts) = pool.get_mut("accounts").and_then(Value::as_array_mut) {
         for a in accounts.iter_mut() {
-            let Some(aid) = a.get("id").and_then(Value::as_str).map(str::to_string) else { continue };
+            let Some(aid) = a.get("id").and_then(Value::as_str).map(str::to_string) else {
+                continue;
+            };
             let Some(row) = rows.iter().find(|r| {
                 r.get("user_id").and_then(Value::as_str) == Some(aid.as_str())
                     && r.get("ok").and_then(Value::as_bool) == Some(true)
@@ -783,15 +882,23 @@ pub fn fetch_credits(state: &AppState, user_id: Option<&str>, fresh: bool) -> Re
         let earned = checkin_recharge_today(&db, &today);
         let prev_snap = crate::store::docs::qoder_credits_history_load(&db)
             .iter()
-            .filter(|s| s.get("date").and_then(Value::as_str).is_some_and(|d| d < today.as_str()))
+            .filter(|s| {
+                s.get("date")
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| d < today.as_str())
+            })
             .max_by(|a, b| {
                 let ka = a.get("date").and_then(Value::as_str).unwrap_or("");
                 let kb = b.get("date").and_then(Value::as_str).unwrap_or("");
                 ka.cmp(kb)
             })
             .cloned();
-        let prev_total = prev_snap.as_ref().and_then(|s| s.get("total_balance").and_then(Value::as_f64));
-        let prev_n = prev_snap.as_ref().and_then(|s| s.get("accounts").and_then(Value::as_array).map(|a| a.len()));
+        let prev_total = prev_snap
+            .as_ref()
+            .and_then(|s| s.get("total_balance").and_then(Value::as_f64));
+        let prev_n = prev_snap
+            .as_ref()
+            .and_then(|s| s.get("accounts").and_then(Value::as_array).map(|a| a.len()));
         // 账号数与上一快照不一致（期间增删账号）：差分口径不可比，consumed 记 null
         // （增账号差分会被钳 0、删账号余额下降会被误计为消耗）
         let consumed = if prev_n.is_some_and(|n| n != rows.len()) {
@@ -866,7 +973,11 @@ pub fn run_snapshot_task(
     runtime: Option<&std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>,
 ) -> Result<Value, String> {
     let pool: Value = crate::store::docs::qoder_pool_load(&crate::store::db(&state.data_dir));
-    let n = pool.get("accounts").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+    let n = pool
+        .get("accounts")
+        .and_then(Value::as_array)
+        .map(|a| a.len())
+        .unwrap_or(0);
     if n == 0 {
         return Ok(json!({ "ok": true, "skipped": "无 Qoder 账号" }));
     }
@@ -910,8 +1021,7 @@ pub fn run_snapshot_task(
     // 永久；其余（0 网络不可达 / 5xx / 非 JSON / 结构未识别）为暂态
     let is_permanent = |r: &Value| {
         r.get("source").and_then(Value::as_str) == Some("none")
-            || r
-                .get("http_status")
+            || r.get("http_status")
                 .and_then(Value::as_i64)
                 // 审查 M13：429 是限流暂态（退避/换时段即恢复），归永久会让
                 // 调度器全天放弃该账号；其余 4xx（401 自愈已试过）仍为永久
@@ -927,7 +1037,9 @@ pub fn run_snapshot_task(
     }
     crate::fs_utils::app_log(
         &state.data_dir,
-        &format!("[qoder] 积分快照：{permanent} 个账号凭证永久失效，当日快照未落（需重新登录/更新 PAT）"),
+        &format!(
+            "[qoder] 积分快照：{permanent} 个账号凭证永久失效，当日快照未落（需重新登录/更新 PAT）"
+        ),
     );
     Ok(json!({ "ok": false, "accounts": n, "needs_relogin": permanent }))
 }
@@ -1073,13 +1185,18 @@ mod tests {
     #[test]
     fn parse_usage_unrecognized_returns_all_none() {
         let p = parse_usage(&json!({"foo": "bar"}));
-        assert!(p.plan.is_none() && p.addon.is_none() && p.total.is_none() && p.packages.is_empty());
+        assert!(
+            p.plan.is_none() && p.addon.is_none() && p.total.is_none() && p.packages.is_empty()
+        );
     }
 
     #[test]
     fn deep_balance_excludes_total_key() {
         assert_eq!(deep_balance_dig(&json!({"totalRemaining": 5}), 0), None);
-        assert_eq!(deep_balance_dig(&json!({"remainingCredits": 5}), 0), Some(5.0));
+        assert_eq!(
+            deep_balance_dig(&json!({"remainingCredits": 5}), 0),
+            Some(5.0)
+        );
     }
 
     #[test]
@@ -1181,7 +1298,10 @@ mod tests {
     #[test]
     fn parse_big_model_empty_and_missing_detail_degrade() {
         // 空响应 → 全 None 不 panic（fetch 侧静默回退 sash 聚合口径）
-        assert_eq!(parse_big_model(&json!({}), "2026-12-05"), BigModelParsed::default());
+        assert_eq!(
+            parse_big_model(&json!({}), "2026-12-05"),
+            BigModelParsed::default()
+        );
         // total_quota 缺 quota_detail（null）→ 无明细
         let b = json!({"total_quota": {"quota_summary": {"remaining_value": 30.0}, "quota_detail": null}});
         let p = parse_big_model(&b, "");

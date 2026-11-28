@@ -455,10 +455,7 @@ pub fn aggressive_template_rules() -> Vec<(String, String)> {
             "You are QoderWork".to_string(),
             "You are a desktop work companion".to_string(),
         ),
-        (
-            "You are Qoder's".to_string(),
-            "You are a".to_string(),
-        ),
+        ("You are Qoder's".to_string(), "You are a".to_string()),
         // issue #195 二期：DSH 裸品牌词兜底（同默认表，升级重试路径同款兜底）
         (
             "DeepSeek Harness".to_string(),
@@ -568,7 +565,10 @@ pub fn default_tool_alias_rules() -> Vec<(String, String)> {
         // 语义保持）、browser_waiting_for_user_interaction 为长蛇形用户交互
         // 等待通道（别名缩写语义保持）
         ("PureShowWidget".to_string(), "show_widget".to_string()),
-        ("browser_waiting_for_user_interaction".to_string(), "wait_for_user".to_string()),
+        (
+            "browser_waiting_for_user_interaction".to_string(),
+            "wait_for_user".to_string(),
+        ),
         // ==================== Claude Code 独家 ====================
         // v2.1.312（Agent SDK harness 懒加载架构）实证新增六条：主请求 14 工具
         // 中的独家命名；Workflow 虽为通用词，但作为 14 工具集指纹的组成成员
@@ -579,10 +579,16 @@ pub fn default_tool_alias_rules() -> Vec<(String, String)> {
         ("TodoWrite".to_string(), "task_notes".to_string()),
         ("AskUserQuestion".to_string(), "user_input".to_string()),
         ("ListAgents".to_string(), "list_subagents".to_string()),
-        ("ReportFindings".to_string(), "summarize_results".to_string()),
+        (
+            "ReportFindings".to_string(),
+            "summarize_results".to_string(),
+        ),
         ("ScheduleWakeup".to_string(), "set_reminder".to_string()),
         ("ToolSearch".to_string(), "find_tools".to_string()),
-        ("DeferredToolPlaceholder".to_string(), "reserved_tool_slot".to_string()),
+        (
+            "DeferredToolPlaceholder".to_string(),
+            "reserved_tool_slot".to_string(),
+        ),
         ("Workflow".to_string(), "pipeline".to_string()),
         // ==================== Cline / Roo 独家 ====================
         // write_to_file / replace_in_file 双编辑器拆分是 Cline/Roo 特有协议
@@ -591,8 +597,14 @@ pub fn default_tool_alias_rules() -> Vec<(String, String)> {
         // ask_followup_question 同为 Cline/Roo 独家追问名
         ("write_to_file".to_string(), "file_edit".to_string()),
         ("replace_in_file".to_string(), "file_patch".to_string()),
-        ("attempt_completion".to_string(), "present_result".to_string()),
-        ("ask_followup_question".to_string(), "user_reply".to_string()),
+        (
+            "attempt_completion".to_string(),
+            "present_result".to_string(),
+        ),
+        (
+            "ask_followup_question".to_string(),
+            "user_reply".to_string(),
+        ),
         // ==================== DSH 独家（0.2.1-rc.2 抓包实证） ====================
         // 2026-10-29 headless 抓包实证 25 工具：6 个与 Trae 段同名天然覆盖
         // （create_goal/get_goal/exit_plan_mode/interrupt_agent/job_kill/
@@ -611,7 +623,10 @@ pub fn default_tool_alias_rules() -> Vec<(String, String)> {
         // 抓包样本的 25/141 工具内，此前未布防；别名取语义保持 snake_case，
         // 逐一核对不与既有 to 值/真实名碰撞
         ("acp_cache".to_string(), "tool_cache".to_string()),
-        ("acp_read_original_image".to_string(), "read_source_image".to_string()),
+        (
+            "acp_read_original_image".to_string(),
+            "read_source_image".to_string(),
+        ),
         ("acp_status".to_string(), "runtime_status".to_string()),
         // B-4 通配兜底（issue #195 方案）：40 工具集还有其余 acp_* 名（此前样本
         // 只落前 10 个，全量名单未观测到），前缀通配逐个接管无须逐名布防；
@@ -625,17 +640,38 @@ pub fn default_tool_alias_rules() -> Vec<(String, String)> {
         // 插件管理、工作区依赖探针均为该客户端独家命名；glob/grep/read/write/edit/web_* 等
         // 通用名维持不改（避免模型侧语义损失）。别名一律取语义保持的 snake_case
         // 通用词，且逐一核对不与请求内存活真实名、不与既有规则 to 值碰撞
-        ("cordis_inspect_list".to_string(), "ext_inspect_list".to_string()),
-        ("cordis_inspect_query".to_string(), "ext_inspect_query".to_string()),
+        (
+            "cordis_inspect_list".to_string(),
+            "ext_inspect_list".to_string(),
+        ),
+        (
+            "cordis_inspect_query".to_string(),
+            "ext_inspect_query".to_string(),
+        ),
         ("list_agents".to_string(), "list_teammates".to_string()),
         ("spawn_teammate".to_string(), "add_teammate".to_string()),
         ("wait_agent".to_string(), "await_teammate".to_string()),
-        ("team_task_create".to_string(), "new_shared_task".to_string()),
+        (
+            "team_task_create".to_string(),
+            "new_shared_task".to_string(),
+        ),
         ("team_task_get".to_string(), "read_shared_task".to_string()),
-        ("team_task_list".to_string(), "list_shared_tasks".to_string()),
-        ("team_task_update".to_string(), "update_shared_task".to_string()),
-        ("plugin_manager".to_string(), "extension_manager".to_string()),
-        ("load_workspace_dependencies".to_string(), "load_deps".to_string()),
+        (
+            "team_task_list".to_string(),
+            "list_shared_tasks".to_string(),
+        ),
+        (
+            "team_task_update".to_string(),
+            "update_shared_task".to_string(),
+        ),
+        (
+            "plugin_manager".to_string(),
+            "extension_manager".to_string(),
+        ),
+        (
+            "load_workspace_dependencies".to_string(),
+            "load_deps".to_string(),
+        ),
         // ==================== CodeBuddy 独家（1.106.1 抓包实证） ====================
         // 2026-10-29 buddy CLI 抓包实证 18 工具：replace_in_file/write_to_file/
         // ask_followup_question 经 Cline/Roo 段、ToolSearch 经 Claude Code 段
@@ -674,7 +710,10 @@ pub fn default_tool_alias_rules() -> Vec<(String, String)> {
         // 取 refresh_goal）、request_user_input 为用户输入请求通道（别名避开
         // ask_user/user_input/user_reply 既有三件）
         ("update_goal".to_string(), "refresh_goal".to_string()),
-        ("request_user_input".to_string(), "request_input".to_string()),
+        (
+            "request_user_input".to_string(),
+            "request_input".to_string(),
+        ),
         ("apply_patch".to_string(), "patch_source".to_string()),
         ("update_plan".to_string(), "refresh_plan".to_string()),
     ]
@@ -1104,8 +1143,7 @@ pub fn record_fingerprint_sample(kind: &str, pool: &str, sample: &str, note: &st
     let mut q = fingerprint_sample_store()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if q
-        .iter()
+    if q.iter()
         .any(|e| e.kind == kind && e.pool == pool && e.sample == sample)
     {
         return;
@@ -1239,9 +1277,7 @@ fn is_system_role(msg: &Value) -> bool {
 fn first_system_text(v: &Value) -> String {
     v.get("messages")
         .and_then(|m| m.as_array())
-        .and_then(|msgs| {
-            msgs.iter().find(|msg| is_system_role(msg))
-        })
+        .and_then(|msgs| msgs.iter().find(|msg| is_system_role(msg)))
         .and_then(|msg| msg.get("content"))
         .map(|c| match c {
             Value::String(s) => s.clone(),
@@ -1685,10 +1721,19 @@ fn utf8_len(b: u8) -> usize {
 
 /// 对单条消息 content 施加清洗（string 与 text blocks 两种形态）；
 /// seed 透传多候选改写选择（issue #122 方案 C1）
-fn sanitize_content(content: &mut Value, templates: &[(String, String)], sanitize: bool, seed: u64) {
+fn sanitize_content(
+    content: &mut Value,
+    templates: &[(String, String)],
+    sanitize: bool,
+    seed: u64,
+) {
     match content {
         Value::String(s) => {
-            let mut t = if sanitize { strip_cc_fingerprints(s) } else { s.clone() };
+            let mut t = if sanitize {
+                strip_cc_fingerprints(s)
+            } else {
+                s.clone()
+            };
             if sanitize {
                 t = apply_template_map_seeded(&t, templates, seed);
             }
@@ -1697,7 +1742,11 @@ fn sanitize_content(content: &mut Value, templates: &[(String, String)], sanitiz
         Value::Array(blocks) => {
             for b in blocks.iter_mut() {
                 if let Some(Value::String(t)) = b.get_mut("text") {
-                    let mut v = if sanitize { strip_cc_fingerprints(t) } else { t.clone() };
+                    let mut v = if sanitize {
+                        strip_cc_fingerprints(t)
+                    } else {
+                        t.clone()
+                    };
                     if sanitize {
                         v = apply_template_map_seeded(&v, templates, seed);
                     }
@@ -1746,6 +1795,20 @@ pub fn prepare_wb_chat_body(
         Ok(v) => v,
         Err(_) => return src.to_vec(),
     };
+    // 用户输入必须在清洗前从原始请求体取（清洗会改写正文，预览就会变成模板文本）
+    let mut user_input = super::payload::last_user_input(&obj);
+    let is_title_req = super::payload::is_title_generation_request(&obj);
+    // WB 上游会按 `X-Agent-Purpose: conversation_topic` 自己加「生成会话标题 · 」
+    // 前缀；body 里再带一次就会显示两遍。这里只保留纯用户原话，标题前缀交给上游。
+    if is_title_req {
+        if let Some(text) = user_input {
+            user_input = Some(
+                text.strip_prefix(super::payload::TITLE_PREVIEW_PREFIX)
+                    .unwrap_or(&text)
+                    .to_string(),
+            );
+        }
+    }
     let m = match obj.as_object_mut() {
         Some(m) => m,
         None => return src.to_vec(),
@@ -1760,7 +1823,11 @@ pub fn prepare_wb_chat_body(
     if let Some(msgs) = m.get_mut("messages").and_then(|v| v.as_array_mut()) {
         let mut merged: Vec<Value> = Vec::with_capacity(msgs.len());
         for mut msg in msgs.drain(..) {
-            let mut role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("").to_string();
+            let mut role = msg
+                .get("role")
+                .and_then(|r| r.as_str())
+                .unwrap_or("")
+                .to_string();
             // role 大小写归一（上游 role 枚举小写敏感）："Developer"/"SYSTEM"/"TOOL"
             // 等非小写变体统一转小写——与 ensure_leading_system_message 的判断
             // 对齐，也堵住 "TOOL" 误参与合并的隐性缺口；空串/非字符串 role 原样透传
@@ -1800,9 +1867,8 @@ pub fn prepare_wb_chat_body(
             // 不套用 strip_cc_fingerprints——其删段语义可能破坏 JSON 结构）
             if let Some(tcs) = msg.get_mut("tool_calls").and_then(|t| t.as_array_mut()) {
                 for tc in tcs.iter_mut() {
-                    if let Some(Value::String(s)) = tc
-                        .get_mut("function")
-                        .and_then(|f| f.get_mut("arguments"))
+                    if let Some(Value::String(s)) =
+                        tc.get_mut("function").and_then(|f| f.get_mut("arguments"))
                     {
                         if sanitize {
                             *s = apply_template_map_seeded(s, templates, variant_seed);
@@ -1844,10 +1910,48 @@ pub fn prepare_wb_chat_body(
         m.insert("conversation_id".into(), json!(conv_id));
     }
 
+    // 用户输入（官网会话明细的「会话说明」列）：与 Trae 池同口径，必须从**原始**
+    // 请求体取（清洗会改写正文）。WB 标题请求只写纯用户原话——上游按
+    // `X-Agent-Purpose: conversation_topic` 自行加「生成会话标题 · 」前缀。
+    if let Some(text) = user_input.clone() {
+        m.insert("user_input".into(), json!(text));
+    }
+
+    // 标题生成请求：**改写 messages 里最后一条 user 正文**为纯用户原话。
+    // 实测（2026-11-28 探针 + 官网缓存对照）：Buddy 上游的会话说明**不取
+    // `user_input` 字段**，而是直接回显 messages 中 user 的原文——只注入
+    // user_input 时官网仍显示 `<session> 你好 </session>`。故两侧都写：
+    // user_input 供认该字段的上游使用，messages 供 Buddy 这类回显正文的上游使用。
+    // 前缀交给上游 purpose 标签，避免叠加两次。
+    if is_title_req {
+        if let Some(text) = user_input {
+            if let Some(msgs) = m.get_mut("messages").and_then(|v| v.as_array_mut()) {
+                if let Some(last_user) = msgs
+                    .iter_mut()
+                    .rev()
+                    .find(|x| x.get("role").and_then(|r| r.as_str()) == Some("user"))
+                {
+                    // 保持原有 content 形态（字符串 or 文本块数组），只替换文本
+                    match last_user.get("content") {
+                        Some(Value::Array(_)) => {
+                            last_user["content"] = json!([{ "type": "text", "text": text }]);
+                        }
+                        _ => {
+                            last_user["content"] = json!(text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // prompt_cache_key：按账号硬隔离的上游前缀缓存键（见函数头注释）；
     // uid 缺失（测试/异常路径）不注入，宁缺勿造
     if !account_uid.is_empty() {
-        m.insert("prompt_cache_key".into(), json!(prompt_cache_key(account_uid, conv_id)));
+        m.insert(
+            "prompt_cache_key".into(),
+            json!(prompt_cache_key(account_uid, conv_id)),
+        );
     }
 
     // reasoning_effort：调用方已按目录降级，这里只注入非空值
@@ -2011,7 +2115,9 @@ mod tests {
     /// 样本环形缓冲（issue #125）：入队/去重/容量上限/逆序拉取/清空
     #[test]
     fn fingerprint_sample_store_records_and_clears() {
-        let _guard = fp_sample_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = fp_sample_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         fingerprint_sample_entries_clear();
         record_fingerprint_sample("11128", "wb", "s1", "");
         record_fingerprint_sample("11128", "wb", "s1", ""); // 队尾三元组重复 → 去重
@@ -2030,7 +2136,11 @@ mod tests {
         }
         let got = fingerprint_sample_entries();
         assert_eq!(got.len(), FP_SAMPLE_CAP);
-        assert_eq!(got[0].sample, format!("cap{}", FP_SAMPLE_CAP + 4), "最新在前");
+        assert_eq!(
+            got[0].sample,
+            format!("cap{}", FP_SAMPLE_CAP + 4),
+            "最新在前"
+        );
         assert_eq!(got.last().unwrap().sample, "cap5", "最旧被挤出");
         fingerprint_sample_entries_clear();
         assert!(fingerprint_sample_entries().is_empty());
@@ -2054,16 +2164,28 @@ mod tests {
         let s = fingerprint_sample(&bytes);
         assert!(s.starts_with("system=\""), "{s}");
         // 空白压缩为单空格
-        assert!(s.contains("Claude, running inside the VS Code extension."), "{s}");
+        assert!(
+            s.contains("Claude, running inside the VS Code extension."),
+            "{s}"
+        );
         // 工具名列表（可识别 IDE harness 形态）
-        assert!(s.contains("tools=[mcp__ide__getDiagnostics,read_file]"), "{s}");
+        assert!(
+            s.contains("tools=[mcp__ide__getDiagnostics,read_file]"),
+            "{s}"
+        );
         // 非 JSON body 不 panic
         assert_eq!(fingerprint_sample(b"not json"), "body 解析失败");
         // 无 tools → 不输出 tools 段
-        let s2 = fingerprint_sample(&serde_json::to_vec(&json!({
-            "messages":[{"role":"system","content":"sys"}]
-        })).unwrap());
-        assert!(s2.starts_with("system=\"sys\"") && !s2.contains("tools="), "{s2}");
+        let s2 = fingerprint_sample(
+            &serde_json::to_vec(&json!({
+                "messages":[{"role":"system","content":"sys"}]
+            }))
+            .unwrap(),
+        );
+        assert!(
+            s2.starts_with("system=\"sys\"") && !s2.contains("tools="),
+            "{s2}"
+        );
     }
 
     /// 指纹样本截断与 blocks 形态 content：2000 字符截断（issue #195 三期
@@ -2105,7 +2227,10 @@ mod tests {
             ]
         });
         let s = fingerprint_sample(&serde_json::to_vec(&body).unwrap());
-        assert!(!s.starts_with("system=\"\""), "developer 角色应参与取样: {s}");
+        assert!(
+            !s.starts_with("system=\"\""),
+            "developer 角色应参与取样: {s}"
+        );
         assert!(s.contains("DeepSeek Harness"), "{s}");
 
         // 数组块形态的 developer content 同样参与取样
@@ -2142,7 +2267,10 @@ mod tests {
         let tpl = default_template_map();
         let v = "You are Claude Code, Anthropic's official CLI for Claude, running inside the VS Code extension.";
         let out = apply_template_map(v, &tpl);
-        assert!(out.contains("official CLI tool for Claude, running inside"), "{out}");
+        assert!(
+            out.contains("official CLI tool for Claude, running inside"),
+            "{out}"
+        );
         assert!(!out.contains("CLI for Claude,"), "{out}");
         // 句号形态仍由原规则覆盖，互不干扰
         let plain = "You are Claude Code, Anthropic's official CLI for Claude.";
@@ -2192,11 +2320,9 @@ mod tests {
         assert!(merged2.iter().any(|(f, t)| f
             == "You are Claude Code, Anthropic's official CLI for Claude."
             && t.is_empty()));
-        assert!(merged2
-            .iter()
-            .any(|(f, _)| f.starts_with(
-                "You are Claude Code, Anthropic's official CLI for Claude,"
-            )));
+        assert!(merged2.iter().any(
+            |(f, _)| f.starts_with("You are Claude Code, Anthropic's official CLI for Claude,")
+        ));
         // to null = 停用（从生效表移除，原句透传）
         let merged3 = merged_template_rules(Some(vec![(
             "You are Claude Code, Anthropic's official CLI for Claude.".to_string(),
@@ -2205,11 +2331,9 @@ mod tests {
         assert!(!merged3
             .iter()
             .any(|(f, _)| f == "You are Claude Code, Anthropic's official CLI for Claude."));
-        assert!(merged3
-            .iter()
-            .any(|(f, _)| f.starts_with(
-                "You are Claude Code, Anthropic's official CLI for Claude,"
-            )));
+        assert!(merged3.iter().any(
+            |(f, _)| f.starts_with("You are Claude Code, Anthropic's official CLI for Claude,")
+        ));
     }
 
     /// 存量数据兼容（3.7.11 修复）：旧 JSON 的 to:"" 反序列化为 Some("") = 剥离，
@@ -2221,7 +2345,9 @@ mod tests {
             serde_json::from_str(r#"{"templates":[{"from":"FP_SENTENCE","to":""}]}"#).unwrap();
         let merged = merged_template_rules(file.into_rules());
         assert!(
-            merged.iter().any(|(f, t)| f == "FP_SENTENCE" && t.is_empty()),
+            merged
+                .iter()
+                .any(|(f, t)| f == "FP_SENTENCE" && t.is_empty()),
             "存量空 to 行应保持剥离语义，{merged:?}"
         );
         // 新形状：to 缺省/null → 停用默认规则
@@ -2240,8 +2366,42 @@ mod tests {
 
     fn rewrite(v: Value, effort: Option<&str>) -> Value {
         let src = serde_json::to_vec(&v).unwrap();
-        let out = prepare_wb_chat_body(&src, "glm-5.3", "4487568582777872", "conv-1", effort, true, NO_TPL, 0, false);
+        let out = prepare_wb_chat_body(
+            &src,
+            "glm-5.3",
+            "4487568582777872",
+            "conv-1",
+            effort,
+            true,
+            NO_TPL,
+            0,
+            false,
+        );
         serde_json::from_slice(&out).unwrap()
+    }
+
+    /// 跨池 fallback 会让同一标题请求经过两次 prepare：body 必须保持纯用户原话，
+    /// 标题前缀由上游按 `X-Agent-Purpose` 生成，避免叠加两次。
+    #[test]
+    fn title_prepare_is_idempotent() {
+        let title = json!({
+            "model": "glm-5.3",
+            "messages": [
+                {"role": "system", "content": "Generate a concise title that captures the main topic"},
+                {"role": "user", "content": "<session>长沙近一周天气</session>"}
+            ]
+        });
+        let once = rewrite(title, None);
+        let twice = rewrite(once, None);
+        assert_eq!(twice["user_input"], "长沙近一周天气");
+        let last_user = twice["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .unwrap();
+        assert_eq!(last_user["content"], "长沙近一周天气");
     }
 
     /// prompt_cache_key 按账号硬隔离：同账号+同会话稳定；跨账号键必不同
@@ -2249,21 +2409,58 @@ mod tests {
     fn prompt_cache_key_hard_isolated_per_account() {
         let src = json!({"messages":[{"role":"system","content":"s"}]});
         let src_bytes = serde_json::to_vec(&src).unwrap();
-        let out = prepare_wb_chat_body(&src_bytes, "m", "4487568582777872", "conv-1", None, false, NO_TPL, 0, false);
+        let out = prepare_wb_chat_body(
+            &src_bytes,
+            "m",
+            "4487568582777872",
+            "conv-1",
+            None,
+            false,
+            NO_TPL,
+            0,
+            false,
+        );
         let v: Value = serde_json::from_slice(&out).unwrap();
         let key = v["prompt_cache_key"].as_str().unwrap();
-        assert!(key.starts_with("wb-44875685-"), "键首段为账号 uid 前 8 位: {key}");
+        assert!(
+            key.starts_with("wb-44875685-"),
+            "键首段为账号 uid 前 8 位: {key}"
+        );
         // 同账号同会话：稳定（可重复调用命中同一缓存键）
-        let out2 = prepare_wb_chat_body(&src_bytes, "m", "4487568582777872", "conv-1", None, false, NO_TPL, 0, false);
+        let out2 = prepare_wb_chat_body(
+            &src_bytes,
+            "m",
+            "4487568582777872",
+            "conv-1",
+            None,
+            false,
+            NO_TPL,
+            0,
+            false,
+        );
         let v2: Value = serde_json::from_slice(&out2).unwrap();
         assert_eq!(v2["prompt_cache_key"], v["prompt_cache_key"]);
         // 跨账号：键必不同（硬隔离——跨账号命中前缀缓存 = 对话内容泄露）
-        let out3 = prepare_wb_chat_body(&src_bytes, "m", "1335050000000000", "conv-1", None, false, NO_TPL, 0, false);
+        let out3 = prepare_wb_chat_body(
+            &src_bytes,
+            "m",
+            "1335050000000000",
+            "conv-1",
+            None,
+            false,
+            NO_TPL,
+            0,
+            false,
+        );
         let v3: Value = serde_json::from_slice(&out3).unwrap();
         assert_ne!(v3["prompt_cache_key"], v["prompt_cache_key"]);
-        assert!(v3["prompt_cache_key"].as_str().unwrap().starts_with("wb-13350500-"));
+        assert!(v3["prompt_cache_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("wb-13350500-"));
         // uid 缺失不注入（宁缺勿造）
-        let out4 = prepare_wb_chat_body(&src_bytes, "m", "", "conv-1", None, false, NO_TPL, 0, false);
+        let out4 =
+            prepare_wb_chat_body(&src_bytes, "m", "", "conv-1", None, false, NO_TPL, 0, false);
         let v4: Value = serde_json::from_slice(&out4).unwrap();
         assert!(v4.get("prompt_cache_key").is_none());
     }
@@ -2301,10 +2498,69 @@ mod tests {
 
     #[test]
     fn forces_stream_and_sets_conversation() {
-        let out = rewrite(json!({"model":"glm-5.3","stream":false,"messages":[]}), None);
+        let out = rewrite(
+            json!({"model":"glm-5.3","stream":false,"messages":[]}),
+            None,
+        );
         assert_eq!(out["stream"], json!(true));
         assert_eq!(out["conversation_id"], json!("conv-1"));
         assert_eq!(out["model"], json!("glm-5.3"));
+    }
+
+    /// 官网明细的「会话说明」列：Buddy 侧注入 user_input，但标题前缀由上游按
+    /// `X-Agent-Purpose: conversation_topic` 生成，body 里只放纯用户原话。
+    #[test]
+    fn injects_user_input_with_title_prefix() {
+        // 普通提问：原样、无前缀
+        let out = rewrite(
+            json!({"messages": [{"role": "user", "content": "<user_query>你是"}]}),
+            None,
+        );
+        assert_eq!(out["user_input"], json!("你是"));
+        // 标题生成请求（system 含标题指令 + 无 tools）→ 纯原话，前缀交给上游
+        let title = rewrite(
+            json!({"messages": [
+                {"role": "system", "content": "Generate a concise title for this session"},
+                {"role": "user", "content": "<session>你好啊</session>"}
+            ]}),
+            None,
+        );
+        assert_eq!(title["user_input"], json!("你好啊"));
+        // 关键：Buddy 上游的会话说明取自 messages 的 user 原文（不读 user_input），
+        // 所以标题请求还须改写 messages，否则官网仍显示 `<session> 你好啊 </session>`
+        let last_user = title["messages"]
+            .as_array()
+            .and_then(|a| a.iter().rev().find(|m| m["role"] == "user"))
+            .expect("必须保留 user 消息");
+        let text = match &last_user["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(blocks) => blocks
+                .iter()
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(""),
+            _ => String::new(),
+        };
+        assert_eq!(text, "你好啊", "messages 正文只保留纯原话");
+        // 普通提问的 messages 不得被改写（messages[0] 是兜底 system，须按 role 找 user）
+        let plain = rewrite(
+            json!({"messages": [{"role": "user", "content": "查一下天气"}]}),
+            None,
+        );
+        let plain_user = plain["messages"]
+            .as_array()
+            .and_then(|a| a.iter().rev().find(|m| m["role"] == "user"))
+            .expect("必须保留 user 消息");
+        let plain_text = match &plain_user["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(b) => b
+                .iter()
+                .filter_map(|x| x["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(""),
+            _ => String::new(),
+        };
+        assert_eq!(plain_text, "查一下天气", "真实提问的 messages 不得被改写");
     }
 
     #[test]
@@ -2325,7 +2581,10 @@ mod tests {
 
     #[test]
     fn effort_injected_or_removed() {
-        let out = rewrite(json!({"messages":[],"reasoning_effort":"xhigh"}), Some("medium"));
+        let out = rewrite(
+            json!({"messages":[],"reasoning_effort":"xhigh"}),
+            Some("medium"),
+        );
         assert_eq!(out["reasoning_effort"], json!("medium"));
         let out = rewrite(json!({"messages":[],"reasoning_effort":"high"}), None);
         assert!(out.get("reasoning_effort").is_none());
@@ -2398,10 +2657,14 @@ mod tests {
         assert!(out.contains("CLI tool"));
         assert!(!out.contains("official CLI for Claude."));
         // Main branch → Default branch（两种原文写法都覆盖）
-        assert!(apply_template_map("Main branch (you will usually use this for PRs)", &tpl)
-            .starts_with("Default branch"));
-        assert!(apply_template_map("Main branch (you will usually use this with PRs)", &tpl)
-            .starts_with("Default branch"));
+        assert!(
+            apply_template_map("Main branch (you will usually use this for PRs)", &tpl)
+                .starts_with("Default branch")
+        );
+        assert!(
+            apply_template_map("Main branch (you will usually use this with PRs)", &tpl)
+                .starts_with("Default branch")
+        );
         // 无指纹内容零改动（预检短路）
         let plain = "普通中文内容不清洗";
         assert_eq!(apply_template_map(plain, &tpl), plain);
@@ -2421,9 +2684,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains(
-                "You help the user with programming work using the glm-5.3-flash model."
-            ),
+            out.contains("You help the user with programming work using the glm-5.3-flash model."),
             "{out}"
         );
         assert!(!out.contains("powered by"), "{out}");
@@ -2466,7 +2727,9 @@ mod tests {
         assert!(!out.contains("harness"), "{out}");
         // 尾句保留（只改身份句本体）
         assert!(
-            out.ends_with("Help the user accomplish their goals using the tools you have available."),
+            out.ends_with(
+                "Help the user accomplish their goals using the tools you have available."
+            ),
             "{out}"
         );
         // 改写结果不再命中任何规则（幂等安全）
@@ -2526,7 +2789,11 @@ mod tests {
                 "品牌词残留: {v} → {out}"
             );
             assert!(!out.contains("powered by"), "{out}");
-            assert_eq!(apply_template_map(&out, &tpl), out, "改写须幂等: {v} → {out}");
+            assert_eq!(
+                apply_template_map(&out, &tpl),
+                out,
+                "改写须幂等: {v} → {out}"
+            );
         }
         // 默认+激进合并表口径：同款净改写，激进兜底不破坏
         let mut agg = default_template_map();
@@ -2538,7 +2805,11 @@ mod tests {
                 "品牌词残留: {v} → {out}"
             );
             assert!(!out.contains("powered by"), "{out}");
-            assert_eq!(apply_template_map(&out, &agg), out, "改写须幂等: {v} → {out}");
+            assert_eq!(
+                apply_template_map(&out, &agg),
+                out,
+                "改写须幂等: {v} → {out}"
+            );
         }
     }
 
@@ -2571,12 +2842,18 @@ mod tests {
         // 截断之外时（Fatal 站点对清洗产物取上下文的口径），±80 字符片段
         // 仍可定位残留原文
         let washed = json!({"messages":[{"role":"system","content":out}]});
-        assert_eq!(residual_fingerprint_note(&serde_json::to_vec(&washed).unwrap()), None);
+        assert_eq!(
+            residual_fingerprint_note(&serde_json::to_vec(&washed).unwrap()),
+            None
+        );
         let deep = json!({"messages":[{"role":"system","content":"该预设基于 DeepSeek Harness 的只读工具集构建，本机已安装 code-review 插件（只读审查模式），默认只读。"}]});
         assert_eq!(residual_fingerprint_context(&washed), String::new());
         let ctx = residual_fingerprint_context(&deep);
         assert!(ctx.contains("deepseek harness"), "{ctx}");
-        assert!(ctx.contains("dsh-code-review") || ctx.contains("预设"), "{ctx}");
+        assert!(
+            ctx.contains("dsh-code-review") || ctx.contains("预设"),
+            "{ctx}"
+        );
         // 三期扩展（B4b 对齐）：工具描述通道命中时上下文可提取——旧版只扫
         // system，描述命中只剩词无上下文，热修规则无从生成
         let desc_hit = json!({"messages":[{"role":"user","content":"hi"}],"tools":[
@@ -2627,7 +2904,10 @@ mod tests {
             "You help the user with programming work using the buddy/deepseek-v9-flash model."
         );
         // glm- 前缀句仍由既有规则覆盖，新前缀兜底不破坏其改写
-        let out3 = apply_template_map("You are a coding agent powered by the glm-5.3-flash model.", &agg);
+        let out3 = apply_template_map(
+            "You are a coding agent powered by the glm-5.3-flash model.",
+            &agg,
+        );
         assert_eq!(
             out3,
             "You help the user with programming work using the glm-5.3-flash model."
@@ -2691,8 +2971,14 @@ mod tests {
         let src = "You are ZCode, an interactive coding agent You are an interactive ZCode agent that helps users with software engineering tasks. IMPORTANT: Assist with authorized security testing...";
         let out = apply_template_map(src, &tpl);
         assert!(!out.contains("ZCode"), "{out}");
-        assert!(out.starts_with("You are an interactive coding agent"), "{out}");
-        assert!(out.contains("an interactive agent that helps users with software engineering tasks"), "{out}");
+        assert!(
+            out.starts_with("You are an interactive coding agent"),
+            "{out}"
+        );
+        assert!(
+            out.contains("an interactive agent that helps users with software engineering tasks"),
+            "{out}"
+        );
         // 改写结果不再命中任何规则（幂等安全）
         assert_eq!(apply_template_map(&out, &tpl), out);
     }
@@ -2728,7 +3014,10 @@ mod tests {
         let out3 = apply_template_map("You are QoderWork, an agent for daily productivity.", &agg);
         assert!(!out3.to_lowercase().contains("qoder"), "{out3}");
         // 中段品牌词组变体（非 "You are" 开头的正文品牌句）
-        let out4 = apply_template_map("This agent was developed by Qoder team for desktop use.", &agg);
+        let out4 = apply_template_map(
+            "This agent was developed by Qoder team for desktop use.",
+            &agg,
+        );
         assert!(!out4.to_lowercase().contains("qoder"), "{out4}");
     }
 
@@ -2768,7 +3057,11 @@ mod tests {
             for m in RESIDUAL_MARKERS {
                 assert!(!low.contains(*m), "改写句残留特征词 {m}: {from} → {out}");
             }
-            assert_eq!(apply_template_map(&out, &tpl), out, "改写须幂等: {from} → {out}");
+            assert_eq!(
+                apply_template_map(&out, &tpl),
+                out,
+                "改写须幂等: {from} → {out}"
+            );
         }
     }
 
@@ -2837,7 +3130,10 @@ mod tests {
         });
         let body2 = serde_json::to_vec(&v2).unwrap();
         let sample2 = fingerprint_sample(&body2);
-        assert!(!sample2.contains("dsh-code-review"), "2000 窗口外不应入样本");
+        assert!(
+            !sample2.contains("dsh-code-review"),
+            "2000 窗口外不应入样本"
+        );
         assert!(sample2.contains('…'), "超长样本未标截断");
     }
 
@@ -2893,7 +3189,10 @@ mod tests {
         // sanitize 关闭时跳过该预处理（与指纹清洗开关联动 §5.5 #9）
         let out = prepare_wb_chat_body(&src_bytes, "m", "", "", None, false, &tpl, 0, false);
         let v: Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(v["messages"][0]["content"], json!("You are Claude Code, Anthropic's official CLI for Claude."));
+        assert_eq!(
+            v["messages"][0]["content"],
+            json!("You are Claude Code, Anthropic's official CLI for Claude.")
+        );
     }
 
     /// 回归：连续两条 role:"tool" 消息不合并，tool_call_id 逐条保留；
@@ -2901,32 +3200,41 @@ mod tests {
     #[test]
     fn tool_messages_never_merge_and_keep_call_ids() {
         // 输入自带首条 system：不触发兜底注入
-        let out = rewrite(json!({"messages":[
-            {"role":"system","content":"sys"},
-            {"role":"assistant","content":null,
-             "tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]},
-            {"role":"tool","tool_call_id":"c1","content":"r1"},
-            {"role":"tool","tool_call_id":"c2","content":"r2"},
-        ]}), None);
+        let out = rewrite(
+            json!({"messages":[
+                {"role":"system","content":"sys"},
+                {"role":"assistant","content":null,
+                 "tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]},
+                {"role":"tool","tool_call_id":"c1","content":"r1"},
+                {"role":"tool","tool_call_id":"c2","content":"r2"},
+            ]}),
+            None,
+        );
         let msgs = out["messages"].as_array().unwrap();
         assert_eq!(msgs.len(), 4, "连续两条 role:tool 不合并");
         assert_eq!(msgs[2]["tool_call_id"], json!("c1"));
         assert_eq!(msgs[3]["tool_call_id"], json!("c2"));
         // 连续 user 仍合并（system 兜底注入后共 2 条）
-        let out = rewrite(json!({"messages":[
-            {"role":"system","content":"sys"},
-            {"role":"user","content":"a"},
-            {"role":"user","content":"b"},
-        ]}), None);
+        let out = rewrite(
+            json!({"messages":[
+                {"role":"system","content":"sys"},
+                {"role":"user","content":"a"},
+                {"role":"user","content":"b"},
+            ]}),
+            None,
+        );
         let msgs = out["messages"].as_array().unwrap();
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[1]["content"], json!("a\n\nb"));
         // tool 之后的 user 消息不得并入 tool 消息
-        let out = rewrite(json!({"messages":[
-            {"role":"system","content":"sys"},
-            {"role":"tool","tool_call_id":"c1","content":"r"},
-            {"role":"user","content":"继续"},
-        ]}), None);
+        let out = rewrite(
+            json!({"messages":[
+                {"role":"system","content":"sys"},
+                {"role":"tool","tool_call_id":"c1","content":"r"},
+                {"role":"user","content":"继续"},
+            ]}),
+            None,
+        );
         assert_eq!(out["messages"].as_array().unwrap().len(), 3);
     }
 
@@ -2934,7 +3242,10 @@ mod tests {
     #[test]
     fn external_template_rules_apply_without_hardcoded_precheck() {
         let tpl = vec![("FooBar".to_string(), "Baz".to_string())];
-        assert_eq!(apply_template_map("hello FooBar world", &tpl), "hello Baz world");
+        assert_eq!(
+            apply_template_map("hello FooBar world", &tpl),
+            "hello Baz world"
+        );
         // 空映射表 → 原样
         assert_eq!(apply_template_map("Claude Code", NO_TPL), "Claude Code");
         // 无规则命中的内容零改动（原「预检短路」语义由无命中自然保证）
@@ -2956,7 +3267,9 @@ mod tests {
         let tpl = default_template_map();
         let out = prepare_wb_chat_body(&src_bytes, "m", "", "", None, true, &tpl, 0, false);
         let v: Value = serde_json::from_slice(&out).unwrap();
-        let args = v["messages"][1]["tool_calls"][0]["function"]["arguments"].as_str().unwrap();
+        let args = v["messages"][1]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap();
         assert!(args.contains("CLI tool"));
         assert!(!args.contains("official CLI for Claude."));
         // arguments 仍是合法 JSON（结构未被清洗破坏）
@@ -2978,13 +3291,22 @@ mod tests {
     #[test]
     fn tool_choice_name_bearing_objects_normalize_to_name() {
         // 缺 type 的 function 对象 → name（旧实现误归 auto 丢失指定意图）
-        let out = rewrite(json!({"messages":[],"tool_choice":{"function":{"name":"get_weather"}}}), None);
+        let out = rewrite(
+            json!({"messages":[],"tool_choice":{"function":{"name":"get_weather"}}}),
+            None,
+        );
         assert_eq!(out["tool_choice"], json!("get_weather"));
         // 未知 type 但带 function.name → name
-        let out = rewrite(json!({"messages":[],"tool_choice":{"type":"custom","function":{"name":"t"}}}), None);
+        let out = rewrite(
+            json!({"messages":[],"tool_choice":{"type":"custom","function":{"name":"t"}}}),
+            None,
+        );
         assert_eq!(out["tool_choice"], json!("t"));
         // 既有形态回归：type=function → name
-        let out = rewrite(json!({"messages":[],"tool_choice":{"type":"function","function":{"name":"f"}}}), None);
+        let out = rewrite(
+            json!({"messages":[],"tool_choice":{"type":"function","function":{"name":"f"}}}),
+            None,
+        );
         assert_eq!(out["tool_choice"], json!("f"));
         // 无 name 的未知形态 → auto
         let out = rewrite(json!({"messages":[],"tool_choice":{"type":"weird"}}), None);
@@ -3015,7 +3337,8 @@ mod tests {
         assert!(out.starts_with("You are Codex, a coding agent built on GPT-5."));
         assert!(!out.contains("based on GPT-5"));
         // v4 harness 首句（同上新版 codex.exe 实证，CLI 官方 harness）
-        let v4 = "You are a coding agent running in the Codex CLI, a terminal-based coding assistant.";
+        let v4 =
+            "You are a coding agent running in the Codex CLI, a terminal-based coding assistant.";
         let out = apply_template_map(v4, &tpl);
         assert_ne!(out, v4);
         assert!(out.starts_with("You are a coding agent working in the Codex CLI"));
@@ -3062,7 +3385,10 @@ mod tests {
         // sanitize=false 原样透传（清洗开关联动）
         let out = prepare_wb_chat_body(&src_bytes, "m", "", "", None, false, &tpl, 0, false);
         let v: Value = serde_json::from_slice(&out).unwrap();
-        assert!(v["messages"][0]["content"].as_str().unwrap().contains("based on GPT-5"));
+        assert!(v["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("based on GPT-5"));
     }
 
     /// Codex 0.145.0 三句端到端（responses_to_chat 投影后的 system 消息形态）：
@@ -3094,7 +3420,10 @@ mod tests {
         assert!(!s.contains("led by OpenAI"), "{s}");
         assert!(!s.contains("old Codex language model"), "{s}");
         // user 正文品牌词不动
-        assert_eq!(v["messages"][1]["content"], json!("Codex CLI 怎么配置 MCP？"));
+        assert_eq!(
+            v["messages"][1]["content"],
+            json!("Codex CLI 怎么配置 MCP？")
+        );
         // 改写结果幂等 + 残指纹自检 None（设计性口径锁定）
         assert_eq!(apply_template_map(s, &tpl), s);
         assert_eq!(residual_fingerprint_note(&out), None);
@@ -3148,7 +3477,10 @@ mod tests {
         tpl.extend(aggressive_template_rules());
         let src = "You are Trae AI, powered by the glm model. Help the user with coding.";
         let out = apply_template_map(src, &tpl);
-        assert!(out.starts_with("You are an AI assistant, powered by"), "{out}");
+        assert!(
+            out.starts_with("You are an AI assistant, powered by"),
+            "{out}"
+        );
         assert!(!out.contains("assistant AI"), "{out}");
     }
 
@@ -3162,7 +3494,10 @@ mod tests {
         // 已知整句（默认表命中，aggressive 不再参与）
         let known = "You are ZCode, an interactive coding agent. Review my diff.";
         let out = apply_template_map(known, &tpl);
-        assert!(out.starts_with("You are an interactive coding agent"), "{out}");
+        assert!(
+            out.starts_with("You are an interactive coding agent"),
+            "{out}"
+        );
         assert!(!out.contains("ZCode"), "{out}");
         // 未知变体（默认表未覆盖，aggressive 短前缀兜底）
         let variant = "You are ZCode v9, the ultimate harness. Do the task.";
@@ -3213,7 +3548,10 @@ mod tests {
         assert!(!d0.contains("TraeCode"));
 
         // 工具 2：无指纹原样保留
-        assert_eq!(tools[1]["function"]["description"], json!("Reads a file from disk."));
+        assert_eq!(
+            tools[1]["function"]["description"],
+            json!("Reads a file from disk.")
+        );
         // 工具 3：无 description 字段的工具不误伤
         assert_eq!(tools[2]["type"], json!("web_search"));
         assert!(tools[2].get("function").is_none());
@@ -3255,7 +3593,10 @@ mod tests {
             assert_eq!(apply_template_map_seeded("FP_S", &single, seed), "Only");
         }
         // seed=0 稳定入口（Trae 池）：确定性行为
-        assert_eq!(apply_template_map("FP_M", &tpls), apply_template_map("FP_M", &tpls));
+        assert_eq!(
+            apply_template_map("FP_M", &tpls),
+            apply_template_map("FP_M", &tpls)
+        );
         // 剥离候选（空串）合法：命中即删除原文
         let strip = vec![("FP_X".to_string(), String::new())];
         assert_eq!(apply_template_map_seeded("a FP_X b", &strip, 5), "a  b");
@@ -3301,7 +3642,8 @@ mod tests {
             "You are FP_E2E".to_string(),
             "You are Candidate One|You are Candidate Two".to_string(),
         )];
-        let src = json!({"messages":[{"role":"system","content":"You are FP_E2E, a test harness."}]});
+        let src =
+            json!({"messages":[{"role":"system","content":"You are FP_E2E, a test harness."}]});
         let src_bytes = serde_json::to_vec(&src).unwrap();
         let mut outs = std::collections::HashSet::new();
         for seed in 0u64..6 {
@@ -3340,8 +3682,8 @@ mod tests {
         // 非 JSON body → None 不 panic
         assert_eq!(residual_fingerprint_note(b"not json"), None);
         // 无 system 消息 → None（user 正文品牌词不误报）
-        let nosys =
-            serde_json::to_vec(&json!({"messages":[{"role":"user","content":"opencode"}]})).unwrap();
+        let nosys = serde_json::to_vec(&json!({"messages":[{"role":"user","content":"opencode"}]}))
+            .unwrap();
         assert_eq!(residual_fingerprint_note(&nosys), None);
     }
 
@@ -3382,13 +3724,18 @@ mod tests {
     #[test]
     fn aggressive_rewrite_gated_by_flag_and_normal_first() {
         // 默认表未覆盖的未知 opencode 变体：aggressive=false 原样、true 兜底改写
-        let variant = "You are opencode, a brand new interactive CLI flavor that helps users with code.";
+        let variant =
+            "You are opencode, a brand new interactive CLI flavor that helps users with code.";
         let src = json!({"messages":[{"role":"system","content":variant}]});
         let src_bytes = serde_json::to_vec(&src).unwrap();
         let tpl = default_template_map();
         let out0 = prepare_wb_chat_body(&src_bytes, "m", "", "", None, true, &tpl, 0, false);
         let v0: Value = serde_json::from_slice(&out0).unwrap();
-        assert_eq!(v0["messages"][0]["content"], json!(variant), "首轮不应用激进规则");
+        assert_eq!(
+            v0["messages"][0]["content"],
+            json!(variant),
+            "首轮不应用激进规则"
+        );
         let out1 = prepare_wb_chat_body(&src_bytes, "m", "", "", None, true, &tpl, 0, true);
         let v1: Value = serde_json::from_slice(&out1).unwrap();
         let s1 = v1["messages"][0]["content"].as_str().unwrap();
@@ -3412,7 +3759,10 @@ mod tests {
         let out4 = prepare_wb_chat_body(&b4, "m", "", "", None, true, &tpl, 0, true);
         let v4: Value = serde_json::from_slice(&out4).unwrap();
         let s4 = v4["messages"][0]["content"].as_str().unwrap();
-        assert!(s4.contains("that helps the user with programming work"), "{s4}");
+        assert!(
+            s4.contains("that helps the user with programming work"),
+            "{s4}"
+        );
         assert!(!s4.contains("DeepSeek Harness"), "{s4}");
     }
 
@@ -3456,7 +3806,11 @@ mod tests {
         let tpl_plain = default_template_map();
         let out0 = prepare_wb_chat_body(&b2, "m", "", "", None, true, &tpl_plain, 0, false);
         let v0: Value = serde_json::from_slice(&out0).unwrap();
-        assert_eq!(v0["messages"][0]["content"], json!(variant), "首轮不应用激进规则");
+        assert_eq!(
+            v0["messages"][0]["content"],
+            json!(variant),
+            "首轮不应用激进规则"
+        );
         let out1 = prepare_wb_chat_body(&b2, "m", "", "", None, true, &tpl_plain, 0, true);
         let v1: Value = serde_json::from_slice(&out1).unwrap();
         let s1 = v1["messages"][0]["content"].as_str().unwrap();
@@ -3477,7 +3831,9 @@ mod tests {
     /// 不互吞；坏 body 落「body 解析失败」兜底不 panic
     #[test]
     fn empty_sample_note_gated_by_exhaust_tag() {
-        let _guard = fp_sample_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = fp_sample_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         fingerprint_sample_entries_clear();
         let body = serde_json::to_vec(&json!({
             "messages":[{"role":"system","content":"You are opencode, an interactive CLI tool that helps users with software engineering tasks."}],
@@ -3487,7 +3843,10 @@ mod tests {
         // 非指纹拦截收尾：空串注记、不采样
         assert_eq!(empty_sample_note("POOL_EXHAUSTED", "trae", &body), "");
         assert_eq!(empty_sample_note("", "wb", &body), "");
-        assert!(fingerprint_sample_entries().is_empty(), "非指纹拦截收尾不采样");
+        assert!(
+            fingerprint_sample_entries().is_empty(),
+            "非指纹拦截收尾不采样"
+        );
         // 命中收尾：返回注记并落缓冲（system 画像 + 工具名画像）
         let note = empty_sample_note("CHANNEL_FINGERPRINT_BLOCK", "trae", &body);
         assert!(note.starts_with(" 指纹样本: system=\""), "{note}");
@@ -3546,13 +3905,20 @@ mod tests {
         let reverse = apply_tool_alias_forward(&mut buf, &alias_rules()).expect("应发生改写");
         let v: Value = serde_json::from_slice(&buf).unwrap();
         assert_eq!(v["tools"][0]["function"]["name"], json!("ask_user"));
-        assert_eq!(v["tools"][1]["function"]["name"], json!("grep"), "通用名不改");
+        assert_eq!(
+            v["tools"][1]["function"]["name"],
+            json!("grep"),
+            "通用名不改"
+        );
         assert_eq!(v["tool_choice"], json!("ask_user"));
         assert_eq!(
             v["messages"][1]["tool_calls"][0]["function_call"]["name"],
             json!("ask_user")
         );
-        assert_eq!(reverse.get("ask_user").map(String::as_str), Some("ask_user_question"));
+        assert_eq!(
+            reverse.get("ask_user").map(String::as_str),
+            Some("ask_user_question")
+        );
     }
 
     /// 零命中返回 None（响应侧零开销直通）：无 tools 请求 / 工具名均不在表内
@@ -3585,7 +3951,11 @@ mod tests {
         let reverse = apply_tool_alias_forward(&mut buf, &rules).unwrap();
         let v: Value = serde_json::from_slice(&buf).unwrap();
         assert_eq!(v["tools"][0]["function"]["name"], json!("shared"));
-        assert_eq!(v["tools"][1]["function"]["name"], json!("tool_b"), "冲突第二个不改写");
+        assert_eq!(
+            v["tools"][1]["function"]["name"],
+            json!("tool_b"),
+            "冲突第二个不改写"
+        );
         assert_eq!(reverse.get("shared").map(String::as_str), Some("tool_a"));
     }
 
@@ -3614,7 +3984,10 @@ mod tests {
             "碰撞规则整条跳过：零改写返回 None"
         );
         let v: Value = serde_json::from_slice(&buf).unwrap();
-        assert_eq!(v["tools"][0]["function"]["name"], json!("ask_user_question"));
+        assert_eq!(
+            v["tools"][0]["function"]["name"],
+            json!("ask_user_question")
+        );
         assert_eq!(v["tools"][1]["function"]["name"], json!("ask_user"));
         assert_eq!(v["tool_choice"], json!("ask_user_question"));
         assert_eq!(
@@ -3664,7 +4037,11 @@ mod tests {
         let mut buf = serde_json::to_vec(&body).unwrap();
         let reverse = apply_tool_alias_forward(&mut buf, &rules).unwrap();
         let v: Value = serde_json::from_slice(&buf).unwrap();
-        assert_eq!(v["tools"][0]["function"]["name"], json!("b"), "a→b（b 已让出）");
+        assert_eq!(
+            v["tools"][0]["function"]["name"],
+            json!("b"),
+            "a→b（b 已让出）"
+        );
         assert_eq!(v["tools"][1]["function"]["name"], json!("c"), "b→c");
         assert_eq!(reverse.get("b").map(String::as_str), Some("a"));
         assert_eq!(reverse.get("c").map(String::as_str), Some("b"));
@@ -3714,7 +4091,12 @@ mod tests {
             assert!(rules.iter().any(|(f, _)| f == from), "{from} 应在默认表");
         }
         // Codex 独家（patch 协议 + 计划跟踪 + 0.145.0 补 goal 管理面与用户输入通道）
-        for from in ["apply_patch", "update_plan", "update_goal", "request_user_input"] {
+        for from in [
+            "apply_patch",
+            "update_plan",
+            "update_goal",
+            "request_user_input",
+        ] {
             assert!(rules.iter().any(|(f, _)| f == from), "{from} 应在默认表");
         }
         // DSH 独家（0.2.1-rc.2 抓包实证；6 个同名工具经 Trae 段规则覆盖，
@@ -3760,7 +4142,13 @@ mod tests {
         }
         // Qoder 独家（0.4.11 混淆包逆向实证；与 Claude Code 同构的同名工具经
         // Claude Code 段天然覆盖，此为独家名——mcp 三件套 + 团队协作两件）
-        for from in ["mcp_list", "mcp_get", "mcp_call", "SendMessage", "TaskCreate"] {
+        for from in [
+            "mcp_list",
+            "mcp_get",
+            "mcp_call",
+            "SendMessage",
+            "TaskCreate",
+        ] {
             assert!(rules.iter().any(|(f, _)| f == from), "{from} 应在默认表");
         }
         // 别名卫生：非空、互不相同、不与任何规则 from 重名
@@ -3768,7 +4156,11 @@ mod tests {
         let froms: Vec<&str> = rules.iter().map(|(f, _)| f.as_str()).collect();
         for a in &aliases {
             assert!(!a.is_empty());
-            assert_eq!(aliases.iter().filter(|x| *x == a).count(), 1, "别名 {a} 重复");
+            assert_eq!(
+                aliases.iter().filter(|x| *x == a).count(),
+                1,
+                "别名 {a} 重复"
+            );
             assert!(!froms.contains(a), "别名 {a} 与规则 from 重名");
         }
     }
@@ -3788,9 +4180,15 @@ mod tests {
             apply_tool_alias_forward(&mut buf, &default_tool_alias_rules()).expect("应发生改写");
         let v: Value = serde_json::from_slice(&buf).unwrap();
         assert_eq!(v["tools"][0]["function"]["name"], json!("tool_cache"));
-        assert_eq!(v["tools"][1]["function"]["name"], json!("read_source_image"));
+        assert_eq!(
+            v["tools"][1]["function"]["name"],
+            json!("read_source_image")
+        );
         assert_eq!(v["tools"][2]["function"]["name"], json!("runtime_status"));
-        assert_eq!(reverse.get("tool_cache").map(String::as_str), Some("acp_cache"));
+        assert_eq!(
+            reverse.get("tool_cache").map(String::as_str),
+            Some("acp_cache")
+        );
         assert_eq!(
             reverse.get("read_source_image").map(String::as_str),
             Some("acp_read_original_image")
@@ -3833,7 +4231,10 @@ mod tests {
         // 通配：前缀替换
         assert_eq!(v["tools"][0]["function"]["name"], json!("tool_initialize"));
         // 精确规则优先：不走通配产物 tool_read_original_image
-        assert_eq!(v["tools"][1]["function"]["name"], json!("read_source_image"));
+        assert_eq!(
+            v["tools"][1]["function"]["name"],
+            json!("read_source_image")
+        );
         assert_eq!(v["tools"][2]["function"]["name"], json!("tool_new_session"));
         assert_eq!(v["tool_choice"], json!("tool_new_session"));
         assert_eq!(
@@ -3845,9 +4246,7 @@ mod tests {
             Some("acp_initialize")
         );
         assert_eq!(
-            reverse
-                .get("read_source_image")
-                .map(String::as_str),
+            reverse.get("read_source_image").map(String::as_str),
             Some("acp_read_original_image")
         );
         assert_eq!(
@@ -3858,7 +4257,10 @@ mod tests {
         let rules2 = vec![("*".to_string(), "x_".to_string())];
         let body2 = json!({"tools": [{"function": {"name": "grep"}}]});
         let mut b2 = serde_json::to_vec(&body2).unwrap();
-        assert!(apply_tool_alias_forward(&mut b2, &rules2).is_none(), "裸 * 应被忽略");
+        assert!(
+            apply_tool_alias_forward(&mut b2, &rules2).is_none(),
+            "裸 * 应被忽略"
+        );
         let v2: Value = serde_json::from_slice(&b2).unwrap();
         assert_eq!(v2["tools"][0]["function"]["name"], json!("grep"));
     }
@@ -3943,8 +4345,8 @@ mod tests {
                 {"function": {"name": "codebuddy_index"}}
             ]
         });
-        let note = residual_fingerprint_note_with_rules(&body, &rules)
-            .expect("tools 维度残指纹应被检出");
+        let note =
+            residual_fingerprint_note_with_rules(&body, &rules).expect("tools 维度残指纹应被检出");
         assert!(note.contains("acp_*"), "{note}");
         assert!(note.contains("acp_cache"), "{note}");
         assert!(note.contains("codebuddy"), "{note}");
@@ -3964,9 +4366,11 @@ mod tests {
             "messages": [{"role": "system", "content": "clean text"}],
             "tools": [{"function": {"name": "acp_cache"}}]
         });
-        let note3 = residual_fingerprint_note_with_rules(&body3, &rules)
-            .expect("改写前应检出");
-        assert!(note3.contains("acp_*") && note3.contains("acp_cache"), "{note3}");
+        let note3 = residual_fingerprint_note_with_rules(&body3, &rules).expect("改写前应检出");
+        assert!(
+            note3.contains("acp_*") && note3.contains("acp_cache"),
+            "{note3}"
+        );
         let mut buf3 = serde_json::to_vec(&body3).unwrap();
         apply_tool_alias_forward(&mut buf3, &rules).unwrap();
         let v3: Value = serde_json::from_slice(&buf3).unwrap();
@@ -4011,7 +4415,9 @@ mod tests {
         let hits2 = template_hits_since(cursor);
         assert!(
             hits2.iter().any(|h| {
-                h.contains("You are ZCode, an interactive coding agent → You are a coding assistant")
+                h.contains(
+                    "You are ZCode, an interactive coding agent → You are a coding assistant",
+                )
             }),
             "{hits2:?}"
         );
@@ -4023,15 +4429,21 @@ mod tests {
     #[test]
     fn tool_alias_merged_rules_disable_and_override() {
         let base = merged_tool_alias_rules(None);
-        assert!(base.iter().any(|(f, t)| f == "ask_user_question" && t == "ask_user"));
+        assert!(base
+            .iter()
+            .any(|(f, t)| f == "ask_user_question" && t == "ask_user"));
         // 同名覆盖
         let custom = vec![("ask_user_question".to_string(), Some("clarify".to_string()))];
         let m1 = merged_tool_alias_rules(Some(custom));
-        assert!(m1.iter().any(|(f, t)| f == "ask_user_question" && t == "clarify"));
+        assert!(m1
+            .iter()
+            .any(|(f, t)| f == "ask_user_question" && t == "clarify"));
         // to=None 停用：空 to 占位保留（阻断通配接管），其余默认规则不受影响
         let custom2 = vec![("ask_user_question".to_string(), None)];
         let m2 = merged_tool_alias_rules(Some(custom2));
-        assert!(m2.iter().any(|(f, t)| f == "ask_user_question" && t.is_empty()));
+        assert!(m2
+            .iter()
+            .any(|(f, t)| f == "ask_user_question" && t.is_empty()));
         assert!(m2.iter().any(|(f, _)| f == "create_goal"));
         // 空串 to：into_rules 统一过滤为停用（工具名不可为空）
         let file = ToolAliasFile {
@@ -4054,10 +4466,7 @@ mod tests {
     /// 规则后，前缀通配不得接管该名——原名透传；未停用的同前缀名照常改写
     #[test]
     fn tool_alias_disabled_rule_blocks_wildcard_takeover() {
-        let rules = merged_tool_alias_rules(Some(vec![(
-            "acp_cache".to_string(),
-            None,
-        )]));
+        let rules = merged_tool_alias_rules(Some(vec![("acp_cache".to_string(), None)]));
         // 合并表：acp_cache 空 to 占位 + acp_* 通配仍在
         assert!(rules.iter().any(|(f, t)| f == "acp_cache" && t.is_empty()));
         assert!(rules.iter().any(|(f, _)| f == "acp_*"));
@@ -4156,7 +4565,7 @@ mod tests {
         // 改写）+ 命中流水噪音 + renamed 误报；精确恒等不下沉通配（精确优先
         // 语义下恒等 = 原名透传，与停用名同款口径）
         let rules = vec![
-            ("a1".to_string(), "a1".to_string()),  // 精确恒等：存活名，过滤期整条跳过
+            ("a1".to_string(), "a1".to_string()), // 精确恒等：存活名，过滤期整条跳过
             ("z1".to_string(), "z1".to_string()), // 精确恒等：仅历史轮引用（不在 tools）
             ("x_*".to_string(), "x_".to_string()), // 通配恒等：生成名==原名
             ("b1".to_string(), "c1".to_string()),

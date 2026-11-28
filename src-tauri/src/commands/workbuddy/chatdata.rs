@@ -81,7 +81,11 @@ impl BuddyApp {
 // 备份 = 整目录 + 双 db 快照至 data/<app>_chats/<uid>/；执行前先优雅关闭客户端。
 
 /// 备份会话三件套（纯逻辑，F-74 切换编排复用）。返回 (文件数, 备份目录)。
-pub fn backup_chats(data_root: &Path, app: BuddyApp, user_id: &str) -> Result<(usize, PathBuf), String> {
+pub fn backup_chats(
+    data_root: &Path,
+    app: BuddyApp,
+    user_id: &str,
+) -> Result<(usize, PathBuf), String> {
     if !app.data_dir().is_dir() {
         return Err(format!(
             "未找到 {} 数据目录（{}），请先安装并登录",
@@ -90,7 +94,10 @@ pub fn backup_chats(data_root: &Path, app: BuddyApp, user_id: &str) -> Result<(u
         ));
     }
     if !app.chats_dir().is_dir() {
-        return Err(format!("未发现会话正文目录（{}/projects 为空）", app.home_hint()));
+        return Err(format!(
+            "未发现会话正文目录（{}/projects 为空）",
+            app.home_hint()
+        ));
     }
     crate::commands::process::graceful_kill_app(app.proc_kind())?;
 
@@ -135,7 +142,10 @@ pub fn backup_chats(data_root: &Path, app: BuddyApp, user_id: &str) -> Result<(u
     })?;
     fs_utils::app_log(
         data_root,
-        &format!("{}: 会话三件套已备份 {user_id}（{files} 正文 + {db_files} db）", app.label()),
+        &format!(
+            "{}: 会话三件套已备份 {user_id}（{files} 正文 + {db_files} db）",
+            app.label()
+        ),
     );
     Ok((files + db_files, dest_root))
 }
@@ -162,9 +172,14 @@ pub fn restore_chats(data_root: &Path, app: BuddyApp, user_id: &str) -> Result<u
     // 会话备份 schemaVersion 兼容门禁（审查 P1-5，语义对齐 chromium.rs 快照校验）：
     // 当前仅支持 1；未来版本备份（>1）明确拒绝，防旧版应用按 v1 布局静默错乱恢复。
     // 旧版备份无 meta / 无版本字段 → 兼容继续
-    let meta_raw = std::fs::read_to_string(backup.join("chat_backup_meta.json")).unwrap_or_default();
-    let meta: serde_json::Value = serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
-    if let Some(v) = meta.get("schemaVersion").and_then(serde_json::Value::as_i64) {
+    let meta_raw =
+        std::fs::read_to_string(backup.join("chat_backup_meta.json")).unwrap_or_default();
+    let meta: serde_json::Value =
+        serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
+    if let Some(v) = meta
+        .get("schemaVersion")
+        .and_then(serde_json::Value::as_i64)
+    {
         if v > 1 {
             return Err(format!(
                 "会话备份 schemaVersion={v}，当前版本仅支持 1：备份由更新版本的应用生成，请升级应用后再恢复"
@@ -182,7 +197,8 @@ pub fn restore_chats(data_root: &Path, app: BuddyApp, user_id: &str) -> Result<u
     if app.chats_dir().is_dir() {
         let bak = home.join("projects.bak");
         let _ = std::fs::remove_dir_all(&bak);
-        std::fs::rename(&app.chats_dir(), &bak).map_err(|e| format!("快照现有 projects 失败: {e}"))?;
+        std::fs::rename(&app.chats_dir(), &bak)
+            .map_err(|e| format!("快照现有 projects 失败: {e}"))?;
     }
     std::fs::create_dir_all(app.chats_dir()).map_err(|e| format!("重建 projects 目录失败: {e}"))?;
     for db in ["workbuddy.db", "edge-sync-mapping-v2.db"] {
@@ -232,11 +248,16 @@ pub fn restore_chats(data_root: &Path, app: BuddyApp, user_id: &str) -> Result<u
         }
     }
     if files == 0 || db_files == 0 {
-        return Err(format!("恢复失败（正文 {files} 文件 + {db_files} db），现场已保留 .bak 可手动回退"));
+        return Err(format!(
+            "恢复失败（正文 {files} 文件 + {db_files} db），现场已保留 .bak 可手动回退"
+        ));
     }
     fs_utils::app_log(
         data_root,
-        &format!("{}: 会话三件套已恢复 {user_id}（{files} 正文 + {db_files} db）", app.label()),
+        &format!(
+            "{}: 会话三件套已恢复 {user_id}（{files} 正文 + {db_files} db）",
+            app.label()
+        ),
     );
     Ok(files + db_files)
 }
@@ -270,7 +291,8 @@ pub fn workbuddy_chatdata_info(
     }
     let (size, files) = crate::commands::profile::dir_stats(&dir);
     let meta_raw = std::fs::read_to_string(dir.join("chat_backup_meta.json")).unwrap_or_default();
-    let meta: serde_json::Value = serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
+    let meta: serde_json::Value =
+        serde_json::from_str(&meta_raw).unwrap_or(serde_json::Value::Null);
     Ok(serde_json::json!({
         "backed": true, "size_bytes": size, "files": files,
         "backed_at": meta.get("backedAt").and_then(|s| s.as_str()),
@@ -345,7 +367,10 @@ pub fn copy_chats(
         return Err("源与目标账号相同，无需复制".into());
     }
     // 会话正文来源：源账号备份优先（只读安全），否则现有 projects
-    let backup_projects = app.chat_backup_root(data_root).join(source_user_id).join("projects");
+    let backup_projects = app
+        .chat_backup_root(data_root)
+        .join(source_user_id)
+        .join("projects");
     let live_projects = app.chats_dir();
     let (src_projects, src_label) = if backup_projects.is_dir() {
         (backup_projects, format!("备份({source_user_id})"))
@@ -372,7 +397,9 @@ pub fn copy_chats(
     let mut items: Vec<WbChatCopyItem> = Vec::new();
     let mut stack = vec![src_projects.clone()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -382,7 +409,11 @@ pub fn copy_chats(
             if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            let old_cid = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let old_cid = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
             if old_cid.is_empty() {
                 continue;
             }
@@ -454,9 +485,14 @@ pub fn copy_chats(
                 for it in &mut items {
                     let sel = format!(
                         "SELECT {} FROM sessions WHERE id = ?1",
-                        cols.iter().map(|c| sql_quote_ident(c)).collect::<Vec<_>>().join(", ")
+                        cols.iter()
+                            .map(|c| sql_quote_ident(c))
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     );
-                    let Ok(mut stmt) = conn.prepare(&sel) else { continue };
+                    let Ok(mut stmt) = conn.prepare(&sel) else {
+                        continue;
+                    };
                     let mut row_vals: Option<Vec<rusqlite::types::Value>> = None;
                     if let Ok(mut rows) = stmt.query(rusqlite::params![it.old_cid]) {
                         if let Ok(Some(row)) = rows.next() {
@@ -470,7 +506,11 @@ pub fn copy_chats(
                     let Some(vals) = row_vals else { continue };
                     // 组装 INSERT：id 列替换为新 UUID，其余整行复制
                     let id_idx = cols.iter().position(|c| c == "id").unwrap_or(0);
-                    let col_list = cols.iter().map(|c| sql_quote_ident(c)).collect::<Vec<_>>().join(", ");
+                    let col_list = cols
+                        .iter()
+                        .map(|c| sql_quote_ident(c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     let ph = vec!["?"; cols.len()].join(", ");
                     let ins = format!("INSERT OR IGNORE INTO sessions ({col_list}) VALUES ({ph})");
                     if let Ok(mut ins_stmt) = conn.prepare(&ins) {
@@ -505,7 +545,9 @@ pub fn copy_chats(
             // 宽容发现：遍历所有表，找含含旧 channel 文本的行（表名/结构随客户端版本浮动）
             let tables: Vec<String> = {
                 let mut out = Vec::new();
-                if let Ok(mut stmt) = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'") {
+                if let Ok(mut stmt) =
+                    conn.prepare("SELECT name FROM sqlite_master WHERE type='table'")
+                {
                     if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
                         for t in rows.flatten() {
                             out.push(t);
@@ -520,7 +562,9 @@ pub fn copy_chats(
                 }
                 let cols: Vec<String> = {
                     let mut out = Vec::new();
-                    if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({})", sql_quote_ident(&table))) {
+                    if let Ok(mut stmt) =
+                        conn.prepare(&format!("PRAGMA table_info({})", sql_quote_ident(&table)))
+                    {
                         if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) {
                             for name in rows.flatten() {
                                 out.push(name);
@@ -533,8 +577,17 @@ pub fn copy_chats(
                     continue;
                 }
                 // 找出文本列中命中旧 channel 的行，整行克隆替换
-                let col_list = cols.iter().map(|c| sql_quote_ident(c)).collect::<Vec<_>>().join(", ");
-                let Ok(mut stmt) = conn.prepare(&format!("SELECT rowid, {col_list} FROM {}", sql_quote_ident(&table))) else { continue };
+                let col_list = cols
+                    .iter()
+                    .map(|c| sql_quote_ident(c))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let Ok(mut stmt) = conn.prepare(&format!(
+                    "SELECT rowid, {col_list} FROM {}",
+                    sql_quote_ident(&table)
+                )) else {
+                    continue;
+                };
                 let mut hits: Vec<(i64, Vec<rusqlite::types::Value>)> = Vec::new();
                 if let Ok(mut rows) = stmt.query([]) {
                     while let Ok(Some(row)) = rows.next() {
@@ -542,7 +595,9 @@ pub fn copy_chats(
                         let mut vals = Vec::new();
                         let mut hit = false;
                         for i in 0..cols.len() {
-                            let v = row.get::<_, rusqlite::types::Value>(i + 1).unwrap_or(rusqlite::types::Value::Null);
+                            let v = row
+                                .get::<_, rusqlite::types::Value>(i + 1)
+                                .unwrap_or(rusqlite::types::Value::Null);
                             if let rusqlite::types::Value::Text(ref s) = v {
                                 if s.contains(&old_channel) {
                                     hit = true;
@@ -557,14 +612,17 @@ pub fn copy_chats(
                 }
                 for (_, vals) in hits {
                     let ph = vec!["?"; cols.len()].join(", ");
-                    let ins = format!("INSERT OR IGNORE INTO {} ({col_list}) VALUES ({ph})", sql_quote_ident(&table));
+                    let ins = format!(
+                        "INSERT OR IGNORE INTO {} ({col_list}) VALUES ({ph})",
+                        sql_quote_ident(&table)
+                    );
                     if let Ok(mut ins_stmt) = conn.prepare(&ins) {
                         let params: Vec<rusqlite::types::Value> = vals
                             .into_iter()
                             .map(|v| match v {
-                                rusqlite::types::Value::Text(s) => {
-                                    rusqlite::types::Value::Text(s.replace(&old_channel, &new_channel))
-                                }
+                                rusqlite::types::Value::Text(s) => rusqlite::types::Value::Text(
+                                    s.replace(&old_channel, &new_channel),
+                                ),
                                 other => other,
                             })
                             .collect();
@@ -643,8 +701,14 @@ mod f74_app_tests {
         let root = Path::new("D:\\data");
         let wb = BuddyApp::WorkBuddy;
         let cb = BuddyApp::CodeBuddy;
-        assert_eq!(wb.chat_backup_root(root), root.join("data").join("workbuddy_chats"));
-        assert_eq!(cb.chat_backup_root(root), root.join("data").join("codebuddy_chats"));
+        assert_eq!(
+            wb.chat_backup_root(root),
+            root.join("data").join("workbuddy_chats")
+        );
+        assert_eq!(
+            cb.chat_backup_root(root),
+            root.join("data").join("codebuddy_chats")
+        );
         assert_ne!(wb.data_dir(), cb.data_dir());
         assert_ne!(wb.chats_dir(), cb.chats_dir());
         assert_eq!(wb.proc_kind(), "WorkBuddy");
@@ -663,7 +727,10 @@ mod chatdata_tests {
         // v4 形态：8-4-4-4-12，第三段 4 开头，第四段 8/9/a/b 开头
         let parts: Vec<&str> = a.split('-').collect();
         assert_eq!(parts.len(), 5);
-        assert_eq!(parts.iter().map(|p| p.len()).collect::<Vec<_>>(), vec![8, 4, 4, 4, 12]);
+        assert_eq!(
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12]
+        );
         assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
         assert_eq!(&parts[2][..1], "4");
         assert!(matches!(&parts[3][..1], "8" | "9" | "a" | "b"));

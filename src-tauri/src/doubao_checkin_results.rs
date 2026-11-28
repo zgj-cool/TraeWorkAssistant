@@ -111,7 +111,9 @@ pub fn load(data_dir: &Path) -> ResultsFile {
 
 /// 原子写库（事务内整表替换；失败落 app_log——按日数据是看板唯一数据源，静默丢失难排查）
 pub fn save(data_dir: &Path, results: &ResultsFile) {
-    if let Err(e) = crate::store::docs::doubao_checkin_results_save(&crate::store::db(data_dir), results) {
+    if let Err(e) =
+        crate::store::docs::doubao_checkin_results_save(&crate::store::db(data_dir), results)
+    {
         crate::fs_utils::app_log(
             data_dir,
             &format!("[doubao_checkin_results] save 失败（当日结果可能丢失）: {e}"),
@@ -221,7 +223,10 @@ pub fn record_day_at(
         Vec<(String, String, String, Option<i64>, Option<String>)>,
     > = Default::default();
     for (uid, name, status, reward, message, day) in entries {
-        by_day.entry(day).or_default().push((uid, name, status, reward, message));
+        by_day
+            .entry(day)
+            .or_default()
+            .push((uid, name, status, reward, message));
     }
     for (day, ents) in by_day {
         f.record_day(&day, ents);
@@ -259,7 +264,12 @@ fn merge_fresh_into(f: &mut ResultsFile, fresh: ResultsFile) {
                 // fresh 行 already/skip 不回退快照行 success——代理捕获的幂等确认
                 // 通常无 reward 字段，回退会抹掉早先到账额度；反向 fresh=success
                 // 升级覆盖快照 already/skip 由下方「新者胜」天然成立
-                Some(prev) if prev.status == "success" && matches!(a.status.as_str(), "already" | "skip") => false,
+                Some(prev)
+                    if prev.status == "success"
+                        && matches!(a.status.as_str(), "already" | "skip") =>
+                {
+                    false
+                }
                 // 其余组合：updated_at 新者胜，平局保留快照行
                 Some(prev) => prev.updated_at < a.updated_at,
                 None => true, // fresh 独有行并入，防整表替换丢他进程写入
@@ -335,11 +345,35 @@ mod tests {
     fn record_重试轮覆盖为最终态() {
         let mut f = ResultsFile::default();
         let today = today_key();
-        f.record_day(&today, [
-            ("u1".into(), "账号1".into(), "success".into(), Some(200), None),
-            ("u2".into(), "账号2".into(), "fail".into(), None, Some("接口返回异常 code=710010702".into())),
-        ]);
-        f.record_day(&today, [("u2".into(), "账号2".into(), "success".into(), Some(200), None)]);
+        f.record_day(
+            &today,
+            [
+                (
+                    "u1".into(),
+                    "账号1".into(),
+                    "success".into(),
+                    Some(200),
+                    None,
+                ),
+                (
+                    "u2".into(),
+                    "账号2".into(),
+                    "fail".into(),
+                    None,
+                    Some("接口返回异常 code=710010702".into()),
+                ),
+            ],
+        );
+        f.record_day(
+            &today,
+            [(
+                "u2".into(),
+                "账号2".into(),
+                "success".into(),
+                Some(200),
+                None,
+            )],
+        );
         let day = f.days.get(&today).unwrap();
         assert_eq!(day.accounts.get("u2").unwrap().status, "success");
         let trend = trend_from(&f, 30);
@@ -353,13 +387,16 @@ mod tests {
     fn record_day_fail_原因落库且旧数据兼容() {
         let today = today_key();
         let mut f = ResultsFile::default();
-        f.record_day(&today, [(
-            "u1".to_string(),
-            "甲".into(),
-            "fail".into(),
-            None,
-            Some("触发风控验证码，请在豆包客户端完成一次人工验证后重试".into()),
-        )]);
+        f.record_day(
+            &today,
+            [(
+                "u1".to_string(),
+                "甲".into(),
+                "fail".into(),
+                None,
+                Some("触发风控验证码，请在豆包客户端完成一次人工验证后重试".into()),
+            )],
+        );
         let r = &f.days[&today].accounts["u1"];
         assert_eq!(r.status, "fail");
         assert!(r.message.as_deref().unwrap().contains("风控"));
@@ -391,18 +428,42 @@ mod tests {
     fn record_day_fail_不覆盖成功() {
         let today = today_key();
         let mut f = ResultsFile::default();
-        f.record_day(&today, [("u1".to_string(), "甲".into(), "success".into(), Some(200), None)]);
-        f.record_day(&today, [("u1".to_string(), "甲".into(), "fail".into(), None, None)]);
+        f.record_day(
+            &today,
+            [(
+                "u1".to_string(),
+                "甲".into(),
+                "success".into(),
+                Some(200),
+                None,
+            )],
+        );
+        f.record_day(
+            &today,
+            [("u1".to_string(), "甲".into(), "fail".into(), None, None)],
+        );
         let r = &f.days[&today].accounts["u1"];
         assert_eq!(r.status, "success");
         assert_eq!(r.reward, Some(200));
         // 反向：成功覆盖失败（重试成功为最终态）
-        f.record_day(&today, [("u2".to_string(), "乙".into(), "fail".into(), None, None)]);
-        f.record_day(&today, [("u2".to_string(), "乙".into(), "already".into(), None, None)]);
+        f.record_day(
+            &today,
+            [("u2".to_string(), "乙".into(), "fail".into(), None, None)],
+        );
+        f.record_day(
+            &today,
+            [("u2".to_string(), "乙".into(), "already".into(), None, None)],
+        );
         assert_eq!(f.days[&today].accounts["u2"].status, "already");
         // fail 覆盖 fail（同态刷新 updated_at 正常）
-        f.record_day(&today, [("u3".to_string(), "丙".into(), "fail".into(), None, None)]);
-        f.record_day(&today, [("u3".to_string(), "丙".into(), "fail".into(), None, None)]);
+        f.record_day(
+            &today,
+            [("u3".to_string(), "丙".into(), "fail".into(), None, None)],
+        );
+        f.record_day(
+            &today,
+            [("u3".to_string(), "丙".into(), "fail".into(), None, None)],
+        );
         assert_eq!(f.days[&today].accounts["u3"].status, "fail");
     }
 
@@ -413,23 +474,56 @@ mod tests {
     fn record_day_already_skip_不回退success() {
         let today = today_key();
         let mut f = ResultsFile::default();
-        f.record_day(&today, [("u1".to_string(), "甲".into(), "success".into(), Some(200), None)]);
-        f.record_day(&today, [("u1".to_string(), "甲".into(), "already".into(), None, None)]);
+        f.record_day(
+            &today,
+            [(
+                "u1".to_string(),
+                "甲".into(),
+                "success".into(),
+                Some(200),
+                None,
+            )],
+        );
+        f.record_day(
+            &today,
+            [("u1".to_string(), "甲".into(), "already".into(), None, None)],
+        );
         let r = &f.days[&today].accounts["u1"];
         assert_eq!(r.status, "success");
         assert_eq!(r.reward, Some(200));
         // skip 同理不回退
-        f.record_day(&today, [("u1".to_string(), "甲".into(), "skip".into(), None, None)]);
+        f.record_day(
+            &today,
+            [("u1".to_string(), "甲".into(), "skip".into(), None, None)],
+        );
         assert_eq!(f.days[&today].accounts["u1"].status, "success");
         assert_eq!(f.days[&today].accounts["u1"].reward, Some(200));
         // success 覆盖 already：更晚领取成功是确定性事实，仍可升级并补 reward
-        f.record_day(&today, [("u2".to_string(), "乙".into(), "already".into(), None, None)]);
-        f.record_day(&today, [("u2".to_string(), "乙".into(), "success".into(), Some(100), None)]);
+        f.record_day(
+            &today,
+            [("u2".to_string(), "乙".into(), "already".into(), None, None)],
+        );
+        f.record_day(
+            &today,
+            [(
+                "u2".to_string(),
+                "乙".into(),
+                "success".into(),
+                Some(100),
+                None,
+            )],
+        );
         assert_eq!(f.days[&today].accounts["u2"].status, "success");
         assert_eq!(f.days[&today].accounts["u2"].reward, Some(100));
         // already/skip 之间正常互写（均无 reward，新者胜刷新 message/updated_at）
-        f.record_day(&today, [("u3".to_string(), "丙".into(), "skip".into(), None, None)]);
-        f.record_day(&today, [("u3".to_string(), "丙".into(), "already".into(), None, None)]);
+        f.record_day(
+            &today,
+            [("u3".to_string(), "丙".into(), "skip".into(), None, None)],
+        );
+        f.record_day(
+            &today,
+            [("u3".to_string(), "丙".into(), "already".into(), None, None)],
+        );
         assert_eq!(f.days[&today].accounts["u3"].status, "already");
     }
 
@@ -449,15 +543,18 @@ mod tests {
         // ⑤ 快照 success+reward（持锁方早写）vs fresh already（代理降级路径晚写、
         // 无 reward）：fresh 不得回退——与 record_day「already 不回退 success」对齐
         let mut f = ResultsFile::default();
-        f.days.entry(today.clone()).or_default().accounts.insert(
-            "u1".into(),
-            mk("success", Some(200), "2026-11-08 10:00:01"),
-        );
+        f.days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u1".into(), mk("success", Some(200), "2026-11-08 10:00:01"));
         let mut fresh = ResultsFile::default();
-        fresh.days.entry(today.clone()).or_default().accounts.insert(
-            "u1".into(),
-            mk("already", None, "2026-11-08 10:00:02"),
-        );
+        fresh
+            .days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u1".into(), mk("already", None, "2026-11-08 10:00:02"));
         merge_fresh_into(&mut f, fresh);
         let r = &f.days[&today].accounts["u1"];
         assert_eq!(r.status, "success", "更晚的 already 不得回退 success");
@@ -465,15 +562,18 @@ mod tests {
 
         // ⑥ skip 同理（确定性跳过是弱事实，不回退 success）
         let mut f = ResultsFile::default();
-        f.days.entry(today.clone()).or_default().accounts.insert(
-            "u2".into(),
-            mk("success", Some(100), "2026-11-08 10:00:01"),
-        );
+        f.days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u2".into(), mk("success", Some(100), "2026-11-08 10:00:01"));
         let mut fresh = ResultsFile::default();
-        fresh.days.entry(today.clone()).or_default().accounts.insert(
-            "u2".into(),
-            mk("skip", None, "2026-11-08 10:00:02"),
-        );
+        fresh
+            .days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u2".into(), mk("skip", None, "2026-11-08 10:00:02"));
         merge_fresh_into(&mut f, fresh);
         let r = &f.days[&today].accounts["u2"];
         assert_eq!(r.status, "success", "更晚的 skip 不得回退 success");
@@ -482,15 +582,18 @@ mod tests {
         // ⑦ 反向升级：快照 already（早）vs fresh success+reward（晚）→ fresh 胜
         //（确定性事实升级由「新者胜」天然成立，此断言防修复误伤）
         let mut f = ResultsFile::default();
-        f.days.entry(today.clone()).or_default().accounts.insert(
-            "u3".into(),
-            mk("already", None, "2026-11-08 10:00:01"),
-        );
+        f.days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u3".into(), mk("already", None, "2026-11-08 10:00:01"));
         let mut fresh = ResultsFile::default();
-        fresh.days.entry(today.clone()).or_default().accounts.insert(
-            "u3".into(),
-            mk("success", Some(300), "2026-11-08 10:00:02"),
-        );
+        fresh
+            .days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u3".into(), mk("success", Some(300), "2026-11-08 10:00:02"));
         merge_fresh_into(&mut f, fresh);
         let r = &f.days[&today].accounts["u3"];
         assert_eq!(r.status, "success", "更晚的 success 仍可升级覆盖 already");
@@ -504,9 +607,15 @@ mod tests {
         let today = today_key();
         let mut f = ResultsFile::default();
         // CLI/任务先签：success+reward 落库
-        f.record_day(&today, [("u1".into(), "甲".into(), "success".into(), Some(200), None)]);
+        f.record_day(
+            &today,
+            [("u1".into(), "甲".into(), "success".into(), Some(200), None)],
+        );
         // 客户端随后手动签到：代理捕获幂等确认 already（无 reward 字段）落库
-        f.record_day(&today, [("u1".into(), "甲".into(), "already".into(), None, None)]);
+        f.record_day(
+            &today,
+            [("u1".into(), "甲".into(), "already".into(), None, None)],
+        );
         let trend = trend_from(&f, 7);
         assert_eq!(trend.len(), 1);
         let p = &trend[0];
@@ -531,9 +640,15 @@ mod tests {
         // ① 本批 fail（updated_at 更新）不得覆盖持锁方刚写入的 success+reward
         // （record_day 例外跨进程复刻：成功是当日最终事实）
         let mut f = ResultsFile::default();
-        f.record_day(&today, [("u1".into(), "甲".into(), "fail".into(), None, None)]);
+        f.record_day(
+            &today,
+            [("u1".into(), "甲".into(), "fail".into(), None, None)],
+        );
         let mut fresh = ResultsFile::default();
-        fresh.record_day(&today, [("u1".into(), "甲".into(), "success".into(), Some(200), None)]);
+        fresh.record_day(
+            &today,
+            [("u1".into(), "甲".into(), "success".into(), Some(200), None)],
+        );
         // 时间戳对齐真实时序：持锁方先写（旧）、本批后写（新）
         for r in f.days.get_mut(&today).unwrap().accounts.values_mut() {
             r.updated_at = "2026-11-08 10:00:02".into();
@@ -543,14 +658,23 @@ mod tests {
         }
         merge_fresh_into(&mut f, fresh);
         let r = &f.days[&today].accounts["u1"];
-        assert_eq!(r.status, "success", "本批更晚的 fail 不得抹掉他进程 success");
+        assert_eq!(
+            r.status, "success",
+            "本批更晚的 fail 不得抹掉他进程 success"
+        );
         assert_eq!(r.reward, Some(200));
 
         // ② 反向：本批 success（旧）不被更晚落库的他进程 fail 回退
         let mut f = ResultsFile::default();
-        f.record_day(&today, [("u2".into(), "乙".into(), "success".into(), Some(300), None)]);
+        f.record_day(
+            &today,
+            [("u2".into(), "乙".into(), "success".into(), Some(300), None)],
+        );
         let mut fresh = ResultsFile::default();
-        fresh.record_day(&today, [("u2".into(), "乙".into(), "fail".into(), None, None)]);
+        fresh.record_day(
+            &today,
+            [("u2".into(), "乙".into(), "fail".into(), None, None)],
+        );
         for r in f.days.get_mut(&today).unwrap().accounts.values_mut() {
             r.updated_at = "2026-11-08 10:00:01".into();
         }
@@ -564,36 +688,50 @@ mod tests {
 
         // ③ 同态 success：新者胜（重试轮最终态覆盖）
         let mut f = ResultsFile::default();
-        f.days.entry(today.clone()).or_default().accounts.insert(
-            "u3".into(),
-            mk("already", None, "2026-11-08 10:00:01"),
-        );
+        f.days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u3".into(), mk("already", None, "2026-11-08 10:00:01"));
         let mut fresh = ResultsFile::default();
-        fresh.days.entry(today.clone()).or_default().accounts.insert(
-            "u3".into(),
-            mk("success", Some(100), "2026-11-08 10:00:02"),
-        );
+        fresh
+            .days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u3".into(), mk("success", Some(100), "2026-11-08 10:00:02"));
         merge_fresh_into(&mut f, fresh);
         assert_eq!(f.days[&today].accounts["u3"].status, "success");
 
         // ④ fresh 独有 uid/日期行并入（防整表 DELETE+INSERT 丢他进程写入）
         let mut f = ResultsFile::default();
-        f.days.entry(today.clone()).or_default().accounts.insert(
-            "u4".into(),
-            mk("fail", None, "2026-11-08 10:00:02"),
-        );
+        f.days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u4".into(), mk("fail", None, "2026-11-08 10:00:02"));
         let mut fresh = ResultsFile::default();
-        fresh.days.entry(today.clone()).or_default().accounts.insert(
-            "u5".into(),
-            mk("success", Some(200), "2026-11-08 10:00:01"),
-        );
-        fresh.days.entry("2026-11-07".into()).or_default().accounts.insert(
-            "u6".into(),
-            mk("already", None, "2026-11-07 09:00:00"),
-        );
+        fresh
+            .days
+            .entry(today.clone())
+            .or_default()
+            .accounts
+            .insert("u5".into(), mk("success", Some(200), "2026-11-08 10:00:01"));
+        fresh
+            .days
+            .entry("2026-11-07".into())
+            .or_default()
+            .accounts
+            .insert("u6".into(), mk("already", None, "2026-11-07 09:00:00"));
         merge_fresh_into(&mut f, fresh);
-        assert!(f.days[&today].accounts.contains_key("u5"), "fresh 独有 uid 并入");
-        assert!(f.days["2026-11-07"].accounts.contains_key("u6"), "fresh 独有日期并入");
+        assert!(
+            f.days[&today].accounts.contains_key("u5"),
+            "fresh 独有 uid 并入"
+        );
+        assert!(
+            f.days["2026-11-07"].accounts.contains_key("u6"),
+            "fresh 独有日期并入"
+        );
         assert!(f.days[&today].accounts.contains_key("u4"), "快照既有行保留");
     }
 
@@ -606,7 +744,10 @@ mod tests {
                 .to_string();
             f.record_day(&d, [("u".into(), "n".into(), "fail".into(), None, None)]);
         }
-        f.record_day(&today_key(), [("u".into(), "n".into(), "success".into(), Some(200), None)]);
+        f.record_day(
+            &today_key(),
+            [("u".into(), "n".into(), "success".into(), Some(200), None)],
+        );
         let got = trend_from(&f, 3);
         assert_eq!(got.len(), 3);
         assert_eq!(got.last().unwrap().date, today_key());
@@ -617,12 +758,22 @@ mod tests {
 
     #[test]
     fn results_file_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("twa_doubao_checkin_results_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("twa_doubao_checkin_results_{}", std::process::id()));
         let mut f = ResultsFile::default();
-        f.record_day(&today_key(), [
-            ("u1".into(), "账号1".into(), "already".into(), None, None),
-            ("u2".into(), "账号2".into(), "fail".into(), None, Some("接口返回异常 code=710010702（上游提示：…）".into())),
-        ]);
+        f.record_day(
+            &today_key(),
+            [
+                ("u1".into(), "账号1".into(), "already".into(), None, None),
+                (
+                    "u2".into(),
+                    "账号2".into(),
+                    "fail".into(),
+                    None,
+                    Some("接口返回异常 code=710010702（上游提示：…）".into()),
+                ),
+            ],
+        );
         save(&dir, &f);
         let loaded = load(&dir);
         let day = loaded.days.get(&today_key()).expect("应能读回当日数据");
@@ -630,7 +781,10 @@ mod tests {
         // message 列往返（SQLite 列序/读写错误只有运行时暴露，回归必须走 save→load）
         let u2 = day.accounts.get("u2").expect("fail 记录应落库");
         assert_eq!(u2.status, "fail");
-        assert_eq!(u2.message.as_deref(), Some("接口返回异常 code=710010702（上游提示：…）"));
+        assert_eq!(
+            u2.message.as_deref(),
+            Some("接口返回异常 code=710010702（上游提示：…）")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

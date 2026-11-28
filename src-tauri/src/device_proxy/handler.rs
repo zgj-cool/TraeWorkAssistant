@@ -66,7 +66,12 @@ pub(crate) const HOP_BY_HOP_REQ: &[&str] = &[
 ];
 
 /// 响应侧跳过头（对齐 Python send_response/_stream_response 过滤集）
-const HOP_BY_HOP_RESP: &[&str] = &["transfer-encoding", "connection", "keep-alive", "content-length"];
+const HOP_BY_HOP_RESP: &[&str] = &[
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "content-length",
+];
 
 /// accounts 写回互斥：防止并发连接同时读改写 JSON（Python 用 RLock，等价保护）
 static ACCOUNTS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -186,13 +191,17 @@ impl RawRequest {
 
     /// WebSocket 升级检测（对齐 Python is_websocket_upgrade）
     pub fn is_websocket_upgrade(&self) -> bool {
-        self.hget("upgrade").map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false)
+        self.hget("upgrade")
+            .map(|v| v.eq_ignore_ascii_case("websocket"))
+            .unwrap_or(false)
     }
 }
 
 /// 读一条原始请求：head 直到 \r\n\r\n + body（Content-Length / Chunked）。
 /// 返回 Ok(None) 表示客户端已关闭（EOF）。头超限视为连接异常（记日志后断开）。
-pub async fn read_raw_request<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<RawRequest>, String> {
+pub async fn read_raw_request<R: AsyncRead + Unpin>(
+    r: &mut R,
+) -> Result<Option<RawRequest>, String> {
     read_raw_request_buf(r, BytesMut::new()).await
 }
 
@@ -236,7 +245,12 @@ pub async fn read_raw_request_buf<R: AsyncRead + Unpin>(
             headers.push((k.trim().to_string(), v.trim().to_string()));
         }
     }
-    let mut req = RawRequest { method, path, headers, body: Bytes::new() };
+    let mut req = RawRequest {
+        method,
+        path,
+        headers,
+        body: Bytes::new(),
+    };
 
     let lookup = |name: &str| {
         req.headers
@@ -262,7 +276,10 @@ pub async fn read_raw_request_buf<R: AsyncRead + Unpin>(
     let mut body = rest;
     while body.len() < cl {
         let mut chunk = [0u8; 8192];
-        let n = r.read(&mut chunk).await.map_err(|e| format!("读取请求体失败: {e}"))?;
+        let n = r
+            .read(&mut chunk)
+            .await
+            .map_err(|e| format!("读取请求体失败: {e}"))?;
         if n == 0 {
             break;
         }
@@ -282,7 +299,10 @@ pub(crate) fn find_head_end(buf: &[u8]) -> Option<usize> {
 }
 
 /// Chunked 请求体解码（head 之后的剩余字节为初始输入）
-async fn read_chunked_body<R: AsyncRead + Unpin>(r: &mut R, mut buf: BytesMut) -> Result<Bytes, String> {
+async fn read_chunked_body<R: AsyncRead + Unpin>(
+    r: &mut R,
+    mut buf: BytesMut,
+) -> Result<Bytes, String> {
     let mut out = BytesMut::new();
     loop {
         // 读取一行 chunk size
@@ -294,15 +314,19 @@ async fn read_chunked_body<R: AsyncRead + Unpin>(r: &mut R, mut buf: BytesMut) -
                 return Err("chunk size 行超限".to_string());
             }
             let mut chunk = [0u8; 4096];
-            let n = r.read(&mut chunk).await.map_err(|e| format!("读取 chunk 失败: {e}"))?;
+            let n = r
+                .read(&mut chunk)
+                .await
+                .map_err(|e| format!("读取 chunk 失败: {e}"))?;
             if n == 0 {
                 return Err("chunked body 意外 EOF".to_string());
             }
             buf.extend_from_slice(&chunk[..n]);
         };
         let size_str = String::from_utf8_lossy(&line);
-        let size = usize::from_str_radix(size_str.trim().split(';').next().unwrap_or("").trim(), 16)
-            .map_err(|_| format!("非法 chunk size: {size_str}"))?;
+        let size =
+            usize::from_str_radix(size_str.trim().split(';').next().unwrap_or("").trim(), 16)
+                .map_err(|_| format!("非法 chunk size: {size_str}"))?;
         if size == 0 {
             // 审查修复（L6）：终结块后的 trailer 段必须消费完再返回——否则残留在
             // socket 的 trailer 字节会被 keep-alive 下一请求当响应行解析，连接错位。
@@ -310,7 +334,10 @@ async fn read_chunked_body<R: AsyncRead + Unpin>(r: &mut R, mut buf: BytesMut) -
             loop {
                 if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
                     let line = buf.split_to(pos + 1);
-                    if !String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']).is_empty() {
+                    if !String::from_utf8_lossy(&line)
+                        .trim_end_matches(['\r', '\n'])
+                        .is_empty()
+                    {
                         continue;
                     }
                     break;
@@ -335,7 +362,10 @@ async fn read_chunked_body<R: AsyncRead + Unpin>(r: &mut R, mut buf: BytesMut) -
         }
         while buf.len() < size + 2 {
             let mut chunk = [0u8; 8192];
-            let n = r.read(&mut chunk).await.map_err(|e| format!("读取 chunk 数据失败: {e}"))?;
+            let n = r
+                .read(&mut chunk)
+                .await
+                .map_err(|e| format!("读取 chunk 数据失败: {e}"))?;
             if n == 0 {
                 return Err("chunked body 意外 EOF".to_string());
             }
@@ -495,7 +525,11 @@ fn update_account_jwt_and_refresh(
     let new_exp = jwt_exp_ts(jwt_full);
     let exp_str = |ts: Option<i64>| {
         ts.and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-            .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .map(|dt| {
+                dt.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
             .unwrap_or_else(|| "?".to_string())
     };
     let new_exp_str = exp_str(new_exp);
@@ -518,8 +552,14 @@ fn update_account_jwt_and_refresh(
         let (old_jwt, name) = {
             let acc = &accounts[i];
             (
-                acc.get("jwt").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                acc.get("name").and_then(|v| v.as_str()).unwrap_or("?").to_string(),
+                acc.get("jwt")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                acc.get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("?")
+                    .to_string(),
             )
         };
         let mut changed = false;
@@ -538,7 +578,9 @@ fn update_account_jwt_and_refresh(
             if jwt_status != "skipped" {
                 accounts[i]["jwt"] = serde_json::Value::String(jwt_full.to_string());
                 accounts[i]["updated_at"] = serde_json::Value::String(crate::fs_utils::now_iso());
-                ctx.log.log(&format!("  [JWT 自动更新] user={user_id} 账号={name} exp={new_exp_str}"));
+                ctx.log.log(&format!(
+                    "  [JWT 自动更新] user={user_id} 账号={name} exp={new_exp_str}"
+                ));
                 changed = true;
                 jwt_status = "updated";
             }
@@ -548,7 +590,8 @@ fn update_account_jwt_and_refresh(
                 accounts[i]["refresh_token"] = serde_json::Value::String(rt.to_string());
                 accounts[i]["refresh_token_updated_at"] =
                     serde_json::Value::String(crate::fs_utils::now_iso());
-                ctx.log.log(&format!("  [refresh_token 更新] uid={user_id} 账号={name}"));
+                ctx.log
+                    .log(&format!("  [refresh_token 更新] uid={user_id} 账号={name}"));
                 changed = true;
             }
         }
@@ -575,8 +618,9 @@ fn update_account_jwt_and_refresh(
         new_acc["refresh_token_updated_at"] = serde_json::Value::String(crate::fs_utils::now_iso());
     }
     accounts.push(new_acc);
-    ctx.log
-        .log(&format!("  [JWT 自动追加新账号] user={user_id} -> name=auto_{short} exp={new_exp_str}"));
+    ctx.log.log(&format!(
+        "  [JWT 自动追加新账号] user={user_id} -> name=auto_{short} exp={new_exp_str}"
+    ));
     if write_accounts(ctx, &cfg).is_err() {
         ctx.log.log("  [accounts] 写入失败");
     }
@@ -595,7 +639,8 @@ fn clear_cooldown(ctx: &ProxyCtx, user_id: &str) {
     let mut cd = crate::store::docs::account_cooldowns_load(&crate::store::db(&ctx.data_dir));
     if cd.cooldowns.remove(user_id).is_some() {
         cd.updated_at = Some(crate::fs_utils::now_iso());
-        if crate::store::docs::account_cooldowns_save(&crate::store::db(&ctx.data_dir), &cd).is_ok() {
+        if crate::store::docs::account_cooldowns_save(&crate::store::db(&ctx.data_dir), &cd).is_ok()
+        {
             ctx.log.log(&format!(
                 "  [冷却解除] uid={user_id}（新 JWT 捕获成功，自动解除登录失效标记）"
             ));
@@ -627,7 +672,8 @@ fn try_capture_refresh_token(ctx: &ProxyCtx, path: &str, resp_body: &[u8]) {
         .or_else(|| inner.get("token").and_then(|v| v.as_str()))
         .unwrap_or("");
     if at.is_empty() {
-        ctx.log.log("  [refresh_token] 响应中含 refresh_token 但无法提取 user_id，跳过");
+        ctx.log
+            .log("  [refresh_token] 响应中含 refresh_token 但无法提取 user_id，跳过");
         return;
     }
     // 已带前缀的 access_token 直接采信（对齐 Python），否则校验
@@ -637,13 +683,15 @@ fn try_capture_refresh_token(ctx: &ProxyCtx, path: &str, resp_body: &[u8]) {
         match valid_cloud_ide_jwt(at) {
             Some(v) => v,
             None => {
-                ctx.log.log("  [refresh_token] 响应中含 refresh_token 但无法提取 user_id，跳过");
+                ctx.log
+                    .log("  [refresh_token] 响应中含 refresh_token 但无法提取 user_id，跳过");
                 return;
             }
         }
     };
     let Some(uid) = extract_user_id(&validated) else {
-        ctx.log.log("  [refresh_token] 响应中含 refresh_token 但无法提取 user_id，跳过");
+        ctx.log
+            .log("  [refresh_token] 响应中含 refresh_token 但无法提取 user_id，跳过");
         return;
     };
     // 一次持锁同时更新 JWT 与 refresh_token（审查修复：两段锁间隙会落盘半更新中间态）
@@ -667,7 +715,8 @@ fn parse_cookie_header(cookie: &str) -> Vec<(String, String)> {
 fn doubao_uid_from_multi_sids(cookie: &str, session_id: &str) -> String {
     // OnceLock 单次编译（审查修复：原每次调用重编译正则）
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r"multi_sids=([^;\s]+)").expect("multi_sids regex"));
+    let re =
+        RE.get_or_init(|| regex::Regex::new(r"multi_sids=([^;\s]+)").expect("multi_sids regex"));
     let Some(m) = re.captures(cookie) else {
         return String::new();
     };
@@ -677,7 +726,10 @@ fn doubao_uid_from_multi_sids(cookie: &str, session_id: &str) -> String {
     for pair in raw.split(['|', ';']) {
         if let Some((uid, sid)) = pair.split_once(':') {
             let uid = uid.trim();
-            if uid.chars().all(|c| c.is_ascii_digit()) && !uid.is_empty() && sid.trim() == session_id {
+            if uid.chars().all(|c| c.is_ascii_digit())
+                && !uid.is_empty()
+                && sid.trim() == session_id
+            {
                 return uid.to_string();
             }
         }
@@ -687,7 +739,12 @@ fn doubao_uid_from_multi_sids(cookie: &str, session_id: &str) -> String {
 
 /// doubao.com 域请求 Cookie 中提取会话凭证，变化时写抓包文件（对齐 Python
 /// try_capture_doubao_credentials）
-fn try_capture_doubao_credentials(ctx: &ProxyCtx, host: &str, req_headers: &[(String, String)], resp_headers: &[(String, String)]) {
+fn try_capture_doubao_credentials(
+    ctx: &ProxyCtx,
+    host: &str,
+    req_headers: &[(String, String)],
+    resp_headers: &[(String, String)],
+) {
     const CRED_COOKIES: &[&str] = &["sessionid", "sid_guard", "ttwid"];
     let host_l = host.to_ascii_lowercase();
     if !host_l.ends_with(".doubao.com") {
@@ -713,7 +770,12 @@ fn try_capture_doubao_credentials(ctx: &ProxyCtx, host: &str, req_headers: &[(St
             }
         }
     }
-    let get = |name: &str| jar.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let get = |name: &str| {
+        jar.iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let session_id = get("sessionid");
     if session_id.is_empty() {
         return;
@@ -746,14 +808,28 @@ fn try_capture_doubao_credentials(ctx: &ProxyCtx, host: &str, req_headers: &[(St
     // 凭证收敛（审查 P1-7）：抓包凭证 → vault（ns "doubao"/"captured"），明文禁入
     // SQLite；vault 失败仅记日志（内存缓存保当次会话可用，下次抓包重试写入）
     if let Err(e) = crate::vault::ns_set(&ctx.data_dir, "doubao", "captured", &captured) {
-        ctx.log.log(&format!("  [doubao] 抓包凭证入 vault 失败（仅本次内存缓存可用）: {e}"));
+        ctx.log.log(&format!(
+            "  [doubao] 抓包凭证入 vault 失败（仅本次内存缓存可用）: {e}"
+        ));
     }
     ctx.log.log(&format!(
         "  [doubao] 抓到会话凭证: sessionid={} 字符{}{}{}",
         session_id.len(),
-        if sid_guard.is_empty() { String::new() } else { format!("，sid_guard={} 字符", sid_guard.len()) },
-        if ttwid.is_empty() { String::new() } else { format!("，ttwid={} 字符", ttwid.len()) },
-        if uid.is_empty() { "（uid 未识别）".to_string() } else { format!("，uid={uid}") },
+        if sid_guard.is_empty() {
+            String::new()
+        } else {
+            format!("，sid_guard={} 字符", sid_guard.len())
+        },
+        if ttwid.is_empty() {
+            String::new()
+        } else {
+            format!("，ttwid={} 字符", ttwid.len())
+        },
+        if uid.is_empty() {
+            "（uid 未识别）".to_string()
+        } else {
+            format!("，uid={uid}")
+        },
     ));
 }
 
@@ -816,7 +892,11 @@ fn try_capture_doubao_campaign(
         .map(|(_, v)| v.as_str())
         .unwrap_or("");
     let jar = parse_cookie_header(cookie);
-    let cookie_names = jar.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(",");
+    let cookie_names = jar
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
     // msToken 优先取 query（客户端每请求带新鲜值），缺失回退 cookie
     let ms_token = params
         .get("msToken")
@@ -888,7 +968,12 @@ fn try_capture_doubao_campaign(
                 "device_cookies": serde_json::Value::Object(device_cookies),
             });
             let mut stored = 0u8;
-            if let Some(sid_v) = jar.iter().find(|(k, _)| k == "sessionid").map(|(_, v)| v.clone()).filter(|v| !v.is_empty()) {
+            if let Some(sid_v) = jar
+                .iter()
+                .find(|(k, _)| k == "sessionid")
+                .map(|(_, v)| v.clone())
+                .filter(|v| !v.is_empty())
+            {
                 let sid_key = format!("campaign_probe:sid:{sid_v}");
                 if crate::vault::ns_set(&ctx.data_dir, "doubao", &sid_key, &probe).is_ok() {
                     stored += 1;
@@ -898,7 +983,8 @@ fn try_capture_doubao_campaign(
                 stored += 1;
             }
             if stored == 0 {
-                ctx.log.log("  [doubao-campaign] 参数入 vault 失败（仅日志可比对）");
+                ctx.log
+                    .log("  [doubao-campaign] 参数入 vault 失败（仅日志可比对）");
             }
         }
         // 客户端手动签到成功 → 按日落库（2026-10-31）：额度看板「今日新增额度」口径
@@ -912,9 +998,11 @@ fn try_capture_doubao_campaign(
         let is_checkin_submit =
             p.ends_with("/landing/checkin") || p.contains("/item/reward/claim/");
         if is_checkin_submit {
-            let parsed = serde_json::from_slice::<serde_json::Value>(&resp_plain[..resp_plain.len().min(65536)])
-                .ok()
-                .and_then(|v| v.get("data").cloned());
+            let parsed = serde_json::from_slice::<serde_json::Value>(
+                &resp_plain[..resp_plain.len().min(65536)],
+            )
+            .ok()
+            .and_then(|v| v.get("data").cloned());
             let checked = parsed
                 .as_ref()
                 .and_then(|d| d.get("checked_in"))
@@ -932,7 +1020,10 @@ fn try_capture_doubao_campaign(
                     .and_then(serde_json::Value::as_i64)
                     .filter(|v| *v > 0);
                 let status = if checked { "success" } else { "already" };
-                let sessionid = jar.iter().find(|(k, _)| k == "sessionid").map(|(_, v)| v.clone());
+                let sessionid = jar
+                    .iter()
+                    .find(|(k, _)| k == "sessionid")
+                    .map(|(_, v)| v.clone());
                 // uid 识别（2026-11-02 修复）：multi_sids 携带 uid:sessionid 映射，当前
                 // sessionid 对应的 uid 即签到账号——会话轮换免疫。实测 olympus 参数只是
                 // 开关位（"1"）、sessionid 与 vault 存量比对因轮换必然失配，均弃用
@@ -946,22 +1037,33 @@ fn try_capture_doubao_campaign(
                     doubao_uid_from_multi_sids(&cookie_header, sessionid.as_deref().unwrap_or(""));
                 let mut matched: Option<(String, String)> = None;
                 if !uid_detected.is_empty() {
-                    let pool = crate::store::docs::doubao_pool_load(&crate::store::db(&ctx.data_dir));
+                    let pool =
+                        crate::store::docs::doubao_pool_load(&crate::store::db(&ctx.data_dir));
                     if let Some(a) = pool.accounts.iter().find(|a| a.user_id == uid_detected) {
-                        let name = if a.name.is_empty() { a.user_id.clone() } else { a.name.clone() };
+                        let name = if a.name.is_empty() {
+                            a.user_id.clone()
+                        } else {
+                            a.name.clone()
+                        };
                         matched = Some((a.user_id.clone(), name));
                     }
                 }
                 if matched.is_none() && !sessionid.as_deref().unwrap_or_default().is_empty() {
                     // 兜底：sessionid 与 vault 存量比对（客户端未轮换会话的老场景）
                     let sid = sessionid.as_deref().unwrap_or_default();
-                    let pool = crate::store::docs::doubao_pool_load(&crate::store::db(&ctx.data_dir));
+                    let pool =
+                        crate::store::docs::doubao_pool_load(&crate::store::db(&ctx.data_dir));
                     for a in &pool.accounts {
-                        let Some(v) = crate::vault::ns_get(&ctx.data_dir, "doubao", &a.user_id) else {
+                        let Some(v) = crate::vault::ns_get(&ctx.data_dir, "doubao", &a.user_id)
+                        else {
                             continue;
                         };
                         if v.get("session_id").and_then(serde_json::Value::as_str) == Some(sid) {
-                            let name = if a.name.is_empty() { a.user_id.clone() } else { a.name.clone() };
+                            let name = if a.name.is_empty() {
+                                a.user_id.clone()
+                            } else {
+                                a.name.clone()
+                            };
                             matched = Some((a.user_id.clone(), name));
                             break;
                         }
@@ -989,7 +1091,10 @@ fn try_capture_doubao_campaign(
                         if let Some(mut v) = crate::vault::ns_get(&ctx.data_dir, "doubao", &uid) {
                             if let Some(obj) = v.as_object_mut() {
                                 if let Some(sid) = sessionid.as_deref().filter(|s| !s.is_empty()) {
-                                    obj.insert("session_id".into(), serde_json::Value::String(sid.to_string()));
+                                    obj.insert(
+                                        "session_id".into(),
+                                        serde_json::Value::String(sid.to_string()),
+                                    );
                                 }
                                 for ck in ["sid_guard", "ttwid"] {
                                     if let Some(cv) = jar
@@ -1086,28 +1191,45 @@ async fn forward_upstream<S: AsyncRead + AsyncWrite + Unpin>(
         header_pairs.push((k.clone(), v));
     }
     for (k, v) in &header_pairs {
-        if let (Ok(name), Ok(val)) = (k.parse::<hyper::header::HeaderName>(), v.parse::<hyper::header::HeaderValue>()) {
+        if let (Ok(name), Ok(val)) = (
+            k.parse::<hyper::header::HeaderName>(),
+            v.parse::<hyper::header::HeaderValue>(),
+        ) {
             builder = builder.header(name, val);
         }
     }
     // Python：GET 请求不带 body
-    let body_bytes = if method.eq_ignore_ascii_case("GET") { Bytes::new() } else { req.body.clone() };
+    let body_bytes = if method.eq_ignore_ascii_case("GET") {
+        Bytes::new()
+    } else {
+        req.body.clone()
+    };
     let request = builder
         .body(Full::new(body_bytes))
         .expect("upstream request build");
 
-    let timeout_dur = if is_stream { STREAM_TIMEOUT } else { PLAIN_TIMEOUT };
+    let timeout_dur = if is_stream {
+        STREAM_TIMEOUT
+    } else {
+        PLAIN_TIMEOUT
+    };
     let resp = match timeout(timeout_dur, client.request(request)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
-            ctx.log
-                .log(&format!("  [forward] 错误: {} (host={host}, path={})", error_chain(&e), req.path));
+            ctx.log.log(&format!(
+                "  [forward] 错误: {} (host={host}, path={})",
+                error_chain(&e),
+                req.path
+            ));
             let _ = send_response(io, 502, "Bad Gateway", &[], b"Bad Gateway").await;
             return false;
         }
         Err(_) => {
-            ctx.log
-                .log(&format!("  [forward] 超时 (timeout={}s): {host}{}", timeout_dur.as_secs(), req.path));
+            ctx.log.log(&format!(
+                "  [forward] 超时 (timeout={}s): {host}{}",
+                timeout_dur.as_secs(),
+                req.path
+            ));
             let _ = send_response(io, 504, "Gateway Timeout", &[], b"Gateway Timeout").await;
             return false;
         }
@@ -1117,7 +1239,12 @@ async fn forward_upstream<S: AsyncRead + AsyncWrite + Unpin>(
     let resp_pairs: Vec<(String, String)> = resp
         .headers()
         .iter()
-        .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).to_string()))
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                String::from_utf8_lossy(v.as_bytes()).to_string(),
+            )
+        })
         .collect();
     let reason = reason_phrase(status);
 
@@ -1127,11 +1254,22 @@ async fn forward_upstream<S: AsyncRead + AsyncWrite + Unpin>(
 
     // 非流式：整体读取，Limited 超限即断 + 逐帧空闲超时（差异修复：对齐 Python
     // socket timeout 30s 的逐读语义，防 trickling body 拖住连接与并发槽）
-    match collect_body_with_idle_timeout(Limited::new(resp.into_body(), MAX_RESP_BODY), PLAIN_TIMEOUT).await {
+    match collect_body_with_idle_timeout(
+        Limited::new(resp.into_body(), MAX_RESP_BODY),
+        PLAIN_TIMEOUT,
+    )
+    .await
+    {
         Ok(resp_body) => {
-            ctx.log
-                .log(&format!("  [forward] <- {status} {reason} ({}) bytes from {host}{}", resp_body.len(), req.path));
-            if send_response(io, status, reason, &resp_pairs, &resp_body).await.is_err() {
+            ctx.log.log(&format!(
+                "  [forward] <- {status} {reason} ({}) bytes from {host}{}",
+                resp_body.len(),
+                req.path
+            ));
+            if send_response(io, status, reason, &resp_pairs, &resp_body)
+                .await
+                .is_err()
+            {
                 return false;
             }
             // 凭据抓取：refresh_token / 豆包 cookie 命中时涉及 SQLite 全量账号读写 +
@@ -1167,7 +1305,9 @@ async fn forward_upstream<S: AsyncRead + AsyncWrite + Unpin>(
                 let resp2 = resp_body.clone();
                 let resp_h2 = resp_pairs.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    try_capture_doubao_campaign(&ctx2, &host2, &m2, &path2, &req_h, &body2, status2, &resp2, &resp_h2);
+                    try_capture_doubao_campaign(
+                        &ctx2, &host2, &m2, &path2, &req_h, &body2, status2, &resp2, &resp_h2,
+                    );
                 });
             }
             ctx.req_logger.log_request(
@@ -1182,13 +1322,15 @@ async fn forward_upstream<S: AsyncRead + AsyncWrite + Unpin>(
                 &resp_body,
             );
             // 上游要求关闭连接 → 退出 keep-alive 循环
-            !resp_pairs
-                .iter()
-                .any(|(k, v)| k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close"))
+            !resp_pairs.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close")
+            })
         }
         Err(e) => {
-            ctx.log
-                .log(&format!("  [forward] 读上游响应失败: {e} (host={host}, path={})", req.path));
+            ctx.log.log(&format!(
+                "  [forward] 读上游响应失败: {e} (host={host}, path={})",
+                req.path
+            ));
             let _ = send_response(io, 502, "Bad Gateway", &[], b"Bad Gateway").await;
             false
         }
@@ -1208,7 +1350,12 @@ async fn stream_response<S: AsyncRead + AsyncWrite + Unpin>(
     let resp_pairs: Vec<(String, String)> = resp
         .headers()
         .iter()
-        .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).to_string()))
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                String::from_utf8_lossy(v.as_bytes()).to_string(),
+            )
+        })
         .collect();
 
     let mut head = format!("HTTP/1.1 {status} {reason}\r\n");
@@ -1223,8 +1370,10 @@ async fn stream_response<S: AsyncRead + AsyncWrite + Unpin>(
         return false;
     }
     let _ = io.flush().await;
-    ctx.log
-        .log(&format!("  [forward] <- {status} {reason} (streaming) from {host}{}", req.path));
+    ctx.log.log(&format!(
+        "  [forward] <- {status} {reason} (streaming) from {host}{}",
+        req.path
+    ));
 
     let mut total = 0usize;
     let mut logged: Vec<u8> = Vec::new();
@@ -1259,8 +1408,9 @@ async fn stream_response<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             }
             Ok(Some(Err(e))) => {
-                ctx.log
-                    .log(&format!("  [forward] 流式转发中断: {e} (已转发 {total} bytes)"));
+                ctx.log.log(&format!(
+                    "  [forward] 流式转发中断: {e} (已转发 {total} bytes)"
+                ));
                 interrupted = true;
                 break;
             }
@@ -1308,11 +1458,13 @@ pub async fn serve_mitm<S: AsyncRead + AsyncWrite + Unpin>(
         // 首读给 300s 超时（对齐握手期 _CONN_TIMEOUT；keep-alive 空闲由客户端断开驱动）
         let req = match timeout(CONN_TIMEOUT, read_raw_request(&mut io)).await {
             Err(_) => {
-                ctx.log.log(&format!("  [MITM] 读取 TLS 请求超时: {host}:{port}"));
+                ctx.log
+                    .log(&format!("  [MITM] 读取 TLS 请求超时: {host}:{port}"));
                 break;
             }
             Ok(Ok(None)) => {
-                ctx.log.log(&format!("  [MITM] 客户端关闭连接: {host}:{port}"));
+                ctx.log
+                    .log(&format!("  [MITM] 客户端关闭连接: {host}:{port}"));
                 break;
             }
             Ok(Err(e)) => {
@@ -1347,7 +1499,8 @@ pub async fn serve_mitm<S: AsyncRead + AsyncWrite + Unpin>(
         if ctx.auto_capture_jwt {
             if let Some(auth) = auth_header_value(&req) {
                 let raw = auth.strip_prefix("Cloud-IDE-JWT ").unwrap_or(auth);
-                static AUTH_HINT: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+                static AUTH_HINT: OnceLock<Mutex<std::collections::HashSet<String>>> =
+                    OnceLock::new();
                 // 审查修复（L6）：同一 JWT 只验证一次——原 is_valid 判定与捕获分支
                 // 各调一次 valid_cloud_ide_jwt（base64 解码+字段校验 ×2），复用结果
                 let validated = valid_cloud_ide_jwt(raw);
@@ -1358,7 +1511,11 @@ pub async fn serve_mitm<S: AsyncRead + AsyncWrite + Unpin>(
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(format!("auth:{host}"));
                 if inserted {
-                    let marker = if is_valid { "Cloud-IDE-JWT ✅可捕获" } else { "其他/不可识别" };
+                    let marker = if is_valid {
+                        "Cloud-IDE-JWT ✅可捕获"
+                    } else {
+                        "其他/不可识别"
+                    };
                     let prefix: String = auth.chars().take(18).collect();
                     ctx.log.log(&format!(
                         "  [JWT-DEBUG] 在 {host} 发现鉴权头 (类型: {marker}: {prefix}…)"
@@ -1397,7 +1554,8 @@ pub async fn serve_mitm<S: AsyncRead + AsyncWrite + Unpin>(
                         dev.market_user_id.as_deref().unwrap_or("无"),
                         dev.session_id.as_deref().unwrap_or("无"),
                     ));
-                    let keep = forward_upstream(&mut io, &client, &ctx, &host, port, &rewritten).await;
+                    let keep =
+                        forward_upstream(&mut io, &client, &ctx, &host, port, &rewritten).await;
                     if !keep {
                         break;
                     }
@@ -1452,11 +1610,15 @@ mod tests {
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap())
         };
         let header = b64(&serde_json::json!({"alg": "RS256", "typ": "JWT"}));
-        let payload = b64(&serde_json::json!({"data": {"id": 4487568582777872i64}, "exp": 1893456000}));
+        let payload =
+            b64(&serde_json::json!({"data": {"id": 4487568582777872i64}, "exp": 1893456000}));
         let tok = format!("{header}.{payload}.c2ln");
         let valid = valid_cloud_ide_jwt(&tok);
         assert!(valid.is_some());
-        assert_eq!(extract_user_id(&valid.unwrap()).unwrap(), "4487568582777872");
+        assert_eq!(
+            extract_user_id(&valid.unwrap()).unwrap(),
+            "4487568582777872"
+        );
         // 非 RS256 → 拒绝
         let header2 = b64(&serde_json::json!({"alg": "HS256"}));
         assert!(valid_cloud_ide_jwt(&format!("{header2}.{payload}.sig")).is_none());
@@ -1467,13 +1629,21 @@ mod tests {
     #[test]
     fn parse_cookie_and_multi_sids() {
         let jar = parse_cookie_header("a=1; sessionid=\"abc\"; b=2");
-        assert_eq!(jar.iter().find(|(k, _)| k == "sessionid").map(|(_, v)| v.as_str()), Some("abc"));
+        assert_eq!(
+            jar.iter()
+                .find(|(k, _)| k == "sessionid")
+                .map(|(_, v)| v.as_str()),
+            Some("abc")
+        );
         let uid = doubao_uid_from_multi_sids(
             "multi_sids=111%3AsidA%7C222%3AsidB; sessionid=sidB",
             "sidB",
         );
         assert_eq!(uid, "222");
-        assert_eq!(doubao_uid_from_multi_sids("multi_sids=111:sidA", "nope"), "");
+        assert_eq!(
+            doubao_uid_from_multi_sids("multi_sids=111:sidA", "nope"),
+            ""
+        );
     }
 
     #[test]
@@ -1512,7 +1682,8 @@ mod tests {
 
     /// 构造测试用 ProxyCtx（临时目录；不 emit 前端事件）
     fn test_ctx(tag: &str) -> ProxyCtx {
-        let dir = std::env::temp_dir().join(format!("aiwork_handler_test_{tag}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aiwork_handler_test_{tag}_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let captured = Arc::new(std::sync::atomic::AtomicI64::new(0));
         ProxyCtx {
@@ -1556,8 +1727,15 @@ mod tests {
             crate::store::docs::accounts_load_raw(&crate::store::db(&ctx.data_dir));
         let acc = &cfg["accounts"][0];
         assert_eq!(acc["jwt"].as_str(), Some(new_jwt.as_str()), "JWT 应已更新");
-        assert_eq!(acc["refresh_token"].as_str(), Some("rt-new"), "refresh_token 应同次写盘更新");
-        assert!(acc.get("refresh_token_updated_at").and_then(|v| v.as_str()).is_some());
+        assert_eq!(
+            acc["refresh_token"].as_str(),
+            Some("rt-new"),
+            "refresh_token 应同次写盘更新"
+        );
+        assert!(acc
+            .get("refresh_token_updated_at")
+            .and_then(|v| v.as_str())
+            .is_some());
     }
 
     /// 审查修复回归（uid 切片）：非 ASCII uid 追加账号时按字符截断不 panic

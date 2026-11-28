@@ -9,12 +9,15 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{profile, glob_match_ci, Session};
+use super::{glob_match_ci, profile, Session};
 
 pub fn find_exe(sess: &mut Session) -> Option<PathBuf> {
     // 1) 用户显式配置：kv `app_settings` → settings_path_key（最高优先级；SQLite 化 P2）
     let settings: serde_json::Value = crate::store::db(&sess.data_dir).kv_get("app_settings");
-    if let Some(p) = settings.get(sess.prof.settings_path_key).and_then(|v| v.as_str()) {
+    if let Some(p) = settings
+        .get(sess.prof.settings_path_key)
+        .and_then(|v| v.as_str())
+    {
         let p = PathBuf::from(p);
         if p.is_file() {
             sess.exe_cache = Some(p.clone());
@@ -35,8 +38,15 @@ pub fn find_exe(sess: &mut Session) -> Option<PathBuf> {
     //    如 *Doubao* 须命中 doubao.lnk）
     for dir in lnk_dirs() {
         for lnk in walk_lnk_files(&dir) {
-            let Some(name) = lnk.file_name().and_then(|n| n.to_str()) else { continue };
-            if !sess.prof.lnk_patterns.iter().any(|p| glob_match_ci(p, name)) {
+            let Some(name) = lnk.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !sess
+                .prof
+                .lnk_patterns
+                .iter()
+                .any(|p| glob_match_ci(p, name))
+            {
                 continue;
             }
             if let Some(target) = lnk_target(&lnk) {
@@ -96,12 +106,18 @@ fn lnk_dirs() -> Vec<PathBuf> {
 /// SilentlyContinue 对译：遍历失败静默跳过）
 fn walk_lnk_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_dir() {
             out.extend(walk_lnk_files(&p));
-        } else if p.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
+        } else if p
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("lnk"))
+            .unwrap_or(false)
+        {
             out.push(p);
         }
     }
@@ -128,17 +144,39 @@ fn lnk_target(path: &Path) -> Option<String> {
 fn registry_locate(sess: &Session) -> Option<PathBuf> {
     use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
     let roots = [
-        (LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
-        (LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
-        (CURRENT_USER, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (
+            LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        ),
+        (
+            LOCAL_MACHINE,
+            "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        ),
+        (
+            CURRENT_USER,
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        ),
     ];
     for (root, sub) in roots {
-        let Ok(uninstall) = root.open(sub) else { continue };
-        let Ok(key_iter) = uninstall.keys() else { continue };
+        let Ok(uninstall) = root.open(sub) else {
+            continue;
+        };
+        let Ok(key_iter) = uninstall.keys() else {
+            continue;
+        };
         for key in key_iter {
-            let Ok(item) = uninstall.open(&key) else { continue };
-            let Ok(display) = item.get_string("DisplayName") else { continue };
-            if !sess.prof.reg_patterns.iter().any(|p| glob_match_ci(p, &display)) {
+            let Ok(item) = uninstall.open(&key) else {
+                continue;
+            };
+            let Ok(display) = item.get_string("DisplayName") else {
+                continue;
+            };
+            if !sess
+                .prof
+                .reg_patterns
+                .iter()
+                .any(|p| glob_match_ci(p, &display))
+            {
                 continue;
             }
             // DisplayIcon：剥 ",N" 图标索引后缀（2026-10-17 修复：原 replace(',', "")

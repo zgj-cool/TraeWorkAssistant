@@ -129,7 +129,9 @@ pub fn decide_target(
         .iter()
         .find(|c| Some(c.account_id.as_str()) == current_account_id)
     {
-        if let (Some(cur_ts), Some(tgt_ts)) = (current.soonest_expire_at_ms, target.soonest_expire_at_ms) {
+        if let (Some(cur_ts), Some(tgt_ts)) =
+            (current.soonest_expire_at_ms, target.soonest_expire_at_ms)
+        {
             if cur_ts > 0 && tgt_ts < cur_ts && cur_ts - tgt_ts < min_gap_ms {
                 return RotateDecision::Skip(format!(
                     "目标到期仅早 {} 小时，未达切换阈值（{} 小时）",
@@ -161,9 +163,7 @@ pub fn with_env_token(value: &mut Value, token: &str) -> Result<(), String> {
     let obj = value
         .as_object_mut()
         .ok_or_else(|| "CodeBuddy settings.json 顶层不是对象".to_string())?;
-    let env = obj
-        .entry("env")
-        .or_insert_with(|| json!({}));
+    let env = obj.entry("env").or_insert_with(|| json!({}));
     let env = env
         .as_object_mut()
         .ok_or_else(|| "CodeBuddy settings.json 的 env 字段不是对象".to_string())?;
@@ -236,7 +236,9 @@ mod tests {
 
     /// 默认参数调用：无冷却、无活跃会话、无价值过滤（now 注入保证确定性）。
     fn dt(candidates: &[CliCandidate], now: i64, current: Option<&str>) -> RotateDecision {
-        decide_target(candidates, current, now, None, 0, GAP, URG, None, GUARD, 0.0)
+        decide_target(
+            candidates, current, now, None, 0, GAP, URG, None, GUARD, 0.0,
+        )
     }
 
     #[test]
@@ -246,7 +248,10 @@ mod tests {
             cand("a", Some(now + 30 * 24 * 3600_000), 100.0, true),
             cand("b", Some(now + 1 * 24 * 3600_000), 50.0, true),
         ];
-        assert_eq!(dt(&candidates, now, Some("a")), RotateDecision::Switch("b".into()));
+        assert_eq!(
+            dt(&candidates, now, Some("a")),
+            RotateDecision::Switch("b".into())
+        );
     }
 
     #[test]
@@ -286,12 +291,34 @@ mod tests {
         ];
         // 刚切过 10 分钟（冷却 30 分钟）→ 不切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, Some(now - 10 * 60_000), 30 * 60_000, GAP, URG, None, GUARD, 0.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                Some(now - 10 * 60_000),
+                30 * 60_000,
+                GAP,
+                URG,
+                None,
+                GUARD,
+                0.0
+            ),
             RotateDecision::Skip("处于切换冷却期".to_string())
         );
         // 冷却结束 → 切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, Some(now - 40 * 60_000), 30 * 60_000, GAP, URG, None, GUARD, 0.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                Some(now - 40 * 60_000),
+                30 * 60_000,
+                GAP,
+                URG,
+                None,
+                GUARD,
+                0.0
+            ),
             RotateDecision::Switch("b".into())
         );
     }
@@ -319,17 +346,50 @@ mod tests {
         ];
         // 10 分钟前有会话写入（窗口 30 分钟）→ 不切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, None, 0, GAP, URG, Some(now - 10 * 60_000), GUARD, 0.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                None,
+                0,
+                GAP,
+                URG,
+                Some(now - 10 * 60_000),
+                GUARD,
+                0.0
+            ),
             RotateDecision::Skip("CLI 正在使用中，暂不切换".to_string())
         );
         // 1 小时前 → 已过窗口，正常切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, None, 0, GAP, URG, Some(now - 60 * 60_000), GUARD, 0.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                None,
+                0,
+                GAP,
+                URG,
+                Some(now - 60 * 60_000),
+                GUARD,
+                0.0
+            ),
             RotateDecision::Switch("b".into())
         );
         // 无会话文件（None）→ 正常切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, None, 0, GAP, URG, None, GUARD, 0.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                None,
+                0,
+                GAP,
+                URG,
+                None,
+                GUARD,
+                0.0
+            ),
             RotateDecision::Switch("b".into())
         );
     }
@@ -343,12 +403,34 @@ mod tests {
         ];
         // 目标剩余 10 < 阈值 30 → 不值得切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, None, 0, GAP, URG, None, GUARD, 30.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                None,
+                0,
+                GAP,
+                URG,
+                None,
+                GUARD,
+                30.0
+            ),
             RotateDecision::Skip("目标账号剩余积分不足（10，阈值 30），不值得切换".to_string())
         );
         // 阈值 5：剩余 10 达标 → 切
         assert_eq!(
-            decide_target(&candidates, Some("a"), now, None, 0, GAP, URG, None, GUARD, 5.0),
+            decide_target(
+                &candidates,
+                Some("a"),
+                now,
+                None,
+                0,
+                GAP,
+                URG,
+                None,
+                GUARD,
+                5.0
+            ),
             RotateDecision::Switch("b".into())
         );
     }
@@ -362,9 +444,15 @@ mod tests {
             cand("expired", Some(now - 3600_000), 0.0, false),
             cand("failed", None, 0.0, false),
         ];
-        assert_eq!(dt(&candidates, now, Some("expired")), RotateDecision::Switch("a".into()));
+        assert_eq!(
+            dt(&candidates, now, Some("expired")),
+            RotateDecision::Switch("a".into())
+        );
         // 全部无效 → Skip
-        let bad = vec![cand("a", Some(now), 0.0, false), cand("b", None, 0.0, false)];
+        let bad = vec![
+            cand("a", Some(now), 0.0, false),
+            cand("b", None, 0.0, false),
+        ];
         assert_eq!(
             dt(&bad, now, Some("a")),
             RotateDecision::Skip("没有可用账号（查询失败/已过期/无剩余积分）".to_string())
@@ -379,7 +467,10 @@ mod tests {
             cand("a", None, 999.0, true),
             cand("b", Some(now + 2 * 24 * 3600_000), 10.0, true),
         ];
-        assert_eq!(dt(&candidates, now, Some("a")), RotateDecision::Switch("b".into()));
+        assert_eq!(
+            dt(&candidates, now, Some("a")),
+            RotateDecision::Switch("b".into())
+        );
     }
 
     // ── settings env token 操作 ──
@@ -392,7 +483,10 @@ mod tests {
         });
         with_env_token(&mut settings, "Bearer RAW_TOKEN").unwrap();
         assert_eq!(settings_env_token(&settings).as_deref(), Some("RAW_TOKEN"));
-        assert_eq!(settings["enabledPlugins"]["pdf@codebuddy-plugins-official"], json!(true));
+        assert_eq!(
+            settings["enabledPlugins"]["pdf@codebuddy-plugins-official"],
+            json!(true)
+        );
         assert_eq!(settings["env"]["HTTPS_PROXY"], "http://127.0.0.1:7890");
     }
 
@@ -411,8 +505,14 @@ mod tests {
 
     #[test]
     fn env_token_read_handles_bearer_and_blank() {
-        assert_eq!(settings_env_token(&json!({"env": {"CODEBUDDY_AUTH_TOKEN": "Bearer abc"}})).as_deref(), Some("abc"));
-        assert_eq!(settings_env_token(&json!({"env": {"CODEBUDDY_AUTH_TOKEN": "  "}})), None);
+        assert_eq!(
+            settings_env_token(&json!({"env": {"CODEBUDDY_AUTH_TOKEN": "Bearer abc"}})).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            settings_env_token(&json!({"env": {"CODEBUDDY_AUTH_TOKEN": "  "}})),
+            None
+        );
         assert_eq!(settings_env_token(&json!({"env": {}})), None);
         assert_eq!(settings_env_token(&json!({})), None);
     }

@@ -26,7 +26,9 @@ use super::{ProgressSink, Session, StepStatus};
 
 /// Profile 目录枚举：Default + "Profile *"，按名排序（PS 666-676）
 pub fn profile_dirs(base: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(base) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return Vec::new();
+    };
     let mut out: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| e.path().is_dir())
@@ -46,8 +48,14 @@ pub fn profile_dirs(base: &Path) -> Vec<PathBuf> {
 /// （含 journal）；旧布局兜底 <profile>\Cookies*，统一归位快照 <profile>\Network\ 下
 fn cookie_files(profile_dir: &Path) -> Vec<PathBuf> {
     let network = profile_dir.join("Network");
-    let base = if network.join("Cookies").exists() { network } else { profile_dir.to_path_buf() };
-    let Ok(entries) = std::fs::read_dir(&base) else { return Vec::new() };
+    let base = if network.join("Cookies").exists() {
+        network
+    } else {
+        profile_dir.to_path_buf()
+    };
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return Vec::new();
+    };
     let mut out: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
@@ -96,10 +104,18 @@ pub fn backup_chromium(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
     // 结构相对 User Data 镜像存放（<snapshot>\<Profile>\...），恢复时对称回写。
     let profiles = profile_dirs(src);
     for p in &profiles {
-        let n = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let n = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         // 必选 2: Cookies*
         for ck in cookie_files(p) {
-            let name = ck.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = ck
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if copy::copy_snapshot_item(&ck, &dest.join(&n).join("Network").join(&name)) {
                 copied += 1;
             }
@@ -118,7 +134,10 @@ pub fn backup_chromium(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
         ) {
             copied += 1;
         }
-        if copy::copy_snapshot_item(&p.join("DoubaoStorage"), &dest.join(&n).join("DoubaoStorage")) {
+        if copy::copy_snapshot_item(
+            &p.join("DoubaoStorage"),
+            &dest.join(&n).join("DoubaoStorage"),
+        ) {
             copied += 1;
         }
         if copy::copy_snapshot_item(&p.join("Preferences"), &dest.join(&n).join("Preferences")) {
@@ -152,18 +171,21 @@ pub fn backup_chromium(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
     if copy::copy_snapshot_item(&src.join("saman_app_state"), &dest.join("saman_app_state")) {
         copied += 1;
     }
-    if copy::copy_snapshot_item(&src.join("saman_shell_db_storage"), &dest.join("saman_shell_db_storage")) {
+    if copy::copy_snapshot_item(
+        &src.join("saman_shell_db_storage"),
+        &dest.join("saman_shell_db_storage"),
+    ) {
         copied += 1;
     }
 
     // C3：快照版本元数据（恢复前校验用，防豆包升级后旧快照损坏）
-    let snapshot_ver = if copy::copy_snapshot_item(&src.join("Last Version"), &dest.join("Last Version"))
-    {
-        copied += 1;
-        read_trimmed(&dest.join("Last Version"))
-    } else {
-        String::new()
-    };
+    let snapshot_ver =
+        if copy::copy_snapshot_item(&src.join("Last Version"), &dest.join("Last Version")) {
+            copied += 1;
+            read_trimmed(&dest.join("Last Version"))
+        } else {
+            String::new()
+        };
     // 无 BOM 写入（PS 审查修复点：Rust 端 doubao.rs 用 serde_json 读此文件，
     // BOM 导致解析失败静默降级 schema_version=0）
     let meta = json!({
@@ -175,8 +197,10 @@ pub fn backup_chromium(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
         "profileCount": profiles.len(),
         "createdAt": crate::fs_utils::now_ts(),
     });
-    if let Err(e) = std::fs::write(dest.join("snapshot_meta.json"), serde_json::to_string(&meta).unwrap_or_default())
-    {
+    if let Err(e) = std::fs::write(
+        dest.join("snapshot_meta.json"),
+        serde_json::to_string(&meta).unwrap_or_default(),
+    ) {
         sink.step(
             "backup",
             StepStatus::Warn,
@@ -219,11 +243,13 @@ pub fn test_snapshot_integrity(
     let snapshot_ver = read_trimmed(&src.join("Last Version"));
     let meta_file = src.join("snapshot_meta.json");
     if meta_file.exists() {
-        let meta: Result<serde_json::Value, _> = serde_json::from_str(
-            &std::fs::read_to_string(&meta_file).unwrap_or_default(),
-        );
+        let meta: Result<serde_json::Value, _> =
+            serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap_or_default());
         if let Ok(meta) = meta {
-            if let Some(v) = meta.get("schemaVersion").and_then(serde_json::Value::as_i64) {
+            if let Some(v) = meta
+                .get("schemaVersion")
+                .and_then(serde_json::Value::as_i64)
+            {
                 if v != 1 {
                     sink.step(
                         "restore",
@@ -250,7 +276,11 @@ pub fn test_snapshot_integrity(
     // ② leveldb 完整性（CURRENT → MANIFEST 指向校验，逐 Profile）+ ②b Cookies 统计
     let mut has_cookies = false;
     for p in profile_dirs(src) {
-        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         let ldb = p.join("Local Storage").join("leveldb");
         if ldb.is_dir() {
             let current_file = ldb.join("CURRENT");
@@ -264,7 +294,10 @@ pub fn test_snapshot_integrity(
                 );
                 return Err(super::thrown(
                     sink,
-                    &format!("快照 leveldb 缺少 CURRENT（槽位 {}，Profile {name}）", src.file_name().unwrap_or_default().to_string_lossy()),
+                    &format!(
+                        "快照 leveldb 缺少 CURRENT（槽位 {}，Profile {name}）",
+                        src.file_name().unwrap_or_default().to_string_lossy()
+                    ),
                 ));
             }
             let manifest_name = read_trimmed(&current_file);
@@ -278,7 +311,10 @@ pub fn test_snapshot_integrity(
                 );
                 return Err(super::thrown(
                     sink,
-                    &format!("快照 leveldb MANIFEST 缺失（槽位 {}，Profile {name}）", src.file_name().unwrap_or_default().to_string_lossy()),
+                    &format!(
+                        "快照 leveldb MANIFEST 缺失（槽位 {}，Profile {name}）",
+                        src.file_name().unwrap_or_default().to_string_lossy()
+                    ),
                 ));
             }
         }
@@ -328,8 +364,8 @@ fn repair_local_state_active_profile(
     }
     let result = (|| -> Result<(), String> {
         let raw = std::fs::read_to_string(&ls_path).map_err(|e| e.to_string())?;
-        let mut j: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-            .map_err(|e| e.to_string())?;
+        let mut j: serde_json::Value =
+            serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
         let Some(profile) = j.get_mut("profile").and_then(|v| v.as_object_mut()) else {
             return Ok(());
         };
@@ -348,11 +384,17 @@ fn repair_local_state_active_profile(
         };
         profile.insert("last_used".to_string(), json!(fallback));
         // last_active_profiles 同步过滤到快照内存在的 Profile，避免客户端恢复陈旧多开列表
-        if let Some(lap) = profile.get("last_active_profiles").and_then(|v| v.as_array()).cloned() {
+        if let Some(lap) = profile
+            .get("last_active_profiles")
+            .and_then(|v| v.as_array())
+            .cloned()
+        {
             let filtered: Vec<serde_json::Value> = lap
                 .into_iter()
                 .filter(|v| {
-                    v.as_str().map(|s| snapshot_profiles.iter().any(|s2| s2 == s)).unwrap_or(false)
+                    v.as_str()
+                        .map(|s| snapshot_profiles.iter().any(|s2| s2 == s))
+                        .unwrap_or(false)
                 })
                 .collect();
             if !filtered.is_empty() {
@@ -361,8 +403,11 @@ fn repair_local_state_active_profile(
         }
         // 无 BOM UTF-8 写临时文件再 rename 替换（避免 Chromium 解析异常）
         let tmp = userdata_dir.join("Local State.awtmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &ls_path).map_err(|e| e.to_string())?;
         sink.step(
             "restore",
@@ -383,11 +428,7 @@ fn repair_local_state_active_profile(
 }
 
 /// 恢复（PS Restore-ChromiumProfile 871-922 对译）
-pub fn restore_chromium(
-    sess: &Session,
-    slot: &str,
-    sink: &dyn ProgressSink,
-) -> Result<(), String> {
+pub fn restore_chromium(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> Result<(), String> {
     let (src, _slot_label) = copy::resolve_slot(sess, slot, sink)?;
     // C3：恢复前完整性校验（schemaVersion / leveldb CURRENT→MANIFEST / Cookies 存在性 / 版本差异警告）
     test_snapshot_integrity(sess, &src, sink)?;
@@ -402,7 +443,10 @@ pub fn restore_chromium(
     if copy::copy_snapshot_item(&src.join("saman_app_state"), &dest.join("saman_app_state")) {
         restored += 1;
     }
-    if copy::copy_snapshot_item(&src.join("saman_shell_db_storage"), &dest.join("saman_shell_db_storage")) {
+    if copy::copy_snapshot_item(
+        &src.join("saman_shell_db_storage"),
+        &dest.join("saman_shell_db_storage"),
+    ) {
         restored += 1;
     }
     if copy::copy_snapshot_item(&src.join("Last Version"), &dest.join("Last Version")) {
@@ -413,10 +457,18 @@ pub fn restore_chromium(
     let snap_profiles = profile_dirs(&src);
     let mut profile_names: Vec<String> = Vec::new();
     for p in &snap_profiles {
-        let n = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let n = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         // Cookies*（快照统一存于 <profile>\Network\；兼容旧布局 <profile>\Cookies*）
         for ck in cookie_files(p) {
-            let name = ck.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = ck
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if copy::copy_snapshot_item(&ck, &dest.join(&n).join("Network").join(&name)) {
                 restored += 1;
             }
@@ -433,7 +485,10 @@ pub fn restore_chromium(
         ) {
             restored += 1;
         }
-        if copy::copy_snapshot_item(&p.join("DoubaoStorage"), &dest.join(&n).join("DoubaoStorage")) {
+        if copy::copy_snapshot_item(
+            &p.join("DoubaoStorage"),
+            &dest.join(&n).join("DoubaoStorage"),
+        ) {
             restored += 1;
         }
         if copy::copy_snapshot_item(&p.join("Preferences"), &dest.join(&n).join("Preferences")) {
@@ -548,7 +603,9 @@ mod tests {
         std::fs::write(prof.join("Cookies"), "stale").unwrap(); // 旧布局残留，不采
         let files = cookie_files(&prof);
         assert_eq!(files.len(), 2);
-        assert!(files.iter().all(|f| f.parent().unwrap().ends_with("Network")));
+        assert!(files
+            .iter()
+            .all(|f| f.parent().unwrap().ends_with("Network")));
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -580,11 +637,21 @@ mod tests {
         std::fs::write(ud.join("Default").join("Network").join("Cookies"), "ck").unwrap();
         std::fs::create_dir_all(ud.join("Default").join("Local Storage").join("leveldb")).unwrap();
         std::fs::write(
-            ud.join("Default").join("Local Storage").join("leveldb").join("CURRENT"),
+            ud.join("Default")
+                .join("Local Storage")
+                .join("leveldb")
+                .join("CURRENT"),
             "MANIFEST-1\n",
         )
         .unwrap();
-        std::fs::write(ud.join("Default").join("Local Storage").join("leveldb").join("MANIFEST-1"), "m").unwrap();
+        std::fs::write(
+            ud.join("Default")
+                .join("Local Storage")
+                .join("leveldb")
+                .join("MANIFEST-1"),
+            "m",
+        )
+        .unwrap();
         std::fs::write(
             ud.join("Local State"),
             r#"{"profile":{"last_used":"Profile 9","last_active_profiles":["Profile 9","Default"]}}"#,
@@ -593,20 +660,26 @@ mod tests {
 
         backup_chromium(&sess, "123", &sink).unwrap();
         let slot = sess.prof.profiles_dir.join("123");
-        let meta: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(slot.join("snapshot_meta.json")).unwrap())
-                .unwrap();
+        let meta: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(slot.join("snapshot_meta.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(meta["schemaVersion"], 1);
         assert_eq!(meta["profileCount"], 1);
         assert_eq!(meta["layout"], "chromium");
-        assert!(slot.join("Default").join("Network").join("Cookies").exists());
+        assert!(slot
+            .join("Default")
+            .join("Network")
+            .join("Cookies")
+            .exists());
 
         // 破坏 Live 后恢复：Local State 修复应把 last_used 改回 Default
         std::fs::remove_dir_all(&ud).unwrap();
         std::fs::create_dir_all(&ud).unwrap();
         restore_chromium(&sess, "123", &sink).unwrap();
         let ls: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(ud.join("Local State")).unwrap()).unwrap();
+            serde_json::from_str(&std::fs::read_to_string(ud.join("Local State")).unwrap())
+                .unwrap();
         assert_eq!(ls["profile"]["last_used"], "Default");
         assert!(ud.join("Default").join("Network").join("Cookies").exists());
 

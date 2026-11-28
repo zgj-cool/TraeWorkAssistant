@@ -152,8 +152,14 @@ pub fn build_cosy_headers(
         ("Cosy-User".to_string(), identity.user_id.to_string()),
         ("Cosy-Date".to_string(), timestamp),
         ("Cosy-Version".to_string(), GATEWAY_COSY_VERSION.to_string()),
-        ("Cosy-Machineid".to_string(), identity.machine_id.to_string()),
-        ("Cosy-Machinetoken".to_string(), identity.machine_id.to_string()),
+        (
+            "Cosy-Machineid".to_string(),
+            identity.machine_id.to_string(),
+        ),
+        (
+            "Cosy-Machinetoken".to_string(),
+            identity.machine_id.to_string(),
+        ),
         ("Cosy-Machinetype".to_string(), MACHINE_TYPE.to_string()),
         ("Cosy-Machineos".to_string(), machine_os()),
         ("Cosy-Clienttype".to_string(), CLIENT_TYPE.to_string()),
@@ -242,7 +248,11 @@ pub fn signature_path(request_url: &str) -> Result<String, String> {
 
 /// 机器操作系统标识（源实现 `machineOs`）：`{arch}_{platform}` 形态。
 fn machine_os() -> String {
-    let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else {
+        "x86_64"
+    };
     let platform = if cfg!(target_os = "windows") {
         "windows"
     } else if cfg!(target_os = "macos") {
@@ -263,7 +273,12 @@ fn now_secs() -> u64 {
 
 /// 一次性 AES 密钥：uuid v4 simple（32 hex 字符）取前 16 ASCII 字符。
 fn random_aes_key16() -> String {
-    uuid::Uuid::new_v4().simple().to_string().chars().take(16).collect()
+    uuid::Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(16)
+        .collect()
 }
 
 /// 用 uuid v4 字节流填满 `out`（随机源派生：uuid 已在依赖树，不再引 getrandom）。
@@ -287,8 +302,8 @@ fn aes128_cbc_base64(key16: &str, plaintext: &[u8]) -> Result<String, String> {
     }
     let key = GenericArray::from_slice(key16.as_bytes());
     let iv = GenericArray::from_slice(key16.as_bytes());
-    let ciphertext = cbc::Encryptor::<aes::Aes128>::new(key, iv)
-        .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+    let ciphertext =
+        cbc::Encryptor::<aes::Aes128>::new(key, iv).encrypt_padded_vec_mut::<Pkcs7>(plaintext);
     Ok(base64::engine::general_purpose::STANDARD.encode(&ciphertext))
 }
 
@@ -362,11 +377,12 @@ mod tests {
     #[test]
     fn encode_body_roundtrip() {
         // 字节串字面量只能 ASCII；中文场景由 aes_cbc_roundtrip 覆盖
-        let payload =
-            b"{\"messages\":[{\"role\":\"user\",\"content\":\"nihao world!@#\"}]}";
+        let payload = b"{\"messages\":[{\"role\":\"user\",\"content\":\"nihao world!@#\"}]}";
         let encoded = encode_body(payload);
         // 三段轮转不改变长度
-        let standard_len = base64::engine::general_purpose::STANDARD.encode(payload).len();
+        let standard_len = base64::engine::general_purpose::STANDARD
+            .encode(payload)
+            .len();
         assert_eq!(encoded.len(), standard_len);
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(inverse_encode(&encoded))
@@ -446,7 +462,10 @@ mod tests {
         let headers = build_cosy_headers(Some(b"body"), url, &id).unwrap_or_default();
         assert_eq!(headers.len(), 19);
         let get = |name: &str| {
-            headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+            headers
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
         };
         let auth = get("Authorization").unwrap_or_default();
         assert!(auth.starts_with("Bearer COSY."));
@@ -454,7 +473,9 @@ mod tests {
         let parts: Vec<&str> = auth.splitn(3, '.').collect();
         assert_eq!(parts.len(), 3);
         let payload = String::from_utf8(
-            base64::engine::general_purpose::STANDARD.decode(parts[1]).unwrap_or_default(),
+            base64::engine::general_purpose::STANDARD
+                .decode(parts[1])
+                .unwrap_or_default(),
         )
         .unwrap_or_default();
         assert!(payload.starts_with("{\"version\":\"v1\",\"requestId\":\""));
@@ -478,7 +499,11 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(key.len(), 128);
         // 签名是 32 位 hex MD5
-        let sig = get("Authorization").unwrap_or_default().rsplit('.').next().unwrap_or("");
+        let sig = get("Authorization")
+            .unwrap_or_default()
+            .rsplit('.')
+            .next()
+            .unwrap_or("");
         assert_eq!(sig.len(), 32);
         assert!(sig.bytes().all(|b| b.is_ascii_hexdigit()));
     }
@@ -492,7 +517,9 @@ mod tests {
             email: "",
             machine_id: "m",
         };
-        assert!(build_cosy_headers(None, "https://gateway.qoder.com.cn/algo/x", &empty_user).is_err());
+        assert!(
+            build_cosy_headers(None, "https://gateway.qoder.com.cn/algo/x", &empty_user).is_err()
+        );
         let empty_token = CosyIdentity {
             user_id: "u",
             auth_token: "",
@@ -500,7 +527,9 @@ mod tests {
             email: "",
             machine_id: "m",
         };
-        assert!(build_cosy_headers(None, "https://gateway.qoder.com.cn/algo/x", &empty_token).is_err());
+        assert!(
+            build_cosy_headers(None, "https://gateway.qoder.com.cn/algo/x", &empty_token).is_err()
+        );
     }
 
     /// AES-CBC 密文可被同 key/iv 解回原文（PKCS7 对齐）
@@ -509,7 +538,9 @@ mod tests {
         let key = "0123456789abcdef";
         let msg = b"{\"uid\":\"u\",\"security_oauth_token\":\"t\"}";
         let ct = aes128_cbc_base64(key, msg).unwrap_or_default();
-        let raw = base64::engine::general_purpose::STANDARD.decode(&ct).unwrap_or_default();
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&ct)
+            .unwrap_or_default();
         assert_eq!(raw.len() % 16, 0);
         let pad = 16 - (msg.len() % 16);
         assert_eq!(raw.len(), msg.len() + pad);
@@ -545,7 +576,9 @@ mod tests {
     #[test]
     fn rsa_output_shape() {
         let ct = rsa_encrypt_base64("0123456789abcdef").unwrap_or_default();
-        let raw = base64::engine::general_purpose::STANDARD.decode(&ct).unwrap_or_default();
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&ct)
+            .unwrap_or_default();
         assert_eq!(raw.len(), 128);
     }
 

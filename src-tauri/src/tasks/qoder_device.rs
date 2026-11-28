@@ -64,7 +64,10 @@ pub fn random_machine_token() -> String {
 /// 指纹合并（纯函数便于测试；effective_creds 唯一调用）：
 /// 真实捕获优先透传；缺失时注入账号绑定 machine_id + 现场随机 machine_token。
 /// profile 缺失或 machine_id 为空时不注入（请求头自然不带设备头）。
-pub fn merge_device_profile(creds: &mut crate::tasks::qoder_common::QoderCreds, profile: Option<&QoderDeviceProfile>) {
+pub fn merge_device_profile(
+    creds: &mut crate::tasks::qoder_common::QoderCreds,
+    profile: Option<&QoderDeviceProfile>,
+) {
     if !creds.machine_id.is_empty() {
         return; // 真实捕获（client/mitm/cli 来源）优先
     }
@@ -123,10 +126,16 @@ mod tests {
         let p = QoderDeviceProfile::generate();
         assert_eq!(p.machine_id.len(), 32, "32 位 hex");
         assert!(p.machine_id.chars().all(|c| c.is_ascii_hexdigit()));
-        assert!(p.machine_id.chars().all(|c| !c.is_ascii_uppercase()), "小写");
+        assert!(
+            p.machine_id.chars().all(|c| !c.is_ascii_uppercase()),
+            "小写"
+        );
         for u in [&p.device_id, &p.umid] {
             let parts: Vec<&str> = u.split('-').collect();
-            assert_eq!(parts.iter().map(|s| s.len()).collect::<Vec<_>>(), vec![8, 4, 4, 4, 12]);
+            assert_eq!(
+                parts.iter().map(|s| s.len()).collect::<Vec<_>>(),
+                vec![8, 4, 4, 4, 12]
+            );
             assert!(u.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
         }
     }

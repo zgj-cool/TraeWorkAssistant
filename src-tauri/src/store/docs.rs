@@ -34,16 +34,21 @@ pub fn wb_credits_history_load(s: &Store) -> Value {
 
 /// 同日覆盖 UPSERT（append_credits_snapshot 的落库等价物）
 pub fn wb_credits_history_upsert(s: &Store, snap: &Value) -> Result<(), String> {
-    let date = snap.get("date").and_then(Value::as_str).unwrap_or("").to_string();
+    let date = snap
+        .get("date")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if date.is_empty() {
         return Err("快照缺 date 字段".into());
     }
     let ts = snap.get("ts").and_then(Value::as_i64).unwrap_or(0);
-    let total = snap.get("total_balance").and_then(Value::as_f64).unwrap_or(0.0);
-    let accounts = serde_json::to_string(
-        snap.get("accounts").unwrap_or(&Value::Array(vec![])),
-    )
-    .map_err(|e| format!("序列化失败: {e}"))?;
+    let total = snap
+        .get("total_balance")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let accounts = serde_json::to_string(snap.get("accounts").unwrap_or(&Value::Array(vec![])))
+        .map_err(|e| format!("序列化失败: {e}"))?;
     let earned = snap.get("earned").and_then(Value::as_f64);
     s.with_conn(move |c| {
         c.execute(
@@ -61,7 +66,10 @@ pub fn wb_credits_history_prune(s: &Store) -> Result<(), String> {
         .format("%Y-%m-%d")
         .to_string();
     s.with_conn(|c| {
-        c.execute("DELETE FROM wb_credits_history WHERE date < ?1", [cutoff.as_str()])?;
+        c.execute(
+            "DELETE FROM wb_credits_history WHERE date < ?1",
+            [cutoff.as_str()],
+        )?;
         Ok(())
     })
 }
@@ -69,7 +77,10 @@ pub fn wb_credits_history_prune(s: &Store) -> Result<(), String> {
 /// 全量导入（迁移器用）：{snapshots:[...]} → 逐日 upsert
 pub fn wb_credits_history_save(s: &Store, root: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = root.get("snapshots").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = root
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     for snap in arr {
         wb_credits_history_upsert(s, snap)?;
     }
@@ -83,8 +94,8 @@ pub fn usage_history_load(s: &Store) -> Value {
     let mut out = serde_json::Map::new();
     let metas = s
         .with_conn(|c| {
-            let mut stmt = c
-                .prepare("SELECT uid, name, last_fetch_end_ts FROM usage_history_accounts")?;
+            let mut stmt =
+                c.prepare("SELECT uid, name, last_fetch_end_ts FROM usage_history_accounts")?;
             let rows = stmt
                 .query_map([], |r| {
                     Ok((
@@ -108,7 +119,11 @@ pub fn usage_history_load(s: &Store) -> Value {
             let mut stmt = c.prepare("SELECT uid, date, data FROM usage_history_days")?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -130,7 +145,11 @@ pub fn usage_history_load(s: &Store) -> Value {
             let mut stmt = c.prepare("SELECT uid, date, data FROM usage_history_sessions")?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -154,7 +173,10 @@ pub fn usage_history_load(s: &Store) -> Value {
 }
 pub fn usage_history_save(s: &Store, root: &Value) -> Result<(), String> {
     let empty_map = serde_json::Map::new();
-    let accounts = root.get("accounts").and_then(Value::as_object).unwrap_or(&empty_map);
+    let accounts = root
+        .get("accounts")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty_map);
     let fetched_at = root.get("fetched_at").cloned().unwrap_or(Value::Null);
     // 序列化在事务外完成（闭包内仅做 rusqlite 操作）
     let mut metas: Vec<(String, String, Option<i64>)> = Vec::with_capacity(accounts.len());
@@ -163,7 +185,10 @@ pub fn usage_history_save(s: &Store, root: &Value) -> Result<(), String> {
     for (uid, acc) in accounts {
         metas.push((
             uid.clone(),
-            acc.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+            acc.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             acc.get("last_fetch_end_ts").and_then(Value::as_i64),
         ));
         if let Some(daily) = acc.get("daily").and_then(Value::as_object) {
@@ -222,8 +247,14 @@ pub fn usage_history_save(s: &Store, root: &Value) -> Result<(), String> {
         .format("%Y-%m-%d")
         .to_string();
     s.with_conn(|c| {
-        c.execute("DELETE FROM usage_history_days WHERE date < ?1", [cutoff.as_str()])?;
-        c.execute("DELETE FROM usage_history_sessions WHERE date < ?1", [cutoff.as_str()])?;
+        c.execute(
+            "DELETE FROM usage_history_days WHERE date < ?1",
+            [cutoff.as_str()],
+        )?;
+        c.execute(
+            "DELETE FROM usage_history_sessions WHERE date < ?1",
+            [cutoff.as_str()],
+        )?;
         Ok(())
     })?;
     // fetched_at 回写 kv（原文件顶层字段）
@@ -260,7 +291,10 @@ pub fn sticky_bindings_load(s: &Store) -> Value {
 /// 多池并存时请用 [sticky_bindings_save_ns]（本函数仅遗留种子/单池场景使用）。
 pub fn sticky_bindings_save(s: &Store, root: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = root.get("bindings").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = root
+        .get("bindings")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     s.with_conn(|c| {
         c.execute_batch("BEGIN; DELETE FROM sticky_bindings;")?;
         {
@@ -300,7 +334,10 @@ pub fn sticky_bindings_save_ns(
     other_ns: &[&str],
 ) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = root.get("bindings").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = root
+        .get("bindings")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     s.with_conn(|c| {
         c.execute_batch("BEGIN;")?;
         if ns.is_empty() && other_ns.is_empty() {
@@ -374,122 +411,40 @@ mod tests {
 
         // 经真实调用点 api_keys_save 写入：行表 + 鉴权开关一次落库
         let entry: ApiKeyEntry =
-            serde_json::from_value(json!({ "id": "k1", "name": "测试Key", "key": "sk-test" })).unwrap();
-        api_keys_save(&s, &ApiKeysFile { keys: vec![entry], auth_disabled: true }).unwrap();
+            serde_json::from_value(json!({ "id": "k1", "name": "测试Key", "key": "sk-test" }))
+                .unwrap();
+        api_keys_save(
+            &s,
+            &ApiKeysFile {
+                keys: vec![entry],
+                auth_disabled: true,
+            },
+        )
+        .unwrap();
         let loaded = api_keys_load(&s);
         assert_eq!(loaded.keys.len(), 1, "Key 行随调用点写入");
         assert_eq!(loaded.keys[0].id, "k1");
-        assert!(loaded.auth_disabled, "鉴权开关与 Key 行同事务写入，不得缺失");
+        assert!(
+            loaded.auth_disabled,
+            "鉴权开关与 Key 行同事务写入，不得缺失"
+        );
 
         // 原语直测：整表替换 + kv 键覆盖，同事务内双双生效
-        let rows = vec![("k2".to_string(), json!({ "id": "k2", "name": "n2", "key": "sk-2" }))];
-        s.rows_replace_with_kv("api_keys", &rows, "probe_key", "v1").unwrap();
+        let rows = vec![(
+            "k2".to_string(),
+            json!({ "id": "k2", "name": "n2", "key": "sk-2" }),
+        )];
+        s.rows_replace_with_kv("api_keys", &rows, "probe_key", "v1")
+            .unwrap();
         let all = s.rows_all("api_keys").unwrap();
         assert_eq!(all.len(), 1, "整表替换生效");
         assert_eq!(all[0].0, "k2");
         assert_eq!(s.kv_get_raw("probe_key").as_deref(), Some("v1"));
 
         // 白名单守门与 rows_replace 同口径：非法表名直接拒绝
-        assert!(s.rows_replace_with_kv("not_a_table", &rows, "probe_key", "v2").is_err());
-    }
-
-    /// qoder_sessions_compact 全链路（会话聚合修复后口径）：按 (date, uid, preview)
-    /// 归并（随机 session_id 旧行同轮归并）、跨账号不串组、近期窗不动、
-    /// 幂等（再跑 0 变更）、迟到行并入已合并组不双计、agg 前缀防御。
-    #[test]
-    fn qoder_sessions_compact_merges_idempotent_and_self_heals() {
-        let (dir, s) = tmp_store("qcompact");
-        let old = (chrono::Local::now().date_naive() - chrono::Duration::days(5))
-            .format("%Y-%m-%d")
-            .to_string();
-        let recent = (chrono::Local::now().date_naive() - chrono::Duration::days(1))
-            .format("%Y-%m-%d")
-            .to_string();
-        let ins = |s: &Store, rid: &str, sid: &str, uid: &str, date: &str, ts: i64,
-                   model: &str, credits: f64, pt: i64, ct: i64, preview: &str| {
-            // 测试辅助：插入失败应让测试立刻失败，而非静默（unused Result 警告修复）
-            qoder_session_insert(s, rid, sid, uid, date, ts, model, credits, pt, ct, 10, true, true, preview, "rec-1")
-                .unwrap();
-        };
-        // 修复前旧行：同轮同 preview、随机 sid 各异（u1@旧日，3 行）
-        ins(&s, "r1", "aaaa", "u1", &old, 1000, "gpt", 1.0, 100, 10, "审查代码");
-        ins(&s, "r2", "bbbb", "u1", &old, 2000, "gpt", 2.0, 200, 20, "审查代码");
-        ins(&s, "r3", "cccc", "u1", &old, 3000, "pro", 3.0, 300, 30, "审查代码");
-        // 跨账号同 preview：必须独立成组不串账
-        ins(&s, "r4", "dddd", "u2", &old, 4000, "gpt", 4.0, 400, 40, "审查代码");
-        // 同会话不同轮（preview 不同）：独立组
-        ins(&s, "r5", "sess-1", "u1", &old, 5000, "gpt", 5.0, 500, 50, "第二轮");
-        // 空 preview（失败早退行）：独立组
-        ins(&s, "r6", "", "u1", &old, 6000, "gpt", 0.0, 0, 0, "");
-        // 近期窗内（date >= cutoff）：不合并
-        ins(&s, "r7", "sess-1", "u1", &recent, 7000, "gpt", 7.0, 700, 70, "今日轮");
-
-        let (merged, deleted) = qoder_sessions_compact(&s, 3).unwrap();
-        assert_eq!(merged, 4, "4 组：(u1,审查代码)/(u2,审查代码)/(u1,第二轮)/(u1,空)");
-        assert_eq!(deleted, 6, "删 6 条原始请求行");
-
-        let count = |s: &Store| -> i64 {
-            s.with_conn(|c| {
-                c.query_row("SELECT COUNT(*) FROM qoder_sessions", [], |r| r.get(0))
-            })
-            .unwrap()
-        };
-        assert_eq!(count(&s), 5, "4 聚合行 + 近期窗 1 行");
-
-        let agg1: (f64, i64, i64, i64, String, String, String) = s
-            .with_conn(|c| {
-                c.query_row(
-                    "SELECT credits, pt, ct, ts, model, session_id, preview FROM qoder_sessions WHERE request_id = ?1",
-                    [format!("agg:{old}:u1:{}", hex_str("审查代码")).as_str()],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
-                )
-            })
-            .unwrap();
-        assert_eq!(
-            agg1,
-            (6.0, 600, 60, 3000, "pro".into(), "cccc".into(), "审查代码".into()),
-            "SUM 与最新请求取值（sid/model 随最新行）"
-        );
-
-        // 幂等：已合并组（仅含 agg 行）再跑零变更
-        let again = qoder_sessions_compact(&s, 3).unwrap();
-        assert_eq!(again, (0, 0), "幂等：无新行不重写");
-        assert_eq!(count(&s), 5);
-
-        // 迟到行并入已合并组：下次运行 OR REPLACE 覆盖，合计 = 原聚合 + 迟到值
-        ins(&s, "r8", "zzzz", "u1", &old, 3500, "gpt", 10.0, 1000, 100, "审查代码");
-        let healed = qoder_sessions_compact(&s, 3).unwrap();
-        assert_eq!(healed, (1, 1), "迟到行所在组重合并");
-        let agg2: f64 = s
-            .with_conn(|c| {
-                c.query_row(
-                    "SELECT credits FROM qoder_sessions WHERE request_id = ?1",
-                    [format!("agg:{old}:u1:{}", hex_str("审查代码")).as_str()],
-                    |r| r.get(0),
-                )
-            })
-            .unwrap();
-        assert_eq!(agg2, 16.0, "迟到行并入不双计");
-
-        // 防御（审查修复）：上游伪造 "agg:" 前缀 request_id 不得顶撞聚合行主键
-        ins(&s, "agg:2020-01-01:u1:x", "S1", "u1", &old, 9000, "x", 99.0, 0, 0, "审查代码");
-        let agg3: f64 = s
-            .with_conn(|c| {
-                c.query_row(
-                    "SELECT credits FROM qoder_sessions WHERE request_id = ?1",
-                    [format!("agg:{old}:u1:{}", hex_str("审查代码")).as_str()],
-                    |r| r.get(0),
-                )
-            })
-            .unwrap();
-        assert_eq!(agg3, 16.0, "伪造前缀 id 被换 uuid，聚合行未被覆盖");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// 与 SQL hex(CAST(preview AS BLOB)) 对齐的测试辅助（UTF-8 字节 hex）
-    fn hex_str(s: &str) -> String {
-        s.bytes().map(|b| format!("{b:02X}")).collect()
+        assert!(s
+            .rows_replace_with_kv("not_a_table", &rows, "probe_key", "v2")
+            .is_err());
     }
 
     #[test]
@@ -503,7 +458,10 @@ mod tests {
                     jwt: "j1".into(),
                     ..Default::default()
                 },
-                crate::models::RawAccount { name: "a2".into(), ..Default::default() },
+                crate::models::RawAccount {
+                    name: "a2".into(),
+                    ..Default::default()
+                },
                 crate::models::RawAccount {
                     name: "a3".into(),
                     user_id: Some("u3".into()),
@@ -528,10 +486,26 @@ mod tests {
         let (dir, s) = tmp_store("acc_dup");
         let f = AccountsFile {
             accounts: vec![
-                crate::models::RawAccount { name: "a1".into(), user_id: Some("u1".into()), jwt: "j1".into(), ..Default::default() },
-                crate::models::RawAccount { name: "a2".into(), user_id: Some("u1".into()), jwt: "j2".into(), ..Default::default() },
-                crate::models::RawAccount { name: "p1".into(), ..Default::default() },
-                crate::models::RawAccount { name: "p2".into(), ..Default::default() },
+                crate::models::RawAccount {
+                    name: "a1".into(),
+                    user_id: Some("u1".into()),
+                    jwt: "j1".into(),
+                    ..Default::default()
+                },
+                crate::models::RawAccount {
+                    name: "a2".into(),
+                    user_id: Some("u1".into()),
+                    jwt: "j2".into(),
+                    ..Default::default()
+                },
+                crate::models::RawAccount {
+                    name: "p1".into(),
+                    ..Default::default()
+                },
+                crate::models::RawAccount {
+                    name: "p2".into(),
+                    ..Default::default()
+                },
             ],
         };
         accounts_save(&s, &f).unwrap();
@@ -624,7 +598,10 @@ mod tests {
         assert_eq!(store["tokens"]["a1"]["access_token"], "t1");
         // upsert 覆盖
         wb_token_store_upsert(&s, "a1", &json!({"access_token": "t2"})).unwrap();
-        assert_eq!(wb_token_store_load(&s)["tokens"]["a1"]["access_token"], "t2");
+        assert_eq!(
+            wb_token_store_load(&s)["tokens"]["a1"]["access_token"],
+            "t2"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -634,8 +611,16 @@ mod tests {
         let (dir, s) = tmp_store("p6");
         // WB 每日积分快照：upsert 同日覆盖 + prune
         wb_credits_history_upsert(&s, &json!({"date":"2026-09-14","ts":1,"total_balance":10.0,"accounts":[{"user_id":"u","balance":10.0}]})).unwrap();
-        wb_credits_history_upsert(&s, &json!({"date":"2026-09-15","ts":2,"total_balance":8.5,"accounts":[]})).unwrap();
-        wb_credits_history_upsert(&s, &json!({"date":"2026-09-15","ts":3,"total_balance":8.0,"accounts":[]})).unwrap();
+        wb_credits_history_upsert(
+            &s,
+            &json!({"date":"2026-09-15","ts":2,"total_balance":8.5,"accounts":[]}),
+        )
+        .unwrap();
+        wb_credits_history_upsert(
+            &s,
+            &json!({"date":"2026-09-15","ts":3,"total_balance":8.0,"accounts":[]}),
+        )
+        .unwrap();
         let hist = wb_credits_history_load(&s);
         let snaps = hist["snapshots"].as_array().unwrap();
         assert_eq!(snaps.len(), 2, "同日覆盖");
@@ -665,7 +650,9 @@ mod tests {
         assert_eq!(got["fetched_at"], 12345);
         assert_eq!(got["accounts"]["u1"]["name"], "甲");
         assert_eq!(got["accounts"]["u1"]["daily"]["2026-09-15"]["credits"], 1.5);
-        let sess = got["accounts"]["u1"]["sessions"]["2026-09-15"].as_array().unwrap();
+        let sess = got["accounts"]["u1"]["sessions"]["2026-09-15"]
+            .as_array()
+            .unwrap();
         assert_eq!(sess.len(), 2, "会话行必须随 save 落库并随 load 回读");
         assert_eq!(sess[0]["session_id"], "s1");
         assert_eq!(sess[1]["model"], "kimi");
@@ -673,7 +660,10 @@ mod tests {
         usage_history_save(&s, &root).unwrap();
         let got2 = usage_history_load(&s);
         assert_eq!(
-            got2["accounts"]["u1"]["sessions"]["2026-09-15"].as_array().unwrap().len(),
+            got2["accounts"]["u1"]["sessions"]["2026-09-15"]
+                .as_array()
+                .unwrap()
+                .len(),
             2,
             "同日重存整行替换，不得叠加"
         );
@@ -682,9 +672,13 @@ mod tests {
         assert!(cache["accounts"]["u1"]["sessions"].is_object());
 
         // sticky bindings：save/load 回环
-        sticky_bindings_save(&s, &json!({"bindings": [
-            {"key": "cid:a", "uid": "u1", "conv_id": "c1", "last_seen": 10, "explicit": true}
-        ]})).unwrap();
+        sticky_bindings_save(
+            &s,
+            &json!({"bindings": [
+                {"key": "cid:a", "uid": "u1", "conv_id": "c1", "last_seen": 10, "explicit": true}
+            ]}),
+        )
+        .unwrap();
         let b = sticky_bindings_load(&s);
         assert_eq!(b["bindings"][0]["uid"], "u1");
         assert_eq!(b["bindings"][0]["explicit"], true);
@@ -721,10 +715,19 @@ mod tests {
         assert!(keys.contains(&"t:b"), "t: 命名空间行必须原样保留");
         assert!(keys.contains(&"cid:fresh"), "WB 新绑定必须写入");
         assert!(!keys.contains(&"cid:stale"), "无前缀旧行必须被范围替换删除");
-        assert!(!keys.contains(&"cid:keep"), "ns=\"\" 为整命名空间替换，旧无前缀行不保留");
+        assert!(
+            !keys.contains(&"cid:keep"),
+            "ns=\"\" 为整命名空间替换，旧无前缀行不保留"
+        );
         // 二次保存仍成功（旧 bug 下主键冲突会回滚）
         sticky_bindings_save_ns(&s, &wb, "", &["q:", "t:"]).unwrap();
-        assert_eq!(sticky_bindings_load(&s)["bindings"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            sticky_bindings_load(&s)["bindings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -766,13 +769,13 @@ mod tests {
 use serde_json::{json, Value};
 
 use super::Store;
-use crate::models::{
-    AccountCooldownsFile, AccountsFile, CooldownEntry, CreditRecord, CreditsDailyFile,
-    CreditsFile, DeviceEntry, DeviceMap, GroupsFile, RemainingCreditsFile, RawAccount,
-};
 use crate::api_server::api_keys::ApiKeysFile;
 use crate::api_server::custom_models::CustomModelsFile;
 use crate::api_server::usage::{DayStats, UsageBucket, UsageFile};
+use crate::models::{
+    AccountCooldownsFile, AccountsFile, CooldownEntry, CreditRecord, CreditsDailyFile, CreditsFile,
+    DeviceEntry, DeviceMap, GroupsFile, RawAccount, RemainingCreditsFile,
+};
 
 // ── Trae 账号（checkin_accounts.json → accounts 表，seq 保序）────────────────
 
@@ -780,7 +783,9 @@ use crate::api_server::usage::{DayStats, UsageBucket, UsageFile};
 /// 允许多个 NULL/空 uid 占位账号并存）。迁移导入与运行期保存共用——否则历史
 /// JSON 中遗留的重复 uid 会让整个保存事务失败、启动迁移永久卡住（账号「消失」）。
 /// 返回 (去重后行, 丢弃数)；丢弃数供调用方写日志（静默丢账号不可观测）。
-fn dedup_account_rows(rows: Vec<(Option<String>, String)>) -> (Vec<(Option<String>, String)>, usize) {
+fn dedup_account_rows(
+    rows: Vec<(Option<String>, String)>,
+) -> (Vec<(Option<String>, String)>, usize) {
     let mut seen: std::collections::HashSet<String> = Default::default();
     let mut dropped = 0usize;
     let out = rows
@@ -805,7 +810,9 @@ fn log_dedup_dropped(s: &Store, dropped: usize, scope: &str) {
     if dropped > 0 {
         crate::fs_utils::app_log(
             &s.data_dir,
-            &format!("accounts 保存去重（{scope}）：丢弃 {dropped} 条重复 user_id 账号（保序取首条）"),
+            &format!(
+                "accounts 保存去重（{scope}）：丢弃 {dropped} 条重复 user_id 账号（保序取首条）"
+            ),
         );
     }
 }
@@ -815,7 +822,9 @@ pub fn accounts_load(s: &Store) -> AccountsFile {
         .with_conn(|c| {
             let mut stmt = c.prepare("SELECT user_id, data FROM accounts ORDER BY seq")?;
             let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)))?
+                .query_map([], |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
@@ -878,7 +887,10 @@ pub fn accounts_load_raw(s: &Store) -> Value {
 /// 与 device_proxy 原始 JSON 处理语义对齐）
 pub fn accounts_save_raw(s: &Store, root: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = root.get("accounts").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = root
+        .get("accounts")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     let mut rows: Vec<(Option<String>, String)> = Vec::with_capacity(arr.len());
     for a in arr {
         let uid = a
@@ -927,7 +939,11 @@ pub fn device_map_load(s: &Store) -> DeviceMap {
     s.rows_all("device_map")
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(uid, data)| serde_json::from_value::<DeviceEntry>(data).ok().map(|e| (uid, e)))
+        .filter_map(|(uid, data)| {
+            serde_json::from_value::<DeviceEntry>(data)
+                .ok()
+                .map(|e| (uid, e))
+        })
         .collect()
 }
 
@@ -982,10 +998,16 @@ pub fn groups_save(s: &Store, f: &GroupsFile) -> Result<(), String> {
     // 序列化在事务外完成
     let mut group_rows: Vec<(String, String)> = Vec::with_capacity(f.groups.len());
     for g in &f.groups {
-        group_rows.push((g.id.clone(), serde_json::to_string(g).map_err(|e| format!("序列化失败: {e}"))?));
+        group_rows.push((
+            g.id.clone(),
+            serde_json::to_string(g).map_err(|e| format!("序列化失败: {e}"))?,
+        ));
     }
-    let member_rows: Vec<(String, String)> =
-        f.membership.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let member_rows: Vec<(String, String)> = f
+        .membership
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     s.with_conn(move |c| {
         c.execute_batch("BEGIN; DELETE FROM groups; DELETE FROM group_members;")?;
         {
@@ -1028,7 +1050,10 @@ pub fn group_defs_save(s: &Store, defs: &[crate::models::Group]) -> Result<(), S
 
 /// 不加锁版本：仅供整段已持 org_defs_lock 的调用方（启动迁移 migrate_unified_groups
 /// 全程持锁）使用，防同线程重入 `Mutex` 死锁
-pub(crate) fn group_defs_save_unlocked(s: &Store, defs: &[crate::models::Group]) -> Result<(), String> {
+pub(crate) fn group_defs_save_unlocked(
+    s: &Store,
+    defs: &[crate::models::Group],
+) -> Result<(), String> {
     let rows: Vec<(String, String)> = defs
         .iter()
         .map(|g| serde_json::to_string(g).map(|text| (g.id.clone(), text)))
@@ -1233,12 +1258,16 @@ pub fn remaining_credits_save(s: &Store, f: &RemainingCreditsFile) -> Result<(),
         .into_iter()
         .map(|uid| {
             let mut obj = serde_json::Map::new();
-            let ins_f = |obj: &mut serde_json::Map<String, Value>, k: &str, m: &std::collections::HashMap<String, f64>| {
+            let ins_f = |obj: &mut serde_json::Map<String, Value>,
+                         k: &str,
+                         m: &std::collections::HashMap<String, f64>| {
                 if let Some(v) = m.get(&uid) {
                     obj.insert(k.into(), json!(v));
                 }
             };
-            let ins_i = |obj: &mut serde_json::Map<String, Value>, k: &str, m: &std::collections::HashMap<String, i64>| {
+            let ins_i = |obj: &mut serde_json::Map<String, Value>,
+                         k: &str,
+                         m: &std::collections::HashMap<String, i64>| {
                 if let Some(v) = m.get(&uid) {
                     obj.insert(k.into(), json!(v));
                 }
@@ -1250,7 +1279,11 @@ pub fn remaining_credits_save(s: &Store, f: &RemainingCreditsFile) -> Result<(),
             ins_f(&mut obj, "work", &f.work);
             ins_f(&mut obj, "total_limit", &f.total_limit);
             ins_i(&mut obj, "membership_expire", &f.membership_expire);
-            ins_i(&mut obj, "membership_next_billing", &f.membership_next_billing);
+            ins_i(
+                &mut obj,
+                "membership_next_billing",
+                &f.membership_next_billing,
+            );
             // 积分包明细：有值才写（含空数组，空 = 刷新成功但无可用包）；老缓存无键 → load 侧无记录回退账号级口径
             if let Some(v) = f.packs.get(&uid) {
                 obj.insert("packs".into(), json!(v));
@@ -1260,7 +1293,12 @@ pub fn remaining_credits_save(s: &Store, f: &RemainingCreditsFile) -> Result<(),
         .collect();
     // 审查修复（M7）：行表与 updated_at 元数据同事务写入，消除崩溃/竞争分叉窗口
     let kv = serde_json::to_string(&f.updated_at).map_err(|e| format!("序列化失败: {e}"))?;
-    s.rows_replace_with_kv("remaining_credits", &rows, "remaining_credits_updated_at", &kv)
+    s.rows_replace_with_kv(
+        "remaining_credits",
+        &rows,
+        "remaining_credits_updated_at",
+        &kv,
+    )
 }
 
 // ── 冷却状态（account_cooldowns.json → account_cooldowns 表）─────────────────
@@ -1276,10 +1314,17 @@ pub fn account_cooldowns_load(s: &Store) -> AccountCooldownsFile {
         .rows_all("account_cooldowns")
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(uid, data)| serde_json::from_value::<CooldownEntry>(data).ok().map(|e| (uid, e)))
+        .filter_map(|(uid, data)| {
+            serde_json::from_value::<CooldownEntry>(data)
+                .ok()
+                .map(|e| (uid, e))
+        })
         .collect();
     let updated_at = s.kv_get::<Option<String>>("account_cooldowns_updated_at");
-    AccountCooldownsFile { cooldowns, updated_at }
+    AccountCooldownsFile {
+        cooldowns,
+        updated_at,
+    }
 }
 
 pub fn account_cooldowns_save(s: &Store, f: &AccountCooldownsFile) -> Result<(), String> {
@@ -1291,7 +1336,12 @@ pub fn account_cooldowns_save(s: &Store, f: &AccountCooldownsFile) -> Result<(),
         .map_err(|e| format!("序列化失败: {e}"))?;
     // 审查修复（M7）：行表与 updated_at 元数据同事务写入，消除崩溃/竞争分叉窗口
     let kv = serde_json::to_string(&f.updated_at).map_err(|e| format!("序列化失败: {e}"))?;
-    s.rows_replace_with_kv("account_cooldowns", &rows, "account_cooldowns_updated_at", &kv)
+    s.rows_replace_with_kv(
+        "account_cooldowns",
+        &rows,
+        "account_cooldowns_updated_at",
+        &kv,
+    )
 }
 
 // ── 套餐身份（pay_status.json → pay_status 表）───────────────────────────────
@@ -1308,10 +1358,16 @@ pub fn pay_status_load(s: &Store) -> crate::commands::trae_apps::PayStatusFile {
         })
         .collect();
     let updated_at = s.kv_get::<Option<String>>("pay_status_updated_at");
-    crate::commands::trae_apps::PayStatusFile { statuses, updated_at }
+    crate::commands::trae_apps::PayStatusFile {
+        statuses,
+        updated_at,
+    }
 }
 
-pub fn pay_status_save(s: &Store, f: &crate::commands::trae_apps::PayStatusFile) -> Result<(), String> {
+pub fn pay_status_save(
+    s: &Store,
+    f: &crate::commands::trae_apps::PayStatusFile,
+) -> Result<(), String> {
     let rows: Vec<(String, Value)> = f
         .statuses
         .iter()
@@ -1334,7 +1390,10 @@ pub fn api_keys_load(s: &Store) -> ApiKeysFile {
         .collect();
     ApiKeysFile {
         keys,
-        auth_disabled: s.kv_get_raw("api_keys_auth_disabled").map(|v| v == "true").unwrap_or(false),
+        auth_disabled: s
+            .kv_get_raw("api_keys_auth_disabled")
+            .map(|v| v == "true")
+            .unwrap_or(false),
     }
 }
 
@@ -1366,7 +1425,10 @@ pub fn custom_models_load(s: &Store) -> CustomModelsFile {
         .collect();
     CustomModelsFile {
         models,
-        updated_at: s.kv_get_raw("custom_models_updated_at").and_then(|v| v.parse().ok()).unwrap_or(0),
+        updated_at: s
+            .kv_get_raw("custom_models_updated_at")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
     }
 }
 
@@ -1378,7 +1440,12 @@ pub fn custom_models_save(s: &Store, f: &CustomModelsFile) -> Result<(), String>
         .collect::<Result<_, _>>()
         .map_err(|e| format!("序列化失败: {e}"))?;
     // 审查修复（M7）：行表与 updated_at 元数据同事务写入，消除崩溃/竞争分叉窗口
-    s.rows_replace_with_kv("custom_models", &rows, "custom_models_updated_at", &f.updated_at.to_string())
+    s.rows_replace_with_kv(
+        "custom_models",
+        &rows,
+        "custom_models_updated_at",
+        &f.updated_at.to_string(),
+    )
 }
 
 // ── 豆包账号池（doubao_accounts.json → doubao_accounts 表）───────────────────
@@ -1388,16 +1455,24 @@ pub fn doubao_pool_load(s: &Store) -> crate::commands::doubao::DoubaoAccountPool
         .rows_all("doubao_accounts")
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(_, data)| serde_json::from_value::<crate::commands::doubao::DoubaoAccount>(data).ok())
+        .filter_map(|(_, data)| {
+            serde_json::from_value::<crate::commands::doubao::DoubaoAccount>(data).ok()
+        })
         .collect();
     let meta: Value = s.kv_get("doubao_pool_meta");
     crate::commands::doubao::DoubaoAccountPool {
         accounts,
-        last_keepalive_at: meta.get("last_keepalive_at").and_then(Value::as_str).map(String::from),
+        last_keepalive_at: meta
+            .get("last_keepalive_at")
+            .and_then(Value::as_str)
+            .map(String::from),
     }
 }
 
-pub fn doubao_pool_save(s: &Store, pool: &crate::commands::doubao::DoubaoAccountPool) -> Result<(), String> {
+pub fn doubao_pool_save(
+    s: &Store,
+    pool: &crate::commands::doubao::DoubaoAccountPool,
+) -> Result<(), String> {
     let rows: Vec<(String, Value)> = pool
         .accounts
         .iter()
@@ -1438,13 +1513,22 @@ pub fn wb_pool_load_checked(s: &Store) -> Result<Value, String> {
 /// 写整池（对齐原「整文件写回」语义；pk = 账号 id，缺 id 用序号占位）
 pub fn wb_pool_save(s: &Store, pool: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = pool.get("accounts").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = pool
+        .get("accounts")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     let rows: Vec<(String, Value)> = arr
         .iter()
         .enumerate()
         .map(|(i, a)| {
-            let id = a.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
-            (id.map(String::from).unwrap_or_else(|| format!("__idx{i}")), a.clone())
+            let id = a
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            (
+                id.map(String::from).unwrap_or_else(|| format!("__idx{i}")),
+                a.clone(),
+            )
         })
         .collect();
     s.rows_replace("wb_accounts", &rows)
@@ -1461,7 +1545,9 @@ pub fn wb_token_store_load(s: &Store) -> Value {
         .into_iter()
         .filter(|(_, v)| v.is_object())
         .collect();
-    let version = s.kv_get_raw("wb_tokens_meta").and_then(|v| v.parse::<i64>().ok());
+    let version = s
+        .kv_get_raw("wb_tokens_meta")
+        .and_then(|v| v.parse::<i64>().ok());
     let mut root = serde_json::Map::new();
     root.insert("tokens".into(), Value::Object(tokens));
     if let Some(v) = version {
@@ -1473,9 +1559,11 @@ pub fn wb_token_store_load(s: &Store) -> Value {
 /// 写整库（version 闸门由调用方维持，此处整表替换）
 pub fn wb_token_store_save(s: &Store, store_val: &Value) -> Result<(), String> {
     let empty = serde_json::Map::new();
-    let tokens = store_val.get("tokens").and_then(Value::as_object).unwrap_or(&empty);
-    let rows: Vec<(String, Value)> =
-        tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let tokens = store_val
+        .get("tokens")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let rows: Vec<(String, Value)> = tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     s.rows_replace("wb_tokens", &rows)?;
     if let Some(v) = store_val.get("version").and_then(Value::as_i64) {
         s.kv_set_raw("wb_tokens_meta", &v.to_string())?;
@@ -1497,7 +1585,10 @@ pub fn wb_token_store_save_version(s: &Store, version: i64) -> Result<(), String
 
 /// 任意 token store 表读取（结构 {version, tokens: {id: rec}}；损坏行过滤）
 pub fn token_store_load(table: &str, s: &Store) -> Value {
-    debug_assert!(super::schema::ROW_TABLES.contains(&table), "表不在白名单: {table}");
+    debug_assert!(
+        super::schema::ROW_TABLES.contains(&table),
+        "表不在白名单: {table}"
+    );
     let tokens: serde_json::Map<String, Value> = s
         .rows_all(table)
         .unwrap_or_default()
@@ -1516,24 +1607,35 @@ pub fn token_store_load(table: &str, s: &Store) -> Value {
 
 /// 任意 token store 表单账号 UPSERT
 pub fn token_store_upsert(s: &Store, table: &str, id: &str, rec: &Value) -> Result<(), String> {
-    debug_assert!(super::schema::ROW_TABLES.contains(&table), "表不在白名单: {table}");
+    debug_assert!(
+        super::schema::ROW_TABLES.contains(&table),
+        "表不在白名单: {table}"
+    );
     s.row_upsert(table, id, rec)
 }
 
 /// 任意 token store 表删除单账号（迁移/移除路径）
 pub fn token_store_remove(s: &Store, table: &str, id: &str) -> Result<(), String> {
-    debug_assert!(super::schema::ROW_TABLES.contains(&table), "表不在白名单: {table}");
+    debug_assert!(
+        super::schema::ROW_TABLES.contains(&table),
+        "表不在白名单: {table}"
+    );
     s.row_delete(table, id)
 }
 
 /// 任意 token store 表整库替换（version 闸门由调用方维持；buddy-ai 迁移/阶段 2 接线用）
 #[allow(dead_code)]
 pub fn token_store_save(table: &str, s: &Store, store_val: &Value) -> Result<(), String> {
-    debug_assert!(super::schema::ROW_TABLES.contains(&table), "表不在白名单: {table}");
+    debug_assert!(
+        super::schema::ROW_TABLES.contains(&table),
+        "表不在白名单: {table}"
+    );
     let empty = serde_json::Map::new();
-    let tokens = store_val.get("tokens").and_then(Value::as_object).unwrap_or(&empty);
-    let rows: Vec<(String, Value)> =
-        tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let tokens = store_val
+        .get("tokens")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let rows: Vec<(String, Value)> = tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     s.rows_replace(table, &rows)?;
     if let Some(v) = store_val.get("version").and_then(Value::as_i64) {
         s.kv_set_raw(&format!("{table}_meta"), &v.to_string())?;
@@ -1560,13 +1662,22 @@ pub fn buddy_ai_pool_load(s: &Store) -> Value {
 /// 写 buddy-ai 整池（pk = 账号 id，缺 id 用序号占位，语义同 wb_pool_save）
 pub fn buddy_ai_pool_save(s: &Store, pool: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = pool.get("accounts").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = pool
+        .get("accounts")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     let rows: Vec<(String, Value)> = arr
         .iter()
         .enumerate()
         .map(|(i, a)| {
-            let id = a.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
-            (id.map(String::from).unwrap_or_else(|| format!("__idx{i}")), a.clone())
+            let id = a
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            (
+                id.map(String::from).unwrap_or_else(|| format!("__idx{i}")),
+                a.clone(),
+            )
         })
         .collect();
     s.rows_replace("buddy_ai_accounts", &rows)
@@ -1595,7 +1706,10 @@ fn bucket_of(name: &str) -> Option<UsageBucket> {
     }
 }
 
-fn bucket_map_mut<'a>(f: &'a mut UsageFile, b: UsageBucket) -> &'a mut std::collections::HashMap<String, DayStats> {
+fn bucket_map_mut<'a>(
+    f: &'a mut UsageFile,
+    b: UsageBucket,
+) -> &'a mut std::collections::HashMap<String, DayStats> {
     match b {
         UsageBucket::Trae => &mut f.days,
         UsageBucket::Wb => &mut f.wb_days,
@@ -1612,14 +1726,19 @@ pub fn api_usage_load(s: &Store) -> UsageFile {
             let mut stmt = c.prepare("SELECT bucket, day, data FROM api_usage")?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
         .unwrap_or_default();
     for (bucket, day, data) in rows {
-        let (Some(b), Ok(stats)) = (bucket_of(&bucket), serde_json::from_str::<DayStats>(&data)) else {
+        let (Some(b), Ok(stats)) = (bucket_of(&bucket), serde_json::from_str::<DayStats>(&data))
+        else {
             continue;
         };
         bucket_map_mut(&mut f, b).insert(day, stats);
@@ -1714,17 +1833,6 @@ pub fn qoder_session_insert(
     preview: &str,
     record_id: &str,
 ) -> Result<(), String> {
-    // 防御（审查修复）：request_id 取自上游信封（外部可控字段），"agg:" 为
-    // qoder_sessions_compact 聚合行保留前缀（DELETE 排除与 HAVING 判定依据）；
-    // 上游伪造同前缀 id 会经 ON CONFLICT 顶撞/覆盖历史聚合行主键——入口统一换 uuid。
-    // 判定与 SQLite GLOB（NOT GLOB 'agg:*'，ASCII 大小写敏感）同口径：小写化后
-    // 前缀匹配，AGG:x 等大小写变体同样拦截（此前 starts_with 大小写敏感而
-    // LIKE 不敏感，AGG:x 会落库但永不被合并删除，credits 永久双计——S2）
-    let request_id = if request_id.to_ascii_lowercase().starts_with("agg:") {
-        uuid::Uuid::new_v4().to_string()
-    } else {
-        request_id.to_string()
-    };
     s.with_conn(|c| {
         c.execute(
             "INSERT INTO qoder_sessions
@@ -1751,7 +1859,12 @@ pub fn qoder_sessions_prune(s: &Store, keep_days: i64) -> Result<usize, String> 
     let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(keep_days))
         .format("%Y-%m-%d")
         .to_string();
-    s.with_conn(|c| Ok(c.execute("DELETE FROM qoder_sessions WHERE date < ?1", [cutoff.as_str()])?))
+    s.with_conn(|c| {
+        Ok(c.execute(
+            "DELETE FROM qoder_sessions WHERE date < ?1",
+            [cutoff.as_str()],
+        )?)
+    })
 }
 
 // ── Custom 网关会话流水（issue #149 P2：custom_sessions 表）──────────────────
@@ -1796,75 +1909,11 @@ pub fn custom_sessions_prune(s: &Store, keep_days: i64) -> Result<usize, String>
     let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(keep_days))
         .format("%Y-%m-%d")
         .to_string();
-    s.with_conn(|c| Ok(c.execute("DELETE FROM custom_sessions WHERE date < ?1", [cutoff.as_str()])?))
-}
-
-/// 合并保留窗默认值（天）：早于 N 天的请求级流水参与合并（date < today-N），
-/// 近 N 天保留请求级明细供排查；实际窗口经 settings.qoder_sessions_compact_days
-/// 可配（环境配置页，非法/越界回退本值并 clamp 1..=90）
-pub const QODER_SESSIONS_COMPACT_AFTER_DAYS: i64 = 3;
-
-/// qoder_sessions 定时合并（幂等，qoder-sessions-compact 调度任务调用）：
-/// 早于 before_days 的请求行按 **(date, uid, preview)** 合并为单行
-/// （request_id = "agg:<date>:<uid>:<hex(preview)>"，hex 编码防 preview 冒号
-/// 与超长污染主键）。
-///
-/// 分组键不含 session_id 是刻意的：历史落库行 session_id 为每请求随机值
-/// （修复前的 seed 缺口），按 session_id 分组对旧行「每组一行」等于没合并；
-/// 同轮请求 preview 恒相同（末条 user 消息），同轮归并即可压缩体积，
-/// 页面读时聚合（aggregate_session_rows 两遍归并）再按 session_id 恢复会话级。
-///
-/// - SUM(credits/pt/ct)：合并前后行和恒一致；
-/// - ts/session_id/model/preview：取组内最新请求（ORDER BY ts DESC,
-///   request_id DESC，相关子查询引用 GROUP BY 列，SQLite 合法）；
-/// - duration_ms/stream/ok：合并行不携带请求级语义，落 0/0/1（查询层不消费）；
-/// - 幂等：已合并组（仅含 agg 行）经 HAVING 剔除不再重写；迟到行并入组后
-///   下次运行 OR REPLACE 覆盖聚合行，累计正确不双计；
-/// - 两步同事务（审查修复）：INSERT 与 DELETE 原子提交，中断整体回滚，
-///   绝不遗留「聚合行+原始行」并存——并存会使读时聚合双倍展示，且下次
-///   重跑 SUM 把旧聚合行自身计入而双倍固化（HAVING 仅要求组内有非 agg 行，
-///   拦不住该场景，依赖事务保证）；
-/// - 空 preview 行（失败早退）同组归并（同日同账号），合计诚实不隐藏。
-///
-/// 返回 (本次合并的会话组数, 删除的原始请求行数)。
-pub fn qoder_sessions_compact(s: &Store, before_days: i64) -> Result<(usize, usize), String> {
-    // 守卫（审查 S1 附带）：pub fn 无调用方保证，负数/0 会把当天活跃会话一并
-    // 合并删除；调度器/设置层已 clamp 1..=90，此处再兜底 clamp 1..=365
-    let before_days = before_days.clamp(1, 365);
-    let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(before_days))
-        .format("%Y-%m-%d")
-        .to_string();
     s.with_conn(|c| {
-        // 两步同事务（审查修复）：INSERT 与 DELETE 原子提交——中断（进程退出/
-        // 语句报错）整体回滚，绝不遗留「聚合行+原始行」并存（并存会读时双倍
-        // 展示，且下次重跑 SUM 把旧聚合行计入而双倍固化）
-        let tx = c.unchecked_transaction()?;
-        let merged = tx.execute(
-            "INSERT OR REPLACE INTO qoder_sessions
-             (request_id, session_id, uid, date, ts, model, credits, pt, ct, duration_ms, stream, ok, preview)
-             SELECT 'agg:' || date || ':' || uid || ':' || hex(CAST(preview AS BLOB)),
-                    (SELECT x.session_id FROM qoder_sessions x
-                      WHERE x.date = q.date AND x.uid = q.uid AND x.preview = q.preview
-                      ORDER BY x.ts DESC, x.request_id DESC LIMIT 1),
-                    uid, date, MAX(ts),
-                    (SELECT x.model FROM qoder_sessions x
-                      WHERE x.date = q.date AND x.uid = q.uid AND x.preview = q.preview
-                      ORDER BY x.ts DESC, x.request_id DESC LIMIT 1),
-                    SUM(credits), SUM(pt), SUM(ct), 0, 0, 1,
-                    preview
-             FROM qoder_sessions q
-             WHERE q.date < ?1
-             GROUP BY q.date, q.uid, q.preview
-             HAVING SUM(request_id NOT GLOB 'agg:*') > 0",
-            [&cutoff],
-        )?;
-        let deleted = tx.execute(
-            "DELETE FROM qoder_sessions
-             WHERE date < ?1 AND request_id NOT GLOB 'agg:*'",
-            [&cutoff],
-        )?;
-        tx.commit()?;
-        Ok((merged, deleted))
+        Ok(c.execute(
+            "DELETE FROM custom_sessions WHERE date < ?1",
+            [cutoff.as_str()],
+        )?)
     })
 }
 
@@ -1873,7 +1922,8 @@ pub fn qoder_sessions_compact(s: &Store, before_days: i64) -> Result<(usize, usi
 pub fn credits_history_load(s: &Store) -> CreditsFile {
     let records = s
         .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT date, user_id, credits, delta FROM credits_history ORDER BY id")?;
+            let mut stmt =
+                c.prepare("SELECT date, user_id, credits, delta FROM credits_history ORDER BY id")?;
             let rows = stmt
                 .query_map([], |r| {
                     Ok(CreditRecord {
@@ -1893,8 +1943,9 @@ pub fn credits_history_load(s: &Store) -> CreditsFile {
 /// 追加流水（替代原「整文件读改写」追加；同日内多条合法）
 pub fn credits_history_append(s: &Store, records: &[CreditRecord]) -> Result<(), String> {
     s.with_conn(|c| {
-        let mut stmt = c
-            .prepare("INSERT INTO credits_history(date, user_id, credits, delta) VALUES(?1, ?2, ?3, ?4)")?;
+        let mut stmt = c.prepare(
+            "INSERT INTO credits_history(date, user_id, credits, delta) VALUES(?1, ?2, ?3, ?4)",
+        )?;
         for r in records {
             stmt.execute(rusqlite::params![r.date, r.user_id, r.credits, r.delta])?;
         }
@@ -1907,8 +1958,9 @@ pub fn credits_history_save(s: &Store, f: &CreditsFile) -> Result<(), String> {
     s.with_conn(|c| {
         c.execute_batch("BEGIN; DELETE FROM credits_history;")?;
         {
-            let mut stmt = c
-                .prepare("INSERT INTO credits_history(date, user_id, credits, delta) VALUES(?1, ?2, ?3, ?4)")?;
+            let mut stmt = c.prepare(
+                "INSERT INTO credits_history(date, user_id, credits, delta) VALUES(?1, ?2, ?3, ?4)",
+            )?;
             for r in &f.records {
                 stmt.execute(rusqlite::params![r.date, r.user_id, r.credits, r.delta])?;
             }
@@ -1927,8 +1979,9 @@ pub fn credits_history_save(s: &Store, f: &CreditsFile) -> Result<(), String> {
 pub fn credits_daily_load(s: &Store) -> CreditsDailyFile {
     let snapshots = s
         .with_conn(|c| {
-            let mut stmt =
-                c.prepare("SELECT date, total, earned, consumed, accounts FROM credits_daily ORDER BY date")?;
+            let mut stmt = c.prepare(
+                "SELECT date, total, earned, consumed, accounts FROM credits_daily ORDER BY date",
+            )?;
             let rows = stmt
                 .query_map([], |r| {
                     let accounts_json: Option<String> = r.get(4)?;
@@ -1979,8 +2032,9 @@ pub fn checkin_results_load(s: &Store) -> crate::checkin_results::ResultsFile {
     let mut days: BTreeMap<String, crate::checkin_results::DayRecord> = BTreeMap::new();
     let rows = s
         .with_conn(|c| {
-            let mut stmt = c
-                .prepare("SELECT day, uid, name, status, updated_at FROM checkin_results ORDER BY day, uid")?;
+            let mut stmt = c.prepare(
+                "SELECT day, uid, name, status, updated_at FROM checkin_results ORDER BY day, uid",
+            )?;
             let rows = stmt
                 .query_map([], |r| {
                     Ok((
@@ -1998,13 +2052,20 @@ pub fn checkin_results_load(s: &Store) -> crate::checkin_results::ResultsFile {
     for (day, uid, name, status, updated_at) in rows {
         days.entry(day).or_default().accounts.insert(
             uid,
-            crate::checkin_results::AccountResult { name, status, updated_at },
+            crate::checkin_results::AccountResult {
+                name,
+                status,
+                updated_at,
+            },
         );
     }
     crate::checkin_results::ResultsFile { days }
 }
 
-pub fn checkin_results_save(s: &Store, f: &crate::checkin_results::ResultsFile) -> Result<(), String> {
+pub fn checkin_results_save(
+    s: &Store,
+    f: &crate::checkin_results::ResultsFile,
+) -> Result<(), String> {
     s.with_conn(|c| {
         c.execute_batch("BEGIN; DELETE FROM checkin_results;")?;
         {
@@ -2028,9 +2089,7 @@ pub fn checkin_results_save(s: &Store, f: &crate::checkin_results::ResultsFile) 
 
 // ── 豆包签到结果（按日落库 → doubao_checkin_results 表）─────────────────────
 
-pub fn doubao_checkin_results_load(
-    s: &Store,
-) -> crate::doubao_checkin_results::ResultsFile {
+pub fn doubao_checkin_results_load(s: &Store) -> crate::doubao_checkin_results::ResultsFile {
     use std::collections::BTreeMap;
     let mut days: BTreeMap<String, crate::doubao_checkin_results::DayRecord> = BTreeMap::new();
     let rows = s
@@ -2057,7 +2116,13 @@ pub fn doubao_checkin_results_load(
     for (day, uid, name, status, reward, message, updated_at) in rows {
         days.entry(day).or_default().accounts.insert(
             uid,
-            crate::doubao_checkin_results::AccountResult { name, status, reward, message, updated_at },
+            crate::doubao_checkin_results::AccountResult {
+                name,
+                status,
+                reward,
+                message,
+                updated_at,
+            },
         );
     }
     crate::doubao_checkin_results::ResultsFile { days }
@@ -2120,7 +2185,10 @@ pub fn wb_checkin_results_load(s: &Store) -> Value {
 /// 整表替换（原「读改写 results 数组 + 90 天裁剪」的落库等价物，裁剪仍由调用方计算）
 pub fn wb_checkin_results_save(s: &Store, root: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = root.get("results").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = root
+        .get("results")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     s.with_conn(|c| {
         c.execute_batch("BEGIN; DELETE FROM wb_checkin_results;")?;
         {
@@ -2181,7 +2249,10 @@ pub fn buddy_ai_checkin_results_load(s: &Store) -> Value {
 /// 整表替换（裁剪由调用方计算）
 pub fn buddy_ai_checkin_results_save(s: &Store, root: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = root.get("results").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = root
+        .get("results")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     s.with_conn(|c| {
         c.execute_batch("BEGIN; DELETE FROM buddy_ai_checkin_results;")?;
         {
@@ -2240,16 +2311,21 @@ pub fn buddy_ai_credits_history_load(s: &Store) -> Value {
 
 /// 同日覆盖 UPSERT（打卡回写/手动同步双挂点调用，当日多账号回写自然收敛为最终态）
 pub fn buddy_ai_credits_history_upsert(s: &Store, snap: &Value) -> Result<(), String> {
-    let date = snap.get("date").and_then(Value::as_str).unwrap_or("").to_string();
+    let date = snap
+        .get("date")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if date.is_empty() {
         return Err("快照缺 date 字段".into());
     }
     let ts = snap.get("ts").and_then(Value::as_i64).unwrap_or(0);
-    let total = snap.get("total_balance").and_then(Value::as_f64).unwrap_or(0.0);
-    let accounts = serde_json::to_string(
-        snap.get("accounts").unwrap_or(&Value::Array(vec![])),
-    )
-    .map_err(|e| format!("序列化失败: {e}"))?;
+    let total = snap
+        .get("total_balance")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let accounts = serde_json::to_string(snap.get("accounts").unwrap_or(&Value::Array(vec![])))
+        .map_err(|e| format!("序列化失败: {e}"))?;
     let earned = snap.get("earned").and_then(Value::as_f64);
     s.with_conn(move |c| {
         c.execute(
@@ -2267,7 +2343,10 @@ pub fn buddy_ai_credits_history_prune(s: &Store) -> Result<(), String> {
         .format("%Y-%m-%d")
         .to_string();
     s.with_conn(|c| {
-        c.execute("DELETE FROM buddy_ai_credits_history WHERE date < ?1", [cutoff.as_str()])?;
+        c.execute(
+            "DELETE FROM buddy_ai_credits_history WHERE date < ?1",
+            [cutoff.as_str()],
+        )?;
         Ok(())
     })
 }
@@ -2338,13 +2417,22 @@ pub fn qoder_pool_load_checked(s: &Store) -> Result<Value, String> {
 /// 写整池（pk = 账号 id，缺 id 用序号占位）
 pub fn qoder_pool_save(s: &Store, pool: &Value) -> Result<(), String> {
     let empty = Vec::new();
-    let arr = pool.get("accounts").and_then(Value::as_array).unwrap_or(&empty);
+    let arr = pool
+        .get("accounts")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
     let rows: Vec<(String, Value)> = arr
         .iter()
         .enumerate()
         .map(|(i, a)| {
-            let id = a.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
-            (id.map(String::from).unwrap_or_else(|| format!("__idx{i}")), a.clone())
+            let id = a
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            (
+                id.map(String::from).unwrap_or_else(|| format!("__idx{i}")),
+                a.clone(),
+            )
         })
         .collect();
     s.rows_replace("qoder_accounts", &rows)
@@ -2360,7 +2448,9 @@ pub fn qoder_token_store_load(s: &Store) -> Value {
         .into_iter()
         .filter(|(_, v)| v.is_object())
         .collect();
-    let version = s.kv_get_raw("qoder_tokens_meta").and_then(|v| v.parse::<i64>().ok());
+    let version = s
+        .kv_get_raw("qoder_tokens_meta")
+        .and_then(|v| v.parse::<i64>().ok());
     let mut root = serde_json::Map::new();
     root.insert("tokens".into(), Value::Object(tokens));
     if let Some(v) = version {
@@ -2372,9 +2462,11 @@ pub fn qoder_token_store_load(s: &Store) -> Value {
 /// 写整库（version 闸门由调用方维持，此处整表替换）
 pub fn qoder_token_store_save(s: &Store, store_val: &Value) -> Result<(), String> {
     let empty = serde_json::Map::new();
-    let tokens = store_val.get("tokens").and_then(Value::as_object).unwrap_or(&empty);
-    let rows: Vec<(String, Value)> =
-        tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let tokens = store_val
+        .get("tokens")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let rows: Vec<(String, Value)> = tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     s.rows_replace("qoder_tokens", &rows)?;
     if let Some(v) = store_val.get("version").and_then(Value::as_i64) {
         s.kv_set_raw("qoder_tokens_meta", &v.to_string())?;
@@ -2401,8 +2493,16 @@ pub fn qoder_checkin_results_load(s: &Store) -> Value {
 /// 秒级 time 同账号同秒仍会碰撞，故优先毫秒级 time_ms（旧记录/旧调用方回退 time 兼容）。
 /// 裁剪为逐 pk DELETE，仅删过期行不触碰新写入（对齐 qoder_credits_history_upsert 模式）。
 pub fn qoder_checkin_results_upsert(s: &Store, rec: &Value) -> Result<(), String> {
-    let date = rec.get("date").and_then(Value::as_str).unwrap_or("").to_string();
-    let uid = rec.get("user_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let date = rec
+        .get("date")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let uid = rec
+        .get("user_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let tail = match rec.get("time_ms").and_then(Value::as_i64) {
         Some(ms) => ms.to_string(),
         None => rec
@@ -2414,7 +2514,11 @@ pub fn qoder_checkin_results_upsert(s: &Store, rec: &Value) -> Result<(), String
     if date.is_empty() || uid.is_empty() || tail.is_empty() {
         return Err("签到结果缺少 date/user_id/time_ms(time)".into());
     }
-    s.row_upsert("qoder_checkin_results", &format!("{date}|{uid}|{tail}"), rec)?;
+    s.row_upsert(
+        "qoder_checkin_results",
+        &format!("{date}|{uid}|{tail}"),
+        rec,
+    )?;
     let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(90))
         .format("%Y-%m-%d")
         .to_string();
@@ -2439,7 +2543,9 @@ pub fn qoder_checkin_results_upsert(s: &Store, rec: &Value) -> Result<(), String
     }
     if fail > 0 {
         // store 层无 data_dir 不可 app_log；裁剪失败不影响本次写入，过期行留待下次
-        eprintln!("[qoder] 签到结果滚动裁剪删除失败 {fail} 条（首错: {first_err}），过期行将留待下次裁剪");
+        eprintln!(
+            "[qoder] 签到结果滚动裁剪删除失败 {fail} 条（首错: {first_err}），过期行将留待下次裁剪"
+        );
     }
     Ok(())
 }
@@ -2457,7 +2563,11 @@ pub fn qoder_credits_history_load(s: &Store) -> Vec<Value> {
 
 /// 同日覆盖 upsert + 365 天裁剪（pk 即 date，YYYY-MM-DD 字符串比较即时间序）
 pub fn qoder_credits_history_upsert(s: &Store, snap: &Value) -> Result<(), String> {
-    let date = snap.get("date").and_then(Value::as_str).unwrap_or("").to_string();
+    let date = snap
+        .get("date")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if date.is_empty() {
         return Err("快照缺少 date 字段".into());
     }
@@ -2485,7 +2595,9 @@ pub fn qoder_credits_history_upsert(s: &Store, snap: &Value) -> Result<(), Strin
         }
     }
     if fail > 0 {
-        eprintln!("[qoder] 积分快照滚动裁剪删除失败 {fail} 条（首错: {first_err}），过期行将留待下次裁剪");
+        eprintln!(
+            "[qoder] 积分快照滚动裁剪删除失败 {fail} 条（首错: {first_err}），过期行将留待下次裁剪"
+        );
     }
     Ok(())
 }

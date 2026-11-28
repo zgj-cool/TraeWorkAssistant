@@ -200,6 +200,13 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 - 慢请求竞速：阈值 `qoder_hedge_threshold_ms`（0 = 关闭，运行时 `clamp(1000, 8000)`，默认 8000ms）；**行源层首字节竞速** `lines_with_first_byte_hedged(primary, hedge_ms, spawn_backup)`（首字节到达前发起备份请求），`settle_qoder_hedge` 记 `hedge_takeover` / `hedge_lost` 日志。与 Trae/WB 池同构（F-76 能力覆盖 Qoder）。
 - 排队退避：上游错误码 `10605` 判定为排队（Quota 类为 105 / 110–122）；`QUEUE_RETRY_LIMIT = 3`、`QUEUE_DEFAULT_BACKOFF_SECS = 5`、`QUEUE_BACKOFF_MAX_SECS = 30`。
 - 模型级冷却 `QODER_MODEL_COOLDOWNS`（键为**裸 model 名**——接线 Global 区需加区前缀）；账号粘性 `qoder_sticky_enabled`（默认关）+ `pick_sticky_yield`（busy 让位）；`sticky_bindings` 表键命名空间 `"q:"`（qoder）/ `"t:"`（trae）。
+- **上游会话 id 稳定派生（一个问题 = 一条官网会话记录）**：转发前按「账号 + 本轮输入」确定性派发上游会话标识。粒度口径经用户实测修正为 **一个问题一条记录**（不是「一个会话窗口一条」）：官方客户端同一窗口连问三次，官网用量页就是三条。故种子取**本轮最后一条 user 消息**——新问题 → 新 id → 新记录；同一问题的重试/换号重发/工具轮续写本轮输入不变 → 同 id → 仍一条。客户端显式给 `conversation_id` 时优先沿用（客户端自己的记录边界）。种子必须在指纹清洗**前**从原始请求体取，否则清洗种子里的换号/attempt 分量会让每轮派生出不同会话。`project_id` 按账号固定（项目是会话的上层容器，按问题派生会让每条记录都多出一个项目）。
+- **标题生成请求：加前缀、不拦截不合并**：标题生成是 CodeBuddy IDE 自带功能（新建会话/首条消息后补发一次），官方客户端同样会产生这条会话记录，所以**不应合并或拦截**，只需让预览文案对齐官方展示——`payload::is_title_generation_request`（system 含 `Generate a concise title` **且** 无 tools，两特征同时命中才判）命中时，注入的预览值前面加 `生成会话标题 · `（常量 `TITLE_PREVIEW_PREFIX`），即官网显示「生成会话标题 · 你好啊」。
+  - **Trae 侧**：注入请求体顶层 `user_input`（Trae 上游回显该字段）。
+  - **Buddy 侧**：实测其会话说明**不读 `user_input`，而是回显 messages 里 user 的原文**——只注入字段时官网仍显示 `<session> 你好 </session>`。故除注入 `user_input` 外，还须改写 messages 中最后一条 user 的正文为带前缀文本（保持原 content 形态：字符串 or 文本块数组）。真实提问的 messages 一律不动。
+  - **种子必须区分**：`stable_conversation_seed` / `last_turn_seed` 对标题请求使用独立种子域（`trae-title-seed` vs `trae-turn-seed`）。**绝不能**让标题请求与真实提问派生出同一上游 session_id——两者几乎并发到达，上游会当成重复请求丢弃其一，表现为首条消息在官网完全没有记录（真实提问那条消失）。标题请求是独立的一次模型调用，本就该有自己的记录（官方亦然）。
+  - 其他两条历史教训：① 客户端根本不发 `max_tokens`（恒 null），任何以输出预算为前提的判据都失效，可靠分界是 tools；② 本地拦截应答虽能少一条记录，但客户端标题会变成朴素文本，不采用。
+- **官网会话概述（`user_input_preview`）**：由请求体的 `user_input` 字段提供，网关此前只发 `messages`，上游拿不到输入即回填占位文案 `Prompt`。现由 `payload::last_user_input` 注入，与会话种子同源（`core_user_text`：优先取 `<user_query>` / `<session>` 包裹内的用户原话）。**`<session>` 必须按「包裹标签」处理（只删标签、保留正文），不可当元信息块整块删除**——标题生成请求的正文就是 `<session>你好啊</session>`，整块删掉会让预览成空串、上游随即回填 `Prompt`（2026-11-28 实测踩坑）。上游预览只取开头约 20 字符，故标签剥离必须在截断前完成。Qoder 侧 `session_preview` 与信封 `chat_prompt` 同口径。
 - 用量记账：独立桶 `UsageBucket::Qoder`（`record_usage_qoder`），命令 `api_qoder_usage_stats` / `qoder_pool_status` 透出。
 
 **上游协议与 COSY 签名（`tasks/qoder_upstream.rs` + `tasks/qoder_sign.rs`）**
@@ -223,7 +230,8 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 | `qoder-credits-snapshot` | 固定 23:40 | 每日积分快照落 `qoder_credits_history` | `qoder_credits_sync_hhmm` / `qoder_credits_sync_enabled` |
 | `qoder-refresh` | 每 6h | `ensure_fresh(lazy_hours=7)` 遍历池刷新 token，顺带 fresh 拉积分暖缓存 | `qoder_token_renew_enabled`（默认开） |
 | `qoder-catalog-sync` | 固定 05:50 | 真 COSY 签名拉 `model/list` → `adopt_remote` 替换 CN 缓存（按池序逐账号，任一成功即收口；空池静默跳过） | `qoder_catalog_sync_hhmm` / `qoder_catalog_sync_enabled` |
-| `qoder-sessions-compact` | 每 6h | 会话流水定时合并：早于保留窗（默认 3 天，`qoder_sessions_compact_days` 可配 1..=90）的 `qoder_sessions` 请求行按 (date, uid, preview) 合并单行（幂等自愈，积分/token 合计不变；历史行 session_id 为随机值故按 preview 归并；展示层 `qoder_sessions_query` 另有两遍读时聚合：session_id 桶 + preview 归并；`qoder_session_detail_query` 支持会话行展开看各轮请求级明细，轮键 = 信封 `chat_record_id`） | `qoder_sessions_compact_enabled`（默认开）/ `qoder_sessions_compact_days`（默认 3） |
+
+> 已移除：`qoder-sessions-compact`（会话流水定时合并）。它只压缩本地流水表体积，对看板展示无影响（展示由 `qoder_sessions_query` 读时聚合），实际收益不可感知；上游「一次任务一条会话」的诉求改由**转发侧会话 ID 稳定派生**解决（见下一条）。
 
 双轨机制：以上为应用内轨道（60s tick + 启动补跑 + 30min `RETRY_COOLDOWN_MS` + `scheduler_state.json` + `scheduler_status` 命令）；另一轨为 Windows `schtasks` 每日任务经主 exe `--task-run <name>` 兜底直调，注册命令 `qoder_checkin_task_register(times)`（配套 `_status` / `_unregister`）。
 
