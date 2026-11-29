@@ -1115,6 +1115,21 @@ pub struct QueueInfo {
     pub queue_count: Option<i64>,
 }
 
+impl QueueInfo {
+    /// 排队信封实为硬拒绝：`serviceAvailable:false` + `queueCount<=0`。
+    ///
+    /// qoder2api-hub 2026-11-23 受控 A/B 实证（同账号/同出口/同模型单变量）：
+    /// 上游会把「拒绝」包装成排队信封返回，特征是 0.2~0.5s 极速响应 +
+    /// `serviceAvailable:false` + `queueCount:0`——此时按 `retryAfterSeconds`
+    /// 等待**不会放行**，等多久都是同一次拒绝。
+    ///
+    /// 判据只用信封内自带字段，不引入耗时依赖（耗时受链路抖动影响，会把真实
+    /// 容量排队误判成拒绝）。字段缺失一律不臆测，仍按排队处理。
+    pub fn is_disguised_reject(&self) -> bool {
+        self.service_available == Some(false) && self.queue_count.is_some_and(|n| n <= 0)
+    }
+}
+
 /// 分类结果（文案 + 可重试性 + 附带信号）
 pub struct ClassifiedError {
     pub kind: UpstreamKind,
@@ -1167,6 +1182,37 @@ const AUTH_CODES: &[&str] = &["105"];
 /// 119 所选模型的免费额度用完、122 计费组上限
 const QUOTA_CODES: &[&str] = &[
     "110", "112", "113", "114", "115", "116", "117", "118", "119", "122",
+];
+/// 账号级风控信号：账号被上游判定「异常行为」并整体限制使用。
+///
+/// 与 Auth(105) / Quota(110-122) / Queued(10605) 的处置半径完全不同：
+/// - 重新登录**不会**解除限制，反而新增一次设备指纹握手事件；
+/// - 报告成额度不足会让用户以为充值就能解决，继续消耗已受限账号；
+/// - 报告成排队会让网关同号退避重试，等于对受限账号反复计数。
+/// 因此在裸 4xx 信封里命中这些语义时，必须单独定性（复用 Forbidden 的
+/// 「禁用待人工确认」语义，仅文案区分——新增 ErrKind 会波及五态机全表，
+/// 收益不抵回归面）。
+///
+/// 只用高精度词：裸 `restricted` 会撞「model restricted to paid plan」这类
+/// 套餐限制文案，故取 `account restricted` 全词。
+const RISK_SIGNALS: &[&str] = &[
+    // 中文（CN 站文案实录形态）
+    "异常行为",
+    "异常使用",
+    "异常活动",
+    "存在异常",
+    "已被限制使用",
+    "限制使用",
+    "封禁",
+    "封号",
+    "风控",
+    // 英文（国际站 / 网关层文案）
+    "abnormal",
+    "risk control",
+    "violat",
+    "account restricted",
+    "suspended",
+    "banned",
 ];
 
 /// 上下文长度参数的正文特征（小写比对；contextlength 覆盖 camelCase 字段名）
@@ -1359,6 +1405,16 @@ pub fn classify_upstream_error(status: u16, text: &str) -> ClassifiedError {
             pricing_url: None,
             queue: Some(queue),
         };
+    }
+    // ①' 账号级风控：前置于业务码与额度泛词——上游可能在同一信封里附带
+    //    额度语义（「积分已冻结」），误判 Quota 会让用户以为充值可解并继续
+    //    消耗已受限账号；误判 Queued 则会让网关对受限账号反复退避重试。
+    if RISK_SIGNALS.iter().any(|signal| text.contains(signal) || body.contains(signal)) {
+        return ClassifiedError::new(
+            UpstreamKind::Forbidden,
+            "该账号被上游风控限制（账号存在异常行为）。重新登录不会解除限制，请暂停该账号调度",
+            None,
+        );
     }
     // ② 业务码：登录态失效（105）与额度类（110/112/113…）
     if signals.has_code(AUTH_CODES) || AUTH_CODES.iter().any(|code| raw_has_code(text, code)) {
@@ -3387,6 +3443,61 @@ mod tests {
     fn bare_403_is_forbidden() {
         let c = classify_upstream_error(403, "permission denied");
         assert!(matches!(c.kind, UpstreamKind::Forbidden));
+    }
+
+    /// Qoder 账号级风控必须与「登录态失效」区分：文案不点明风控时，用户会去
+    /// 重新登录一个已被限制的账号，反而新增设备指纹握手事件
+    #[test]
+    fn account_risk_classified_distinct_from_auth() {
+        for body in [
+            "账号存在异常行为，已被限制使用",
+            r#"{"statusCodeValue":403,"message":"abnormal account activity detected"}"#,
+            "该账号因 violation of terms 被封禁",
+        ] {
+            let c = classify_upstream_error(403, body);
+            assert!(
+                matches!(c.kind, UpstreamKind::Forbidden),
+                "风控应归 Forbidden: {body}"
+            );
+            assert!(c.message.contains("风控"), "文案须点明风控: {body}");
+        }
+        // 风控判定先于额度泛词：同信封带「积分冻结」不得误判 Quota
+        let c = classify_upstream_error(403, "账号存在异常行为，积分已冻结");
+        assert!(matches!(c.kind, UpstreamKind::Forbidden));
+        // 普通权限 403 不被误伤（文案仍是登录态/权限口径）
+        let c = classify_upstream_error(403, "permission denied");
+        assert!(matches!(c.kind, UpstreamKind::Forbidden));
+        assert!(!c.message.contains("风控"));
+        // 套餐限制文案不得撞风控（裸 restricted 已排除）
+        let c = classify_upstream_error(403, "model restricted to paid plan");
+        assert!(!c.message.contains("风控"));
+    }
+
+    /// 排队信封实为硬拒绝（qoder2api-hub 2026-11-23 受控 A/B 实证形态）：
+    /// 字段缺失或真实容量排队一律不判拒绝，避免误伤正常排队
+    #[test]
+    fn queue_disguised_reject_detection() {
+        assert!(QueueInfo {
+            service_available: Some(false),
+            queue_count: Some(0),
+            ..Default::default()
+        }
+        .is_disguised_reject());
+        // 服务可用 / 队列非空 → 真实排队
+        assert!(!QueueInfo {
+            service_available: Some(true),
+            queue_count: Some(0),
+            ..Default::default()
+        }
+        .is_disguised_reject());
+        assert!(!QueueInfo {
+            service_available: Some(false),
+            queue_count: Some(12),
+            ..Default::default()
+        }
+        .is_disguised_reject());
+        // 字段缺失不臆测
+        assert!(!QueueInfo::default().is_disguised_reject());
     }
 
     #[test]

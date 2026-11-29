@@ -60,6 +60,16 @@ const QUEUE_DEFAULT_BACKOFF_SECS: u64 = 5;
 /// 退避上限（上游建议值异常大时钳制）
 const QUEUE_BACKOFF_MAX_SECS: u64 = 30;
 
+/// 排队信封实为硬拒绝：`serviceAvailable:false` + `queueCount<=0`（判据见
+/// `QueueInfo::is_disguised_reject`）。
+///
+/// 命中时**不得同号退避**：上游不是在排队，而是在拒绝，按 `retryAfterSeconds`
+/// 等待不会放行；同号重试只会把同一账号多打 ≤3 次，每次都是一次上游风控
+/// 计数。命中后按既有「超限放回调度轮换」路径处理，不新增控制流。
+fn queue_is_hard_reject(queue: Option<&qoder_upstream::QueueInfo>) -> bool {
+    queue.is_some_and(|q| q.is_disguised_reject())
+}
+
 /// 安全获取 Mutex 锁：若锁被毒化（panic 导致），仍恢复内部数据继续运行
 fn safe_lock<'a, T>(m: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -1506,7 +1516,14 @@ pub(crate) fn run_qoder_stream(
                                     // 凭证/请求体属主账号，与生效账号不一致，直接换号）；
                                     // 若该模型已被并发请求记入冷却，则直接 break 换号
                                     //（快速失败）
-                                    if !sent_any && !hedge_taken && queue_same < QUEUE_RETRY_LIMIT {
+                                    // 排队信封实为硬拒绝时跳过同号退避（见 queue_is_hard_reject）
+                                    if !sent_any
+                                        && !hedge_taken
+                                        && queue_same < QUEUE_RETRY_LIMIT
+                                        && !queue_is_hard_reject(
+                                            meta.as_ref().and_then(|m| m.queue.as_ref()),
+                                        )
+                                    {
                                         let secs = meta
                                             .as_ref()
                                             .and_then(|m| m.queue.as_ref())
@@ -1810,6 +1827,7 @@ pub(crate) fn run_qoder_stream(
                                 qoder_upstream::classify_upstream_error(status, &resp_body);
                             if classified.kind == UpstreamKind::Queued
                                 && queue_same < QUEUE_RETRY_LIMIT
+                                && !queue_is_hard_reject(classified.queue.as_ref())
                             {
                                 let secs = classified
                                     .queue
@@ -2455,7 +2473,13 @@ pub async fn qoder_aggregate_chat(
                                         // 排队：同号退避重试为主（对冲接管后不适用，
                                         // 同流式路径——直接换号）；模型已在冷却中
                                         // 则 break 换号（快速失败，见下方冷却检查）
-                                        if !hedge_taken && queue_same < QUEUE_RETRY_LIMIT {
+                                        // 语义同流式分支：硬拒绝信封不得同号退避
+                                        if !hedge_taken
+                                            && queue_same < QUEUE_RETRY_LIMIT
+                                            && !queue_is_hard_reject(
+                                                meta.as_ref().and_then(|m| m.queue.as_ref()),
+                                            )
+                                        {
                                             let secs = meta
                                                 .as_ref()
                                                 .and_then(|m| m.queue.as_ref())
@@ -2555,6 +2579,7 @@ pub async fn qoder_aggregate_chat(
                                     qoder_upstream::classify_upstream_error(status, &resp_body);
                                 if classified.kind == UpstreamKind::Queued
                                     && queue_same < QUEUE_RETRY_LIMIT
+                                    && !queue_is_hard_reject(classified.queue.as_ref())
                                 {
                                     let secs = classified
                                         .queue
