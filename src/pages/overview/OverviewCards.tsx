@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { Badge, SegmentedTabs } from "../../components/ui";
 import { cn } from "../../lib/cn";
-import { fmtCredits, fmtTokens } from "../../lib/format";
+import { fmtCredits, fmtDateTime, fmtTokens } from "../../lib/format";
 import type { AppKey, ViewKey } from "../../types";
 import type { BoardNavIntent } from "../../store";
 import { APP_LOGOS } from "../../lib/appLogos";
@@ -71,9 +71,11 @@ function valueOrDash(v: number | null, suffix = ""): string {
   return v == null ? "—" : `${fmtCredits(v)}${suffix}`;
 }
 
-/** 最近到期时间展示：当日到期（按日粒度比较）显示「今天到期」，否则 YYYY/MM/DD */
-function fmtNearestExpire(ts: number | null): string {
+/** 最近到期时间展示：有精确时间（Qoder 官网毫秒时间戳）展示到秒；
+ *  其余按日粒度：当日到期显示「（今天）」，否则 YYYY/MM/DD */
+function fmtNearestExpire(ts: number | null, precise?: boolean): string {
   if (ts == null || ts <= 0) return "到期日未知";
+  if (precise) return fmtDateTime(ts);
   const d = new Date(ts * 1000);
   const ymd = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
   const now = new Date();
@@ -488,14 +490,14 @@ export function PlatformCard({
                 key={d.id}
                 title={d.name || d.user_id}
                 /* 次级说明：最近到期日期 + 该账号窗口内到期积分（口径说明放悬停提示） */
-                sub={`最近到期 ${fmtNearestExpire(d.nearestExpire)} · ${
+                sub={`最近到期 ${fmtNearestExpire(d.nearestExpire, d.nearestPrecise)} · ${
                   d.credits == null
                     ? "金额未刷新"
                     : `${fmtCredits(d.credits)} 积分`
                 }`}
                 right={d.credits == null ? "金额未刷新" : fmtCredits(d.credits)}
                 rightClass="text-amber-600 dark:text-amber-400"
-                hint={`${d.reason}；最近到期 ${fmtNearestExpire(d.nearestExpire)}，共 ${
+                hint={`${d.reason}；最近到期 ${fmtNearestExpire(d.nearestExpire, d.nearestPrecise)}，共 ${
                   d.credits == null ? "金额未刷新" : fmtCredits(d.credits)
                 } 积分。点击查看积分包明细`}
                 onClick={() => onGo(d.view, { tab: "expiry" })}

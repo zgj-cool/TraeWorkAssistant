@@ -1,7 +1,9 @@
-import { dateStrToEndTs } from "../../lib/format";
 import {
   DEFAULT_CREDITS_EXPIRY_DAYS,
+  hasPreciseExpire,
   normalizeCreditsExpiryDays,
+  qoderPackageExpireTs,
+  qoderPlanExpireTs,
 } from "../../lib/creditsExpiry";
 import type {
   AccountView,
@@ -106,6 +108,8 @@ export interface ExpiringDetail {
   credits: number | null;
   /** 窗口内最近一次到期时间（Unix 秒）；null = 无可靠到期时间 */
   nearestExpire: number | null;
+  /** 最近到期是否精确到时分秒（Qoder 官网毫秒时间戳） */
+  nearestPrecise?: boolean;
   view: ViewKey;
 }
 
@@ -260,6 +264,7 @@ export function summarizeTrae(
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
         nearestExpire: Math.min(...soon.map((p) => p.expire_time)),
+        nearestPrecise: true,
         view: "credits",
       });
     } else if (
@@ -275,6 +280,7 @@ export function summarizeTrae(
         reason: `积分 ${days} 天内到期（未刷新明细）`,
         credits: null,
         nearestExpire: a.credits_expire_at,
+        nearestPrecise: true,
         view: "credits",
       });
     }
@@ -357,6 +363,7 @@ export function summarizeBuddy(
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
         nearestExpire: Math.min(...soon.map((p) => p.expire_ts as number)),
+        nearestPrecise: true,
         view: "buddy-credits",
       });
     }
@@ -436,29 +443,33 @@ export function summarizeQoder(
     // 判定与积分看板 KPI / 到期日历同款（some 不过滤 amount）
     const hasPlanPkg = pkgs.some((p) => p.source === "plan");
     const active = pkgs.filter((p) => p.amount == null || p.amount > 0);
-    const soon = active.filter((p) => {
-      const end = dateStrToEndTs(p.expire_at);
-      return end != null && end > nowSec && end <= windowEnd;
-    });
-    if (soon.length) {
-      const amount = round(soon.reduce((s, p) => s + (p.amount ?? 0), 0));
+    const soonWithTs = active
+      .map((p) => ({ p, end: qoderPackageExpireTs(p, a) }))
+      .filter(
+        (x): x is { p: (typeof active)[number]; end: number } =>
+          x.end != null && x.end > nowSec && x.end <= windowEnd,
+      );
+    if (soonWithTs.length) {
+      const amount = round(
+        soonWithTs.reduce((s, x) => s + (x.p.amount ?? 0), 0),
+      );
       expiring += amount;
+      const nearest = soonWithTs.reduce((m, x) => (x.end < m.end ? x : m));
       expiringDetails.push({
         id: `qoder-exp-${a.user_id}`,
         user_id: a.user_id,
         name: a.name,
-        reason: `${soon.length} 个积分包 ${days} 天内到期`,
+        reason: `${soonWithTs.length} 个积分包 ${days} 天内到期`,
         credits: amount,
-        nearestExpire: Math.min(
-          ...soon.map((p) => dateStrToEndTs(p.expire_at) as number),
-        ),
+        nearestExpire: nearest.end,
+        nearestPrecise: hasPreciseExpire(nearest.p),
         view: "qoder-credits",
       });
     }
     // 订阅额度在窗口内重置：与积分看板同口径——明细未含 plan 包时按 plan_credits
     // 全额计入合计（原先仅在「无任何包明细」时补条目且漏加 expiring，
     // 有其它包在窗口内时订阅额度整体丢失，总览小于看板）
-    const planEnd = dateStrToEndTs(a.plan_expires_at);
+    const planEnd = qoderPlanExpireTs(a);
     if (
       !hasPlanPkg &&
       (a.plan_credits ?? 0) > 0 &&
@@ -475,6 +486,7 @@ export function summarizeQoder(
         reason: `订阅积分 ${days} 天内重置`,
         credits: amount,
         nearestExpire: planEnd,
+        nearestPrecise: a.plan_expires_ts != null && a.plan_expires_ts > 0,
         view: "qoder-credits",
       });
     }

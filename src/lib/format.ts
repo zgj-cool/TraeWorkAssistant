@@ -38,3 +38,10 @@ export function dateStrToEndTs(s: string | null | undefined): number | null {
   if (!m) return null;
   return new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59).getTime() / 1000;
 }
+
+/** Unix 秒 → `YYYY/MM/DD HH:mm:ss`（本地时区；有精确到期时间的条目使用） */
+export function fmtDateTime(ts: number): string {
+  const d = new Date(ts * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}

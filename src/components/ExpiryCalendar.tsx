@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { CalendarClock } from "lucide-react";
 import { Badge } from "./ui";
+import { fmtDateTime } from "../lib/format";
 import {
   DEFAULT_CREDITS_EXPIRY_DAYS,
   normalizeCreditsExpiryDays,
@@ -22,6 +23,8 @@ export interface ExpiryItem {
   expire_ts: number | null;
   /** 附注（如剩余额度） */
   note?: string | null;
+  /** 到期时间是否精确到时分秒（Qoder 官网毫秒时间戳）；false = 仅日期 */
+  precise?: boolean;
 }
 
 function daysUntil(ts: number): number {
@@ -31,6 +34,11 @@ function daysUntil(ts: number): number {
 function fmtDate(ts: number): string {
   const d = new Date(ts * 1000);
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** 有精确时间的条目展示到秒，否则保持日期粒度 */
+function fmtExpire(ts: number, precise?: boolean): string {
+  return precise ? fmtDateTime(ts) : fmtDate(ts);
 }
 
 function toneOf(days: number, urgentDays: number): "red" | "amber" | "slate" {
@@ -105,12 +113,12 @@ export default function ExpiryCalendar({
             <Badge tone="slate">{it.kind}</Badge>
             <span
               className={
-                expired
+                (expired
                   ? "text-xs font-medium text-rose-500"
-                  : "text-xs text-slate-500"
+                  : "text-xs text-slate-500") + " shrink-0 whitespace-nowrap"
               }
             >
-              {perpetual ? "长期" : fmtDate(it.expire_ts!)}
+              {perpetual ? "长期" : fmtExpire(it.expire_ts!, it.precise)}
             </span>
             <Badge tone={perpetual ? "slate" : toneOf(days, windowDays)}>
               {perpetual

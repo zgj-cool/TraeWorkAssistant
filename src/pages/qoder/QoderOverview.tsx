@@ -15,7 +15,10 @@ import {
 import PageHeader from "../../components/PageHeader";
 import { Spinner, StatCard, Badge } from "../../components/ui";
 import { api } from "../../lib/tauri";
-import { dateStrToEndTs } from "../../lib/format";
+import {
+  qoderPackageExpireTs,
+  qoderPlanExpireTs,
+} from "../../lib/creditsExpiry";
 import { useAppStore } from "../../store";
 import { useIsDark } from "../../lib/useIsDark";
 import { useCreditsExpiryDays } from "../../hooks/useCreditsExpiryDays";
@@ -197,14 +200,14 @@ export default function QoderOverview() {
           (p) => p.amount == null || p.amount > 0,
         );
         const pkgSoon = pkgs.some((p) => {
-          const end = dateStrToEndTs(p.expire_at);
+          const end = qoderPackageExpireTs(p, a);
           return end != null && end <= windowEnd;
         });
         if (pkgSoon) return true;
         // 老缓存无包明细时回退聚合口径：plan 剩余 > 0 且订阅周期 7 天内到期
         const hasPlanPkg = pkgs.some((p) => p.source === "plan");
         if (hasPlanPkg || !(a.plan_credits ?? 0)) return false;
-        const planEnd = dateStrToEndTs(a.plan_expires_at);
+        const planEnd = qoderPlanExpireTs(a);
         return planEnd != null && planEnd <= windowEnd;
       })
       .map((a) => a.user_id),

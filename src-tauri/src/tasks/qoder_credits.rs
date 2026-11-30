@@ -50,6 +50,13 @@ const PER_PACK_FAIL_TTL: std::time::Duration = std::time::Duration::from_secs(30
 /// 服务端放开鉴权/路由后可改回 true 复探。
 const PER_PACK_PROBE_ENABLED: bool = false;
 
+/// 官网 Webview 会话域（与官网采集页同源）。逐包明细端点走网页会话鉴权，
+/// PAT/客户端 Bearer 恒 401——必须携带 Webview 采集时落盘的 Cookie。
+const WEB_ORIGIN: &str = "https://qoder.com.cn";
+
+/// 官网请求 UA（与账号页同款浏览器形态；非客户端 UA）
+const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+
 /// 逐包明细失败负缓存（进程内内存态：账号 id → 首败时刻）
 fn per_pack_fail_cache(
 ) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
@@ -77,6 +84,61 @@ fn per_pack_fail_clear(aid: &str) {
     if let Ok(mut c) = per_pack_fail_cache().lock() {
         c.remove(aid);
     }
+}
+
+/// 官网 Webview 会话 Cookie 头（采集时 DPAPI 落盘）。域过滤 qoder + 剔除已过期。
+/// 无会话（未做过官网采集/解密失败）→ None，调用方回退聚合口径。
+fn web_cookie_header(data_dir: &std::path::Path, aid: &str) -> Option<String> {
+    let cookies = crate::commands::qoder::web_cookies::load(data_dir, aid)?;
+    let now = chrono::Utc::now().timestamp() as f64;
+    let mut parts: Vec<String> = cookies
+        .iter()
+        .filter(|c| c.domain.contains("qoder"))
+        .filter(|c| c.expires.map_or(true, |e| e > now))
+        .map(|c| format!("{}={}", c.name, c.value))
+        .collect();
+    parts.sort();
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// 官网 Webview 会话通道：拉逐包明细（与官网 account/usage 页同源）。
+/// 这是逐包数据唯一可靠通道（Bearer 对该端点恒 401）；失败静默 None。
+fn fetch_big_model_web(
+    agent: &ureq::Agent,
+    data_dir: &std::path::Path,
+    aid: &str,
+) -> Option<Value> {
+    let cookie = web_cookie_header(data_dir, aid)?;
+    // v2 为官网 account/usage 页实测路径；v1 兜底（histories 端点同前缀版本），
+    // 服务端版本调整时任一路由可用即可
+    for path in [
+        "/api/v2/me/usages/big_model_credits",
+        "/api/v1/me/usages/big_model_credits",
+    ] {
+        let url = format!("{WEB_ORIGIN}{path}");
+        let resp = agent
+            .get(&url)
+            .set("Cookie", &cookie)
+            .set("Origin", WEB_ORIGIN)
+            .set("Referer", &format!("{WEB_ORIGIN}/account/usage"))
+            .set("Accept", "application/json")
+            .set("X-Requested-With", "XMLHttpRequest")
+            .set("User-Agent", WEB_UA)
+            .call();
+        if let Ok(r) = resp {
+            if let Ok(v) = r.into_json::<Value>() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// 会话归属校验：响应 user_id 与池内 uid 都有值且不一致 → 拒绝（防串号展示）。
+fn big_model_matches_account(b: &Value, acct: &Value) -> bool {
+    let want = acct.get("uid").and_then(Value::as_str).unwrap_or("");
+    let got = b.get("user_id").and_then(Value::as_str).unwrap_or("");
+    want.is_empty() || got.is_empty() || want == got
 }
 
 fn s_of(v: Option<&Value>) -> String {
@@ -200,6 +262,8 @@ struct UsageParsed {
     total: Option<f64>,
     /// 订阅周期到期日（YYYY-MM-DD；空 = 响应缺失）
     plan_expires_at: String,
+    /// 订阅周期到期精确时间（Unix 秒；None = 响应缺失）
+    plan_expires_ts: Option<i64>,
     packages: Vec<Value>,
 }
 
@@ -212,6 +276,7 @@ fn parse_usage(b: &Value) -> UsageParsed {
     let (addon, addon_used) = quota_pair(q.and_then(|v| v.get("addOnQuota")));
     let expires_at_ms = q.and_then(|v| v.get("expiresAt")).and_then(Value::as_i64);
     let plan_expires_at = expires_at_ms.map(ms_to_date).unwrap_or_default();
+    let plan_expires_ts = expires_at_ms.filter(|ms| *ms > 0).map(|ms| ms / 1000);
     let total = match (plan, addon) {
         (Some(p), Some(a)) => Some(p + a),
         (Some(p), None) | (None, Some(p)) => Some(p),
@@ -233,6 +298,9 @@ fn parse_usage(b: &Value) -> UsageParsed {
         packages.push(json!({
             "amount": a,
             "expire_at": plan_expires_at,
+            // addOnQuota 无独立到期时间，随订阅周期（精确时间取 qoderUsage.expiresAt）
+            "expire_ms": expires_at_ms.unwrap_or(0),
+            "expire_ts": plan_expires_ts.unwrap_or(0),
             "source": "addon",
         }));
     }
@@ -278,6 +346,12 @@ fn parse_usage(b: &Value) -> UsageParsed {
             } else {
                 plan_expires_at.clone()
             };
+            // 精确到期时间（Unix 秒）：包自带 ms 优先，缺失/0 随订阅周期
+            let expire_ts = if exp_ms > 0 {
+                exp_ms / 1000
+            } else {
+                plan_expires_ts.unwrap_or(0)
+            };
             // 包名取值序：name → display_labels[0].value → 「专属资源包」（Work 客户端同款）
             let name = {
                 let n = s_of(d.get("name"));
@@ -301,6 +375,7 @@ fn parse_usage(b: &Value) -> UsageParsed {
                 "expire_at": expire_at,
                 // 原始到期毫秒（issue #102 调度数据源）；0 = 随订阅周期（expire_at 已兜底）
                 "expire_ms": exp_ms,
+                "expire_ts": expire_ts,
                 "source": "dedicated",
                 "name": name,
             }));
@@ -349,13 +424,15 @@ fn parse_usage(b: &Value) -> UsageParsed {
         addon_used,
         total,
         plan_expires_at,
+        plan_expires_ts,
         packages,
     }
 }
 
 // ── 逐包明细端点（R-11 抓包 2026-10-04，官网 account/usage 页）─────────────
-// `GET {WEB_BASE}/api/v2/me/usages/big_model_credits`（端点在官网域 qoder.cn，
-// Bearer 鉴权与 openapi 同源；openapi 主机无此路由——实测 alb 503，保留兜底）
+// `GET {WEB_ORIGIN}/api/v2/me/usages/big_model_credits`（端点在官网域
+// qoder.com.cn，**网页会话 Cookie 鉴权**——PAT/客户端 Bearer 对该端点恒 401，
+// 见下方 fetch_big_model_web）。
 // 响应四族配额：plan_quota（订阅配额）/ resource_package_quota（个人资源包）/
 // dedicated_resource_package_quota（专属资源包）/ total_quota（全量合并视图），
 // 每族 { quota_summary, quota_detail[] }；detail 条目含
@@ -396,7 +473,13 @@ fn big_model_source(s: &str) -> String {
 /// big_model_credits 响应 → BigModelParsed（纯函数便于单测）。
 /// 过滤口径对齐 Trae/Buddy 包级口径：已用完（remaining 0）、非激活（is_active=false
 /// 或 status 非 ACTIVE）的包不进明细。
-fn parse_big_model(b: &Value, plan_expires_at: &str) -> BigModelParsed {
+/// `plan_expires_ts`：订阅周期到期精确时间（Unix 秒），供 PLAN 包（expires_at=0）
+/// 与其它随周期重置的包填充 `expire_ts`。
+fn parse_big_model(
+    b: &Value,
+    plan_expires_at: &str,
+    plan_expires_ts: Option<i64>,
+) -> BigModelParsed {
     let summary = |key: &str| b.get(key).and_then(|v| v.get("quota_summary"));
     let pair = |q: Option<&Value>| {
         let remaining = num_or_none(q.and_then(|v| v.get("remaining_value")));
@@ -434,12 +517,18 @@ fn parse_big_model(b: &Value, plan_expires_at: &str) -> BigModelParsed {
             } else {
                 plan_expires_at.to_string()
             };
+            let expire_ts = if exp_ms > 0 {
+                exp_ms / 1000
+            } else {
+                plan_expires_ts.unwrap_or(0)
+            };
             packages.push(json!({
                 "amount": amount,
                 "total": num_or_none(d.get("limit_value")),
                 "expire_at": expire_at,
                 // 原始到期毫秒（issue #102 调度数据源）；0 = 随订阅周期（expire_at 已兜底）
                 "expire_ms": exp_ms,
+                "expire_ts": expire_ts,
                 "source": big_model_source(&s_of(d.get("source"))),
             }));
         }
@@ -493,6 +582,7 @@ fn fetch_account(
         "addon_used": Value::Null,
         "total": Value::Null,
         "plan_expires_at": "",
+        "plan_expires_ts": Value::Null,
         "packages": [],
         "source": "fetch_failed",
         "fetched_at": fs_utils::now_iso(),
@@ -529,6 +619,7 @@ fn fetch_account(
     row["addon_used"] = json!(p.addon_used);
     row["total"] = json!(p.total);
     row["plan_expires_at"] = json!(p.plan_expires_at);
+    row["plan_expires_ts"] = json!(p.plan_expires_ts);
     row["packages"] = json!(p.packages);
     // 订阅周期到期原始毫秒（issue #102 调度兜底键）；sash expiresAt 缺失 → None，
     // 由下方 big_model nextResetAt 分支补齐
@@ -538,16 +629,22 @@ fn fetch_account(
         .and_then(Value::as_i64)
         .filter(|m| *m > 0);
     row["plan_expires_ms"] = json!(plan_expires_ms);
-    // 逐包明细增强（R-11）：端点在官网域（WEB_BASE）——openapi 主机无此路由
-    //（实测 alb 503），保留为兜底（未来开放即生效）。任一主机 200 即解析；
-    // 字段级覆盖——新接口有值才覆盖，缺失/失败（非 200、非 JSON）静默回退
-    // sash 聚合口径，不影响既有余额链路；双端点全失败记 warn（首败一次）。
-    // 负缓存：TTL 内命中跳过探测（2026-10-04 实测双端点对现有凭证恒 401/503，
-    // 详见 PER_PACK_FAIL_TTL 注释）
+    // 逐包明细增强（R-11）：端点走**官网网页会话**鉴权——优先用官网采集时落盘的
+    // Webview Cookie 直调（账号持有官网会话才有逐包；官方页面同源口径，积分包
+    // 逐包明细/到期时间与官网一致）。Cookie 缺失/会话过期时回退下方 Bearer 探测
+    // （默认关闭：PAT/客户端 Bearer 对该端点恒 401/503，见 PER_PACK_FAIL_TTL 注释）。
+    // 字段级覆盖——新接口有值才覆盖，缺失/失败静默回退 sash 聚合口径，不影响余额链路
     let mut big_body: Option<Value> = None;
     let mut tried: Vec<String> = Vec::new();
     let fail_cached = per_pack_fail_hit(&aid);
-    if PER_PACK_PROBE_ENABLED && !fail_cached {
+    if let Some(bv) = fetch_big_model_web(agent, data_dir, &aid) {
+        if big_model_matches_account(&bv, acct) {
+            big_body = Some(bv);
+        } else {
+            tried.push("官网会话账号与池内账号不一致".into());
+        }
+    }
+    if big_body.is_none() && PER_PACK_PROBE_ENABLED && !fail_cached {
         for host in [qoder_common::WEB_BASE, qoder_common::OPEN_API_BASE] {
             let big_url = format!("{host}/api/v2/me/usages/big_model_credits");
             let (bs, bb, _) = qoder_common::get_json(agent, &big_url, &headers);
@@ -564,7 +661,7 @@ fn fetch_account(
     }
     if let Some(bv) = big_body {
         per_pack_fail_clear(&aid);
-        let bm = parse_big_model(&bv, &p.plan_expires_at);
+        let bm = parse_big_model(&bv, &p.plan_expires_at, p.plan_expires_ts);
         if let Some(v) = bm.total {
             row["total"] = json!(v);
         }
@@ -583,15 +680,16 @@ fn fetch_account(
         if !bm.packages.is_empty() {
             row["packages"] = json!(bm.packages);
         }
-        // sash 侧 expiresAt 缺失时以 nextResetAt 兜底订阅周期到期日
-        if p.plan_expires_at.is_empty() {
-            if let Some(nr) = bm.next_reset_ms {
-                if nr > 0 {
-                    row["plan_expires_at"] = json!(ms_to_date(nr));
-                    if row.get("plan_expires_ms").and_then(Value::as_i64).is_none() {
-                        row["plan_expires_ms"] = json!(nr);
-                    }
-                }
+        // sash 侧 expiresAt 缺失时以 nextResetAt 兜底订阅周期到期日/精确时间
+        if let Some(nr) = bm.next_reset_ms.filter(|nr| *nr > 0) {
+            if p.plan_expires_at.is_empty() {
+                row["plan_expires_at"] = json!(ms_to_date(nr));
+            }
+            if row.get("plan_expires_ts").and_then(Value::as_i64).is_none() {
+                row["plan_expires_ts"] = json!(nr / 1000);
+            }
+            if row.get("plan_expires_ms").and_then(Value::as_i64).is_none() {
+                row["plan_expires_ms"] = json!(nr);
             }
         }
     } else if !tried.is_empty() {
@@ -1265,7 +1363,7 @@ mod tests {
     fn parse_big_model_captured_sample() {
         let b: Value = serde_json::from_str(BIG_MODEL_SAMPLE).unwrap();
         let plan_cycle = ms_to_date(1791673619906);
-        let p = parse_big_model(&b, &plan_cycle);
+        let p = parse_big_model(&b, &plan_cycle, Some(1_791_673_619));
         // 汇总：total 全量剩余 / plan 订阅配额 / addon 个人资源包聚合
         assert_eq!(p.total, Some(781.0));
         assert_eq!(p.plan, Some(281.0));
@@ -1275,16 +1373,19 @@ mod tests {
         assert_eq!(p.next_reset_ms, Some(1791673619906));
         // 逐包明细：total_quota 合并视图 6 条（1 PLAN + 5 bonus）
         assert_eq!(p.packages.len(), 6);
-        // PLAN：expires_at=0 → 订阅周期到期日兜底
+        // PLAN：expires_at=0 → 订阅周期到期日/精确时间兜底
         assert_eq!(p.packages[0]["source"], json!("plan"));
         assert_eq!(p.packages[0]["amount"], json!(281.0));
         assert_eq!(p.packages[0]["total"], json!(300.0));
         assert_eq!(p.packages[0]["expire_at"], json!(plan_cycle));
+        assert_eq!(p.packages[0]["expire_ts"], json!(1_791_673_619));
         // 个人资源包：ms → 日期 + source 映射 bonus（到期日断言用同函数推导，防时区翻转）
         assert_eq!(p.packages[1]["source"], json!("bonus"));
         assert_eq!(p.packages[1]["amount"], json!(100.0));
         assert_eq!(p.packages[1]["total"], json!(100.0));
         assert_eq!(p.packages[1]["expire_at"], json!(ms_to_date(1793535788250)));
+        // 精确到期秒（毫秒截断；前端据此展示时分秒）
+        assert_eq!(p.packages[1]["expire_ts"], json!(1_793_535_788));
     }
 
     #[test]
@@ -1303,7 +1404,7 @@ mod tests {
             },
             "dedicated_resource_package_quota": {"quota_summary": {"remaining_value": 0.0, "used_value": 0.0, "limit_value": 0.0}, "quota_detail": null}
         });
-        let p = parse_big_model(&b, "");
+        let p = parse_big_model(&b, "", None);
         assert_eq!(p.total, Some(50.0));
         assert_eq!(p.packages.len(), 1);
         assert_eq!(p.packages[0]["source"], json!("dedicated_source_x"));
@@ -1315,12 +1416,12 @@ mod tests {
     fn parse_big_model_empty_and_missing_detail_degrade() {
         // 空响应 → 全 None 不 panic（fetch 侧静默回退 sash 聚合口径）
         assert_eq!(
-            parse_big_model(&json!({}), "2026-12-05"),
+            parse_big_model(&json!({}), "2026-12-05", None),
             BigModelParsed::default()
         );
         // total_quota 缺 quota_detail（null）→ 无明细
         let b = json!({"total_quota": {"quota_summary": {"remaining_value": 30.0}, "quota_detail": null}});
-        let p = parse_big_model(&b, "");
+        let p = parse_big_model(&b, "", None);
         assert_eq!(p.total, Some(30.0));
         assert!(p.packages.is_empty());
     }

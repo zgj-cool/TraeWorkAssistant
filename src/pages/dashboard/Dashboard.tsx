@@ -7,7 +7,8 @@ import { MultiSelectDropdown } from "../../components/MultiSelectDropdown";
 import { api } from "../../lib/tauri";
 import { useAppStore, type BoardTab } from "../../store";
 import { withMinDelay } from "../../lib/delay";
-import { fmtCredits, dateStrToEndTs } from "../../lib/format";
+import { fmtCredits } from "../../lib/format";
+import { qoderPackageExpireTs, qoderPlanExpireTs } from "../../lib/creditsExpiry";
 import KpiRow, { type PlatformKpi, type PlatformScope } from "./KpiRow";
 // D2/D3（审查修复清单 v1.4.9）：KPI「今日新增」按账号筛选推导
 import {
@@ -838,13 +839,13 @@ export default function CreditsDashboard({
         // 包计数与到期日历对齐：剩余未知或 > 0 计入，已用完不计
         if (p.amount != null && p.amount <= 0) continue;
         packages += 1;
-        const endTs = dateStrToEndTs(p.expire_at);
+        const endTs = qoderPackageExpireTs(p, a);
         if (endTs != null && endTs > nowSec && endTs <= horizon)
           expiring += p.amount ?? 0;
       }
       // 7 天内到期含 Plan 订阅重置额度：订阅周期在窗口内到期，plan 剩余全额计入
       if (!hasPlanPkg) {
-        const planEnd = dateStrToEndTs(a.plan_expires_at);
+        const planEnd = qoderPlanExpireTs(a);
         if (planEnd != null && (a.plan_credits ?? 0) > 0) {
           // 包计数与到期日历口径对齐：包明细缺 plan 包（明细接口失败/老缓存回退
           // 聚合口径）时，日历会补一条「Plan 订阅重置」独立条目 → 此处同步 +1

@@ -1688,6 +1688,10 @@ export interface QoderCreditPackage {
   /** 包总量（R-11 逐包明细 limit_value；旧聚合口径无此值） */
   total?: number | null;
   expire_at: string;
+  /** 精确到期时间（Unix 秒，含时分秒；后端由毫秒时间戳转换；缺省 = 无精确值） */
+  expire_ts?: number | null;
+  /** 原始到期毫秒（0 = 随订阅周期重置） */
+  expire_ms?: number | null;
   /** 包来源：plan = 订阅配额（随订阅周期重置）；bonus = 个人资源包（R-11 逐包明细）；
    *  dedicated = 专属/组织资源包（sash usage 逐包，自有到期时间）；
    *  addon = 旧聚合口径（addOnQuota 总额，随订阅周期展示） */
@@ -1708,6 +1712,10 @@ export interface QoderCreditAccount {
   addon_used?: number | null;
   /** 订阅周期到期日（qoderUsage.expiresAt → YYYY-MM-DD） */
   plan_expires_at?: string;
+  /** 订阅周期到期精确时间（Unix 秒；含时分秒） */
+  plan_expires_ts?: number | null;
+  /** 订阅周期到期原始毫秒 */
+  plan_expires_ms?: number | null;
   total: number | null;
   packages: QoderCreditPackage[];
   /** 数据源徽标：pat | client_token | fetch_failed | none */

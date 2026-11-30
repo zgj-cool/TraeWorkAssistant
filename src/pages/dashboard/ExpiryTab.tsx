@@ -7,7 +7,12 @@ import ExpiryCalendar, {
 import { PoolStatusBadge } from "../accounts/PoolStatusBadge";
 import { usePoolStatus } from "../../hooks/usePoolStatus";
 import { useCreditsExpiryDays } from "../../hooks/useCreditsExpiryDays";
-import { fmtCredits, dateStrToEndTs } from "../../lib/format";
+import {
+  hasPreciseExpire,
+  qoderPackageExpireTs,
+  qoderPlanExpireTs,
+} from "../../lib/creditsExpiry";
+import { fmtCredits, fmtDateTime } from "../../lib/format";
 import type {
   AccountView,
   QoderCreditsResult,
@@ -35,6 +40,8 @@ interface AccountRow {
   balance: number | null;
   packages: number;
   nearestExpire: number | null;
+  /** 最近到期是否为精确时间（Qoder 官网毫秒时间戳） */
+  nearestPrecise?: boolean;
   ok: boolean;
   status: string;
   /** Buddy 取数来源标记（cloud/legacy/local_quota/none/fetch_failed；Trae 行无此字段） */
@@ -95,6 +102,8 @@ export default function ExpiryTab({
             : (a.credits_expire_at != null ? 1 : 0) +
               (a.membership_expire != null ? 1 : 0),
           nearestExpire: expires.length > 0 ? Math.min(...expires) : null,
+          // Trae 包/会员到期均为 Unix 秒（真实时刻），可展示到时分秒
+          nearestPrecise: expires.length > 0,
           ok: !(a.cooldown_until != null && a.cooldown_until > nowSec),
           status:
             a.cooldown_until != null && a.cooldown_until > nowSec
@@ -118,6 +127,8 @@ export default function ExpiryTab({
           balance: a.balance,
           packages: activePkgs.length,
           nearestExpire: expires.length > 0 ? Math.min(...expires) : null,
+          // Buddy 包到期为 Unix 秒（真实时刻），可展示到时分秒
+          nearestPrecise: expires.length > 0,
           ok: a.ok,
           // issue #179：ok=true 但包明细空时后端携带诚实标注 message（如 local_quota
           // 降级/上游形状变化），状态列不再恒显「正常」掩盖降级
@@ -136,13 +147,16 @@ export default function ExpiryTab({
         // dateStrToEndTs 正常换算后 Math.min 会把「最近到期」显示成 9999/12/31——
         // 与 Trae 分支 / 到期日历（ExpiryCalendar PERPETUAL_TS）同口径剔除；
         // 全部包为长期有效时 nearestExpire=null 显示「—」（日历仍以「长期有效」展示）
-        const expires: number[] = [];
+        // 逐包到期取精确秒（官网毫秒时间戳 → expire_ts），缺失回退日期字符串
+        const expires: { ts: number; precise: boolean }[] = [];
         for (const p of activePkgs) {
-          const endTs = dateStrToEndTs(p.expire_at);
-          if (endTs != null && endTs < PERPETUAL_TS) expires.push(endTs);
+          const endTs = qoderPackageExpireTs(p, a);
+          if (endTs != null && endTs < PERPETUAL_TS) {
+            expires.push({ ts: endTs, precise: hasPreciseExpire(p) });
+          }
         }
         // 最近到期含 Plan 订阅周期（到期即重置；仅剩余额度 > 0 计入，与到期日历一致）
-        const planEnd = dateStrToEndTs(a.plan_expires_at);
+        const planEnd = qoderPlanExpireTs(a);
         // 包数与到期日历/KPI 口径对齐：明细缺 plan 包（逐包接口回退聚合口径）时，
         // 日历会补一条「Plan 订阅重置」条目 → 此处同步 +1，避免日历 2 条/明细行显示 1
         const hasPlanPkg = (a.packages ?? []).some((p) => p.source === "plan");
@@ -154,8 +168,15 @@ export default function ExpiryTab({
           planEnd < PERPETUAL_TS &&
           (a.plan_credits ?? 0) > 0
         ) {
-          expires.push(planEnd);
+          expires.push({
+            ts: planEnd,
+            precise: a.plan_expires_ts != null && a.plan_expires_ts > 0,
+          });
         }
+        const nearest = expires.reduce<{ ts: number; precise: boolean } | null>(
+          (acc, e) => (acc == null || e.ts < acc.ts ? e : acc),
+          null,
+        );
         out.push({
           key: `qoder-${a.user_id}`,
           platform: "Qoder",
@@ -163,7 +184,8 @@ export default function ExpiryTab({
           name: a.name,
           balance: a.total,
           packages: pkgCount,
-          nearestExpire: expires.length > 0 ? Math.min(...expires) : null,
+          nearestExpire: nearest?.ts ?? null,
+          nearestPrecise: nearest?.precise ?? false,
           ok: a.ok,
           status: a.ok ? "正常" : a.message || "查询失败",
           source: a.source,
@@ -191,6 +213,7 @@ export default function ExpiryTab({
               label: `Trae · ${a.name} · ${p.source}`,
               kind: "积分包",
               expire_ts: p.expire_time,
+              precise: p.expire_time > 0,
               note: `${p.kind} · 剩余 ${p.remaining.toFixed(2)} / ${(p.total ?? 0).toFixed(2)}`,
             });
           });
@@ -201,6 +224,7 @@ export default function ExpiryTab({
             label: `Trae · ${a.name}`,
             kind: "积分包",
             expire_ts: a.credits_expire_at,
+            precise: true,
             note: `剩余 ${fmtCredits(a.remaining_credits ?? 0)}${a.total_credits != null ? ` / 总 ${fmtCredits(a.total_credits)}` : ""} 积分`,
           });
         }
@@ -210,6 +234,7 @@ export default function ExpiryTab({
             label: `Trae · ${a.name}`,
             kind: "会员",
             expire_ts: a.membership_expire,
+            precise: true,
             note: a.pay_identity ? `套餐 ${a.pay_identity}` : null,
           });
         }
@@ -234,6 +259,7 @@ export default function ExpiryTab({
             label: `Trae · ${a.name} · ${e.name || "积分包"}`,
             kind: "积分包",
             expire_ts: expireSec,
+            precise: true,
             note: `额度 ${fmtCredits(e.credits_limit)}（官网逐包到期）`,
           });
         });
@@ -249,6 +275,7 @@ export default function ExpiryTab({
             label: `Buddy · ${acc.name} · ${pkg.name}`,
             kind: "积分包",
             expire_ts: pkg.expire_ts,
+            precise: true,
             note: `剩余 ${pkg.remaining.toFixed(2)} / ${(pkg.total ?? 0).toFixed(2)}`,
           });
         }
@@ -277,7 +304,8 @@ export default function ExpiryTab({
             key: `qoder-${acc.user_id}-pack-${i}`,
             label: `Qoder · ${acc.name} · ${pkgName}`,
             kind: isPlan || isAddon ? "订阅重置" : "积分包",
-            expire_ts: dateStrToEndTs(p.expire_at),
+            expire_ts: qoderPackageExpireTs(p, acc),
+            precise: hasPreciseExpire(p),
             note:
               p.amount == null
                 ? "剩余未知"
@@ -291,13 +319,14 @@ export default function ExpiryTab({
         const hasPlanPkg = (acc.packages ?? []).some(
           (p) => p.source === "plan",
         );
-        const planEnd = dateStrToEndTs(acc.plan_expires_at);
+        const planEnd = qoderPlanExpireTs(acc);
         if (!hasPlanPkg && planEnd != null && (acc.plan_credits ?? 0) > 0) {
           items.push({
             key: `qoder-${acc.user_id}-plan`,
             label: `Qoder · ${acc.name}`,
             kind: "订阅重置",
             expire_ts: planEnd,
+            precise: acc.plan_expires_ts != null && acc.plan_expires_ts > 0,
             note: `Plan 额度 ${fmtCredits(acc.plan_credits ?? 0)}（订阅周期到期重置）`,
           });
         }
@@ -318,8 +347,9 @@ export default function ExpiryTab({
       }));
   }, [scope, expiredEnts]);
 
-  const fmtExpire = (ts: number | null) => {
+  const fmtExpire = (ts: number | null, precise?: boolean) => {
     if (!ts) return "—";
+    if (precise) return fmtDateTime(ts);
     const d = new Date(ts * 1000);
     return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
   };
@@ -406,7 +436,7 @@ export default function ExpiryTab({
                     {r.packages} 个
                   </td>
                   <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
-                    {fmtExpire(r.nearestExpire)}
+                    {fmtExpire(r.nearestExpire, r.nearestPrecise)}
                   </td>
                   <td className="px-4 py-2">
                     <div className="flex flex-wrap items-center gap-1">
