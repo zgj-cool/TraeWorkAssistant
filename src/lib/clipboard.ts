@@ -10,7 +10,9 @@ export async function copyText(text: string): Promise<boolean> {
     if (navigator.clipboard?.writeText) {
       await Promise.race([
         navigator.clipboard.writeText(text),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('clipboard timeout')), 1500)),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("clipboard timeout")), 1500),
+        ),
       ]);
       return true;
     }
@@ -18,13 +20,13 @@ export async function copyText(text: string): Promise<boolean> {
     /* 超时或被拒绝，走 execCommand 兜底 */
   }
   try {
-    const ta = document.createElement('textarea');
+    const ta = document.createElement("textarea");
     ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    const ok = document.execCommand('copy');
+    const ok = document.execCommand("copy");
     document.body.removeChild(ta);
     return ok;
   } catch {

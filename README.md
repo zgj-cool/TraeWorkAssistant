@@ -28,7 +28,7 @@
 
 ![AI Work 助手](./docs/images/main.png)
 
-> 深度支持 **Trae（Trae CN）/ WorkBuddy / CodeBuddy / 豆包 / Qoder CN（包含 IDE）** 五应用：多账号签到、登录态切换、积分看板、成长中心自动化、OpenAI / Anthropic / Codex 三协议兼容 API 网关（Trae + WorkBuddy + Qoder + 自定义模型多池调度）、6 层设备标识重置等；WorkBuddy 与 CodeBuddy 共享账号体系，豆包支持快照切换 / 保活 / 额度巡检 / 对话备份，Qoder 支持 PAT / OAuth 设备流 / IDE 登录态扫描三通道入池、每日双活动签到与网关上游接入（当前仅 CN 区）。后续规划扩展更多 AI 应用。
+> 深度支持 **Trae（Trae CN）/ WorkBuddy / CodeBuddy / Qoder CN（包含 IDE）** 四应用：多账号签到、登录态切换、积分看板、成长中心自动化、OpenAI / Anthropic / Codex 三协议兼容 API 网关（Trae + WorkBuddy + Qoder 三池调度）、6 层设备标识重置等；WorkBuddy 与 CodeBuddy 共享账号体系，Qoder 支持 PAT / OAuth 设备流 / IDE 登录态扫描三通道入池、每日双活动签到与网关上游接入（当前仅 CN 区）。后续规划扩展更多 AI 应用。
 
 ## 产品形态与版本线
 
@@ -49,7 +49,6 @@
 | 界面形态 | 桌面窗口 | 桌面窗口 | 浏览器 Web UI（管理 REST + 网关 + 调度 + UI 单进程 `aiwork-server`） |
 | 登录态切换 / 设备标识重置 | ✅ | ✅ | ❌（桌面专属，裁剪） |
 | MITM 本地代理抓包 | ✅ | ✅ | ❌（桌面专属，裁剪） |
-| 豆包（快照切换 / 保活 / 对话备份） | ✅ | ✅ | ❌（桌面专属，裁剪） |
 | 定时任务 | 应用内调度器 + Windows 计划任务双轨 | 应用内调度器 | 进程内置定时调度 |
 | 账号录入 | OAuth / 扫码 / PAT / 抓包 / auth 文件扫描 | 同 Windows | OAuth 录入或桌面版导出导入 |
 
@@ -60,9 +59,9 @@
 | Trae（Trae CN） | ✅ 已支持 | 多账号签到、登录态切换、积分看板、网关 Trae 账号池、6 层设备标识重置 | 通用积分（product_id 208）每日签到 / 活动领取（数额随活动浮动），按模型倍率抵扣；低倍率档模型（0.06~0.20）等效放大免费算力；邀请注册送 5000 积分 |
 | WorkBuddy | ✅ 已支持 | 签到 + 成长中心自动化（旅行/盲盒/任务领奖）、积分三件套、定时保活/续期、网关 WorkBuddy 池 | 免费版基础 500 积分/月 + 每日签到裂变包 + 成长中心活动叠加；按模型倍率抵扣调用 |
 | CodeBuddy | ✅ 已支持 | 与 WorkBuddy 共享账号体系，auth 文件扫描入池、签到与登录态切换 | 与 WorkBuddy 同口径：免费版 500 积分/月 + 签到 / 活动叠加 |
-| 豆包 | ✅ 已支持 | 签到、快照切换/保活/额度巡检/对话备份（公开 Open API 暂时搁置，见[重要提示](#重要提示与免责声明)） | 对话本身免费（无积分制），签到为活动 / 保活性质 |
+| 豆包 | 🚫 已下线 | 豆包 / BuddyAI（buddy-ai）/ 自定义上游组（custom）于 v3.10 整体下线 | — |
 | Qoder CN（包含 IDE） | ✅ 已支持 | PAT / OAuth 设备流 / IDE 登录态扫描三通道入池、每日双活动签到、网关上游接入（当前仅 CN 区） | 每日签到 **100 Credits/天**（确定性最高）+ 每日登录奖励（10:00 开窗，多档）；部分模型免费（目录带免费标记） |
-| WorkBuddy AI / CodeBuddy AI（国际版） | ✅ 已支持 | 国际版客户端 authfile 布局变体，独立账号池 | 额度随官方套餐 / 试用发放，独立核算 |
+| WorkBuddy AI / CodeBuddy AI（国际版） | 🚫 已下线 | BuddyAI 国际版板块于 v3.10 整体下线 | — |
 | Qoder（国际版） | 🕒 暂不支持 | 独立池方案已留档（[docs/pending/Qoder国际版支持落地方案.md](docs/pending/Qoder国际版支持落地方案.md)），暂未排期 | 每日单活动领取 100 Credits（10:00 开窗）；Qwen3.8-Flash 等免费模型（0 系数） |
 | LobsterAI（有道） | 🕒 暂不支持 | 暂未规划 | 每日签到领龙虾积分 |
 | Cline | 🕒 暂不支持 | 暂未规划 | Cline 账号自带免费额度（免费模型额度） |
@@ -88,19 +87,19 @@
 6. **Qoder 国际版**（未接入）—— 每日单活动 100 Credits + 0 系数免费模型，方案已留档
 7. **智谱清言 / ZCode**（未接入）—— 登录领积分 / 活动领额度，网页接口可操作，量级中等
 8. **Cline / LobsterAI / 讯飞 Loomy**（未接入）—— 有免费额度 / 积分体系，具体数额待实测
-9. **豆包** —— 对话免费但无积分制，不可资产化（签到仅保活价值）
+9. ~~豆包~~ —— 已于 v3.10 下线
 
 ## 核心功能
 
-- **账号管理**：多账号录入/编辑/OAuth 登录（含 WorkBuddy 扫码、Qoder OAuth 设备流 / PAT 导入）、分组管理、设备 ID 隔离、**本机 Trae 账号自动发现**、WorkBuddy/CodeBuddy auth 文件扫描入池、豆包抓包凭证回写、Qoder IDE 登录态扫描入池
-- **登录态切换**：按目标应用独立切换——保存当前登录态 → 恢复目标账号 → 启动；Trae 系精准备份核心文件，豆包 chromium 布局含快照版本校验 + 单代回滚 + 防误覆盖守卫，WorkBuddy/CodeBuddy authfile 布局，Qoder 快照恢复自动注入账号绑定设备指纹；支持「一键以账号打开」
-- **一键签到**：批量签到、按分组/手动勾选、跳过已签/过期、实时进度；WorkBuddy 成长中心自动化（旅行/盲盒/任务领奖）；Qoder 每日双活动（签到 + 登录奖励）与档期月历；豆包/WorkBuddy 定时保活与续期
+- **账号管理**：多账号录入/编辑/OAuth 登录（含 WorkBuddy 扫码、Qoder OAuth 设备流 / PAT 导入）、分组管理、设备 ID 隔离、**本机 Trae 账号自动发现**、WorkBuddy/CodeBuddy auth 文件扫描入池、Qoder IDE 登录态扫描入池
+- **登录态切换**：按目标应用独立切换——保存当前登录态 → 恢复目标账号 → 启动；Trae 系精准备份核心文件，WorkBuddy/CodeBuddy authfile 布局，Qoder 快照恢复自动注入账号绑定设备指纹；支持「一键以账号打开」
+- **一键签到**：批量签到、按分组/手动勾选、跳过已签/过期、实时进度；WorkBuddy 成长中心自动化（旅行/盲盒/任务领奖）；Qoder 每日双活动（签到 + 登录奖励）与档期月历；WorkBuddy 定时保活与续期
 - **积分看板**：Trae / Buddy / Qoder 三平台统一看板（KPI / 趋势 / 日热度 / 到期日历互不混装）；排行、三线趋势图、今日新增统计；WorkBuddy 积分三件套 + 官方用量 + 本地 Token 统计（缓存命中率/热力图）；Qoder 积分包逐包明细
-- **本地代理**：MITM 代理自动捕获 JWT / 豆包凭证、注入独立设备 ID；**自动串联已有系统代理（VPN）作为上游**，停止时原样还原系统代理
-- **API 网关**：内嵌 OpenAI / Anthropic / Codex Responses 三协议兼容 API 服务——Trae 账号池 + WorkBuddy 池 + Qoder 池 + 自定义 OpenAI 兼容模型多池调度（smart 智能策略/优先级/模型级覆盖、每池独立开关与调度参数）、会话粘性、慢请求竞速对冲、指纹清洗、`ck_` 子 Key、四段模型路由、生图双端点、web_search 工具代执行
+- **本地代理**：MITM 代理自动捕获 JWT、注入独立设备 ID；**自动串联已有系统代理（VPN）作为上游**，停止时原样还原系统代理
+- **API 网关**：内嵌 OpenAI / Anthropic / Codex Responses 三协议兼容 API 服务——Trae 账号池 + WorkBuddy 池 + Qoder 池多池调度（smart 智能策略/优先级/模型级覆盖、每池独立开关与调度参数）、会话粘性、慢请求竞速对冲、指纹清洗、`ck_` 子 Key、四段模型路由、生图双端点、web_search 工具代执行
 - **定时任务**：Windows 计划任务 + 应用内调度器双轨，后台自动签到 / 保活 / 续期 / 额度巡检 / 模型目录同步
 - **6 层设备标识重置**：machineid / storage.json 遥测 / aha.device / 注册表 MachineGuid / webview 追踪数据 / aha TinyStorage
-- **快照管理**：查看/备份/恢复/删除账号登录态快照（各应用独立管理）；豆包/WorkBuddy 对话数据独立备份恢复与导出；Qoder / Trae 账号池加密导入导出
+- **快照管理**：查看/备份/恢复/删除账号登录态快照（各应用独立管理）；WorkBuddy 对话数据独立备份恢复与导出；Qoder / Trae 账号池加密导入导出
 - **暗色模式**：7 套主题（含「荧光墨绿」深绿夜色、「荧光浅蓝」浅蓝强调两套荧光仪表盘风格），图表动态适配
 - **数据全部本地存储**，不上传任何服务器
 
@@ -127,7 +126,7 @@ flowchart LR
     SW["switcher/<br/>登录态切换 · 设备指纹 · 快照布局管线"]
     PROXY["device_proxy/<br/>MITM 代理 · JWT/凭证自动捕获"]
     STORE[("store/ + vault<br/>aiwork.sqlite<br/>vault.stronghold")]
-    UP["Trae · WorkBuddy · CodeBuddy<br/>豆包 · Qoder CN（包含 IDE）"]
+    UP["Trae · WorkBuddy · CodeBuddy · Qoder CN（包含 IDE）"]
 
     UI -- Tauri IPC --> CMD
     CMD --> GW & TASKS & SW & PROXY
@@ -140,8 +139,8 @@ flowchart LR
 | 模块 | 职责 |
 | --- | --- |
 | `api_server/` | 三协议兼容 API 网关：多池调度（smart / 优先级 / 模型级覆盖）、会话粘性、慢请求首字节竞速对冲、请求指纹清洗、`ck_` 子 Key、用量统计 |
-| `tasks/` | 签到与保活任务族（Trae / WorkBuddy / 豆包 / Qoder）、错误分类冷却状态机、账号池调度（`expire_first` / `credit_first` / `random`）、应用内调度器 |
-| `switcher/` | 登录态切换器：按应用档案表驱动 icube / chromium / authfile / electron_root 四类布局管线，Qoder 设备指纹覆写 |
+| `tasks/` | 签到与保活任务族（Trae / WorkBuddy / Qoder）、错误分类冷却状态机、账号池调度（`expire_first` / `credit_first` / `random`）、应用内调度器 |
+| `switcher/` | 登录态切换器：按应用档案表驱动 icube / electron-root / authfile 三类布局管线，Qoder 设备指纹覆写 |
 | `device_proxy/` | MITM 代理：捕获登录态与凭证回写账号库、注入独立设备 ID、串联系统代理（VPN） |
 | `store/` | SQLite 持久化（kv 文档表 + 行文档实体表 + 列化流水表三形态，schema 版本化迁移） |
 | `vault.rs` | Stronghold 加密保险库存凭证（Windows DPAPI 保护主密码），解密仅在内存完成 |
@@ -162,7 +161,7 @@ flowchart LR
 │   ├── aiwork.sqlite            # 全量状态库（WAL）
 │   │                            #   账号 / 分组 / 积分 / 设备映射 / 签到结果 /
 │   │                            #   API 池与 Key / 模型目录 / 用量统计 /
-│   │                            #   WorkBuddy / 豆包 / Qoder 状态
+│   │                            #   WorkBuddy / Qoder 状态
 │   ├── backup/                  # 首次升级时旧版 JSON 数据自动迁入 SQLite 后的备份
 │   ├── certs/                   # MITM 自签 CA 证书
 │   ├── profiles*/               # 各应用登录态快照（按账号 ID 分目录 + .bak 单代回滚）
@@ -204,15 +203,9 @@ node scripts/rename_release.mjs     # 校验 MSI 产物并输出 SHA256
 
 ### 📌 各自资源请使用各自的客户端
 
-> **Trae 的资源用 Trae 客户端**、**WorkBuddy / CodeBuddy 的资源用 WorkBuddy / CodeBuddy 客户端**、**Qoder 的资源用 Qoder 客户端**、**豆包的资源用豆包客户端**。
+> **Trae 的资源用 Trae 客户端**、**WorkBuddy / CodeBuddy 的资源用 WorkBuddy / CodeBuddy 客户端**、**Qoder 的资源用 Qoder 客户端**。
 >
 > 各应用的登录态、权益与额度同官方客户端强绑定，请勿跨客户端混用资源（如用 A 客户端消费 B 应用的额度）——上游风控识别到客户端与资源不匹配时，会以空响应 / 指纹拦截乃至账号封禁处置，风险自担。
-
-### 🚨 豆包公开 Open API 暂时搁置
-
-> **豆包「公开 Open API」相关功能暂时搁置，恢复时间待定。**
->
-> 目前豆包官方风控较为严格，作者本人多个账号已被封禁。为避免更多用户遭受账号损失，该方向的功能暂停推进，请知悉并谨慎评估相关使用风险。
 
 ### 免责声明
 
@@ -233,7 +226,7 @@ node scripts/rename_release.mjs     # 校验 MSI 产物并输出 SHA256
 - [用户手册](docs/user-manual.md) — 功能说明与使用指南
 - [产品设计](docs/product-design.md) — 需求与产品设计基线（v1.0/v2.0）
 - [产品优化需求清单](docs/backlog.md) — 全项目唯一待办依据（需求概述/实现路径/参考开源项目）
-- [技术架构设计](docs/tech-framework.md) — 架构/数据模型/协议参考（含 WorkBuddy、豆包协议附录与开源仓库映射）/开发运维
+- [技术架构设计](docs/tech-framework.md) — 架构/数据模型/协议参考（含 WorkBuddy 协议附录与开源仓库映射）/开发运维
 
 ## 赞赏
 

@@ -53,19 +53,6 @@ pub fn reset_machine_id(sink: &dyn ProgressSink) -> Result<(), String> {
 /// 成功 ≥4/6 报 ok，否则 info。
 pub fn reset_device_ids_only(sess: &Session, sink: &dyn ProgressSink) -> Result<(), String> {
     // F-48：6 层重置针对 icube 布局（storage.json/machineid/vscdb），其他布局随各自批次接入
-    if sess.prof.layout == Layout::Chromium {
-        // 豆包为 Chromium 壳，登录态与 machineId 等设备标识无强绑定（plan §0：设备隔离
-        // 风险低），目录级快照恢复即完成账号隔离，无需（也没有）6 层重置语义
-        sink.step(
-            "device",
-            StepStatus::Skip,
-            &format!(
-                "{} 为 Chromium 布局，登录态与设备标识无强绑定，无需重置（快照恢复即完成隔离）",
-                sess.prof.app_name
-            ),
-        );
-        return Ok(());
-    }
     if sess.prof.layout != Layout::Icube {
         sink.step(
             "device",

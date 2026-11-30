@@ -1,6 +1,6 @@
-//! 应用档案表（F-48 表驱动）：6 应用 × 4 快照布局（原 trae-switch-bridge.ps1
+//! 应用档案表（F-48 表驱动）：5 应用 × 3 快照布局（原 trae-switch-bridge.ps1
 //! 82-198 行对译）。icube 布局（Trae/Qoder）同为 icube 内核的 VSCode fork，
-//! 登录态文件结构完全同构，按档案参数化复用全部切换逻辑；chromium（豆包）/
+//! 登录态文件结构完全同构，按档案参数化复用全部切换逻辑；electron-root（Qoder Work）/
 //! authfile（WorkBuddy/CodeBuddy）布局各有独立快照管线。
 //! （2026-10-14：Trae Work 与 Trae CN 合并为单一客户端，TraeWork 档案退役删除）
 
@@ -12,9 +12,8 @@ use super::TargetApp;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layout {
     Icube,
-    Chromium,
     /// Electron 根级 Chromium 会话（Qoder Work：userData 根直挂 Network/Local
-    /// Storage，无 Default/Profile N 子目录，与 Chromium 布局不同构）
+    /// Storage，无 Default/Profile N 子目录）
     ElectronRoot,
     Authfile,
 }
@@ -24,7 +23,6 @@ impl Layout {
     pub fn as_str(self) -> &'static str {
         match self {
             Layout::Icube => "icube",
-            Layout::Chromium => "chromium",
             Layout::ElectronRoot => "electron-root",
             Layout::Authfile => "authfile",
         }
@@ -60,7 +58,7 @@ pub struct AppProfile {
     pub profiles_dir: PathBuf,
     /// app_settings.json 的手动路径键（PS $Script:SettingsPathKey）
     pub settings_path_key: &'static str,
-    /// 优雅关闭等待秒数（豆包 8 / WB+CB 5 / 默认 3）
+    /// 优雅关闭等待秒数（Trae/Qoder/QoderWork 8 / WB+CB 5）
     pub graceful_wait_secs: u64,
     /// 进程名白名单（不带 .exe，精确匹配 = Get-Process -Name 语义；Stop 用）
     pub proc_names: &'static [&'static str],
@@ -138,29 +136,6 @@ pub fn profile_for(app: TargetApp, app_data_dir: &std::path::Path) -> AppProfile
             force_agent_window: true,
             image_ark: None,
         },
-        TargetApp::Doubao => AppProfile {
-            app_name: "豆包",
-            layout: Layout::Chromium,
-            data_dir: PathBuf::from(format!("{local}\\Doubao\\User Data")),
-            profiles_dir: data.join("data").join("profiles_doubao"),
-            settings_path_key: "doubao_path",
-            // chromium 壳退出前要落盘 leveldb/cookie，3 秒实测经常不够（强杀导致
-            // 文件锁 → 备份静默缺文件 → 恢复后登录态丢失）
-            graceful_wait_secs: 8,
-            proc_names: &["Doubao"],
-            proc_patterns: &["Doubao*"],
-            exe_names: &["Doubao.exe"],
-            lnk_patterns: &["*Doubao*", "*豆包*"],
-            reg_patterns: &["*Doubao*", "*豆包*"],
-            exe_candidates: vec![
-                PathBuf::from(format!("{local}\\Doubao\\Application\\Doubao.exe")),
-                PathBuf::from(format!("{program_files}\\Doubao\\Application\\Doubao.exe")),
-            ],
-            cb_global_storage_dir: None,
-            icube_items: &[],
-            force_agent_window: false,
-            image_ark: None,
-        },
         TargetApp::WorkBuddy => AppProfile {
             app_name: "WorkBuddy",
             layout: Layout::Authfile,
@@ -172,8 +147,8 @@ pub fn profile_for(app: TargetApp, app_data_dir: &std::path::Path) -> AppProfile
             // CodeBuddy 从不回写共享 auth 文件（登录真源在自身 vscdb）——
             // 切/存 WorkBuddy 不关停 CodeBuddy，两端完全独立（ProcNames 仅本端）
             proc_names: &["WorkBuddy"],
-            // 审查修复（2026-10-17 双客户端并存实测）："WorkBuddy*" 通配会命中国际版
-            // WorkBuddyAI.exe——第 5 级 exe 发现/进程列表会把国际进程误认作国内在跑；
+            // 审查修复（2026-10-17 并存实测）："WorkBuddy*" 通配会误命中非本意进程，
+            // 第 5 级 exe 发现/进程列表会把无关进程误认作本端在跑；
             // 收窄为本名精确 glob（与 proc_names 精确组语义对齐）
             proc_patterns: &["WorkBuddy.exe"],
             exe_names: &["WorkBuddy.exe"],
@@ -201,9 +176,9 @@ pub fn profile_for(app: TargetApp, app_data_dir: &std::path::Path) -> AppProfile
             exe_names: &["CodeBuddy.exe", "CodeBuddy CN.exe"],
             lnk_patterns: &["*CodeBuddy*"],
             reg_patterns: &["*CodeBuddy*"],
-            // 2026-10-16（双客户端并存实测）：CN exe 必须优先——国际版 exe 读
+            // 2026-10-16（双客户端并存实测）：CN exe 必须优先——非 CN exe 读
             // %APPDATA%\CodeBuddy，启动它看不到恢复到 %APPDATA%\CodeBuddy CN 的
-            // 登录态；国际路径仅作老单安装布局的兜底（国际版切换走 CodeBuddyAI 档案）
+            // 登录态；其余路径仅作老单安装布局的兜底
             exe_candidates: vec![
                 PathBuf::from(format!("{local}\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe")),
                 PathBuf::from(format!("{local}\\Programs\\CodeBuddy\\CodeBuddy.exe")),
@@ -268,81 +243,6 @@ pub fn profile_for(app: TargetApp, app_data_dir: &std::path::Path) -> AppProfile
             force_agent_window: false,
             image_ark: None,
         },
-        // 2026-10-16：BuddyAI 国际版 WorkBuddy AI（authfile 布局变体）：
-        // 数据目录 ~/.workbuddy-ai（与国内 .workbuddy 不同根）；auth 文件同目录
-        // 异名 workbuddy-desktop-ai.info（Session::new 按 target 注入）；进程名
-        // 精确匹配 "WorkBuddyAI"/"WorkBuddy AI"，不会误杀国内 WorkBuddy 进程
-        // 2026-10-16（用户实测修复）：国际版 CodeBuddy AI 独立档案——此前
-        // CodeBuddyAI 归一国内 CodeBuddy 档案，切换走了国内 CN 客户端（进程
-        // "CodeBuddy CN" + %APPDATA%\CodeBuddy CN vscdb）。本机实测两客户端并存：
-        // 国际 = Programs\CodeBuddy\CodeBuddy.exe（进程 "CodeBuddy"）+
-        // %APPDATA%\CodeBuddy；国内 = Programs\CodeBuddy CN\CodeBuddy CN.exe +
-        // %APPDATA%\CodeBuddy CN；~/.codebuddy 双端共享。槽目录独立
-        //（profiles_codebuddy_ai），进程/快照/启动全部只认国际客户端
-        TargetApp::CodeBuddyAI => AppProfile {
-            app_name: "CodeBuddy AI",
-            layout: Layout::Authfile,
-            data_dir: PathBuf::from(format!("{home}\\.codebuddy")),
-            profiles_dir: data.join("data").join("profiles_codebuddy_ai"),
-            settings_path_key: "codebuddy_ai_path",
-            graceful_wait_secs: 5,
-            // 精确匹配国际客户端进程（"CodeBuddy"）；不得命中国内 "CodeBuddy CN"
-            proc_names: &["CodeBuddy"],
-            // 审查修复（W5）：proc_patterns 是 exe 发现第 5 级（running_exe_of）
-            // 的通配组，sysinfo 映像名带 .exe——原 "CodeBuddy AI*" 匹配不到国际
-            // 客户端映像 "CodeBuddy.exe"，第 5 级发现恒失效。补精确 glob 项；
-            // 老单布局下它可能命中国内同名映像，由 image_ark 在消费点仲裁
-            proc_patterns: &["CodeBuddy.exe", "CodeBuddy AI*"],
-            exe_names: &["CodeBuddy.exe"],
-            lnk_patterns: &["CodeBuddy.lnk", "*CodeBuddy AI*"],
-            reg_patterns: &["CodeBuddy"],
-            exe_candidates: vec![PathBuf::from(format!(
-                "{local}\\Programs\\CodeBuddy\\CodeBuddy.exe"
-            ))],
-            // 国际客户端登录真源 = %APPDATA%\CodeBuddy\User\globalStorage 的 vscdb
-            //（2026-10-16 本机实测存在），与国内 CodeBuddy CN 的 roaming 隔离
-            cb_global_storage_dir: Some(PathBuf::from(format!(
-                "{appdata}\\CodeBuddy\\User\\globalStorage"
-            ))),
-            icube_items: &[],
-            force_agent_window: false,
-            // 审查修复（M5）：映像名 "CodeBuddy" 在老单布局下归国内，国际 exe
-            // 不在盘时必须跳过杀（防误杀国内老单实例）
-            image_ark: Some(ImageArk {
-                marker: PathBuf::from(format!("{local}\\Programs\\CodeBuddy\\CodeBuddy.exe")),
-                owner_is_self: true,
-                ambiguous: &["CodeBuddy"],
-            }),
-        },
-        TargetApp::WorkBuddyAI => AppProfile {
-            app_name: "WorkBuddy AI",
-            layout: Layout::Authfile,
-            data_dir: PathBuf::from(format!("{home}\\.workbuddy-ai")),
-            profiles_dir: data.join("data").join("profiles_workbuddy_ai"),
-            settings_path_key: "workbuddy_ai_path",
-            graceful_wait_secs: 5,
-            proc_names: &["WorkBuddyAI", "WorkBuddy AI"],
-            proc_patterns: &["WorkBuddyAI*", "WorkBuddy AI*"],
-            // 审查修复（2026-10-17 并存实测）：白名单剔除国内专属 "WorkBuddy.exe"——
-            // 留着会让 lnk/注册表级把国内 exe 误认成国际客户端（串台）
-            exe_names: &["WorkBuddyAI.exe", "WorkBuddy AI.exe"],
-            lnk_patterns: &["*WorkBuddyAI*", "*WorkBuddy AI*"],
-            reg_patterns: &["WorkBuddyAI", "WorkBuddy AI"],
-            // 2026-10-17 并存实测：国际版安装器未落 WorkBuddyAI\ 独立目录，而是与国内
-            // 共用 Programs\WorkBuddy\（以独立 exe 名 WorkBuddyAI.exe 区分；原第三项
-            // "独立目录下 WorkBuddy.exe" 形态无实据且与国内 exe 撞名，删除）。
-            // 独立目录候选在前（标准布局优先），共享目录并存路径兜底（参照 CodeBuddy
-            // 档案双路径先例）——BuddyAI 环境配置「未检测到」即共享路径缺失所致
-            exe_candidates: vec![
-                PathBuf::from(format!("{local}\\Programs\\WorkBuddyAI\\WorkBuddyAI.exe")),
-                PathBuf::from(format!("{local}\\Programs\\WorkBuddyAI\\WorkBuddy AI.exe")),
-                PathBuf::from(format!("{local}\\Programs\\WorkBuddy\\WorkBuddyAI.exe")),
-            ],
-            cb_global_storage_dir: None,
-            icube_items: &[],
-            force_agent_window: false,
-            image_ark: None,
-        },
         TargetApp::QoderWork => AppProfile {
             // 【跨平台审查 2026-10-03】macOS 适配预留：ElectronRoot 布局快照管线
             // （switcher/electron_root.rs）纯文件拷贝，跨平台零改动；macOS 差异仅
@@ -360,7 +260,7 @@ pub fn profile_for(app: TargetApp, app_data_dir: &std::path::Path) -> AppProfile
             data_dir: PathBuf::from(format!("{appdata}\\com.qodercn.app.stable")),
             profiles_dir: data.join("data").join("profiles_qoder_work"),
             settings_path_key: "qoder_work_path",
-            // Electron 退出前要落盘 leveldb/cookie（同豆包 chromium 布局 8s 理由）
+            // Electron 退出前要落盘 leveldb/cookie（同 Chromium 系理由）
             graceful_wait_secs: 8,
             // 进程名 "Qoder CN" 与 IDE 壳同名（Work 接管了该进程名）：精确匹配
             // 只停 Work 本体，不 wildcard（"Qoder CN*" 会误杀 Qoder CN IDE）
@@ -390,47 +290,27 @@ mod tests {
     }
 
     #[test]
-    fn 六应用档案字段与ps常量表一致() {
+    fn 五应用档案字段与ps常量表一致() {
         let data = temp_data();
-        let db = profile_for(TargetApp::Doubao, &data);
-        assert_eq!(db.layout, Layout::Chromium);
-        assert_eq!(db.graceful_wait_secs, 8);
-        assert_eq!(db.profiles_dir, data.join("data").join("profiles_doubao"));
-        assert!(db.icube_items.is_empty());
 
         let wb = profile_for(TargetApp::WorkBuddy, &data);
         assert_eq!(wb.layout, Layout::Authfile);
         assert_eq!(wb.graceful_wait_secs, 5);
         assert_eq!(wb.proc_names, &["WorkBuddy"]);
-        // 2026-10-17 双客户端并存实测：国内通配 "WorkBuddy*" 会误杀国际
-        // WorkBuddyAI.exe，proc_patterns 收窄为精确映像名
+        // 2026-10-17 并存实测：通配 “WorkBuddy*” 会误命中非本意进程，
+        // proc_patterns 收窄为精确映像名
         assert_eq!(wb.proc_patterns, &["WorkBuddy.exe"]);
-
-        // 2026-10-17 并存实测：国际 exe 与国内同装于 Programs\WorkBuddy\
-        // （独立 exe 名区分，未落 WorkBuddyAI\ 独立目录），候选表以独立
-        // 目录为标准布局、共享目录路径兜底
-        let wbai = profile_for(TargetApp::WorkBuddyAI, &data);
-        assert_eq!(wbai.proc_names, &["WorkBuddyAI", "WorkBuddy AI"]);
-        assert_eq!(wbai.exe_names, &["WorkBuddyAI.exe", "WorkBuddy AI.exe"]);
-        assert_eq!(wbai.exe_candidates.len(), 3);
-        assert!(wbai.exe_candidates.contains(&PathBuf::from(format!(
-            "{}\\Programs\\WorkBuddy\\WorkBuddyAI.exe",
-            std::env::var("LOCALAPPDATA").unwrap_or_default()
-        ))));
+        // 无归属仲裁（进程名无歧义）；仅 Trae 开启恢复后 Agent 窗口修正
+        assert!(wb.image_ark.is_none());
+        assert!(!wb.force_agent_window);
 
         let cb = profile_for(TargetApp::CodeBuddy, &data);
         assert_eq!(cb.proc_names, &["CodeBuddy", "CodeBuddy CN"]);
         assert!(cb.cb_global_storage_dir.is_some());
-        // M5/W5（2026-10-16 双客户端并存实测）：CodeBuddy 系共用映像名 "CodeBuddy"
-        // 的归属仲裁——国内档案 owner_is_self=false（国际在盘时跳过）、国际档案
-        // owner_is_self=true（国际不在盘时跳过）；其余档案无仲裁
+        // M5/W5（2026-10-16 双客户端并存实测）：CodeBuddy 共用映像名 “CodeBuddy”
+        // 的归属仲裁——国内档案 owner_is_self=false（并存时跳过）
         assert!(cb.image_ark.is_some());
         assert!(!cb.image_ark.as_ref().unwrap().owner_is_self);
-        let cbai = profile_for(TargetApp::CodeBuddyAI, &data);
-        assert_eq!(cbai.proc_patterns, &["CodeBuddy.exe", "CodeBuddy AI*"]);
-        assert!(cbai.image_ark.is_some());
-        assert!(cbai.image_ark.as_ref().unwrap().owner_is_self);
-        assert!(db.image_ark.is_none());
 
         let trae = profile_for(TargetApp::Trae, &data);
         assert_eq!(trae.settings_path_key, "trae_cn_path");
@@ -439,7 +319,6 @@ mod tests {
         assert_eq!(trae.icube_items.len(), 15);
         // 合并版实测（2026-10-14）：仅 Trae 开启恢复后 Agent 窗口修正
         assert!(trae.force_agent_window);
-        assert!(!db.force_agent_window);
 
         // F-80 M3：Qoder IDE 档案（icube 布局，复用 Trae 切号管线；M0 实测数据目录 QoderCN）
         let qd = profile_for(TargetApp::Qoder, &data);
@@ -510,7 +389,7 @@ mod tests {
             &trae
         ));
         assert!(!exe_matches(
-            std::path::Path::new("C:\\x\\Doubao.exe"),
+            std::path::Path::new("C:\\x\\WeChat.exe"),
             &trae
         ));
     }

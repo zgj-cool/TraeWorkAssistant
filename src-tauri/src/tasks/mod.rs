@@ -5,21 +5,11 @@
 //! - `wb_credits`：M5 积分三件套查询（F-20/F-22）
 //! - `wb_checkin`：WorkBuddy 签到/成长中心/token 续期（F-15/F-16/F-55/F-09/F-17）
 //! - `trae_checkin`：Trae 多账号签到单轮执行（status/claim/错误分类/冷却/积分三层兜底）
-//! - `doubao_quota`：豆包会员额度查询（单账号 + 批量巡检）
-//! - `doubao_session`：豆包会话续期巡检（DPAPI+AES-GCM 诊断 / 两段式探活 / 槽位预检）
-//! - `doubao_chats`：豆包 Cookies 登录态检测 / Local Storage leveldb uid 探测 / IM API 对话导出
 //! - `ui_click`：WorkBuddy UI 坐标点击兜底（F-18，windows-sys user32）
 //!
 //! CLI 任务模式（D2）：schtasks 计划任务直调主 exe，`--task-run <name>` 执行后退出，
-//! 不启动 Tauri（分支在 Builder 之前，天然绕开单实例插件）。任务名随批次扩展：
-//! P1 `doubao-quota`；P2 `wb-checkin`/`wb-renew`/`checkin`；P3 `doubao-renew`。
+//! 不启动 Tauri（分支在 Builder 之前，天然绕开单实例插件）。
 
-pub mod buddy_ai_checkin;
-pub mod doubao_chats;
-pub mod doubao_checkin;
-pub mod doubao_probe;
-pub mod doubao_quota;
-pub mod doubao_session;
 pub mod qoder_catalog;
 pub mod qoder_checkin;
 pub mod qoder_common;
@@ -156,33 +146,6 @@ pub fn parse_task_mode(args: &[String]) -> Option<String> {
     None
 }
 
-/// 豆包保活前置检查（issue #147）：返回 Some(跳过原因) 时不应拉起客户端。
-/// ① 账号池为空 → 无可续期的豆包会话；② 六级发现找不到 Doubao.exe →
-/// 启动注定失败（避免每日失败日志与当日首败通知）
-pub fn doubao_keepalive_skip_reason(state: &AppState) -> Option<String> {
-    if crate::commands::doubao::load_pool(state)
-        .accounts
-        .is_empty()
-    {
-        return Some("无豆包账号".into());
-    }
-    let args = crate::switcher::RunArgs {
-        action: crate::switcher::Action::KeepAlive,
-        target_app: crate::switcher::TargetApp::Doubao,
-        user_id: None,
-        proxy_port: None,
-        include_indexeddb: false,
-        expected_current_uid: String::new(),
-        machine_id_override: None,
-        data_dir: state.data_dir.clone(),
-    };
-    let mut sess = crate::switcher::Session::new(&args);
-    if crate::switcher::locate::find_exe(&mut sess).is_none() {
-        return Some("未找到豆包客户端（Doubao.exe）".into());
-    }
-    None
-}
-
 /// CLI 任务分发：执行后返回进程退出码。
 /// stdout 末行 JSON（对齐原 python 脚本输出约定，便于排查与双轨对照）；
 /// 成功输出任务结果，失败输出 {"ok":false,"error":...}。
@@ -203,26 +166,6 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
         }
     }
     let result = match name {
-        "doubao-quota" => doubao_quota::run_batch(state),
-        // 豆包每日签到（需求③：schtasks 直调 + 应用内调度器共用；空池跳过）。
-        // 轮次互斥（对齐 wb-checkin/wb-growth 分发处 skipped_busy 惯例）：锁名独立于
-        // run_batch 内部轮次锁（"doubao"/"checkin-round"）与按日落库锁
-        //（"doubao_checkin"/"record_day_at"），不同名互斥体互不阻塞、无自锁死
-        "doubao-checkin" => {
-            match crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(
-                &state.data_dir,
-                "doubao_checkin_batch",
-                "round",
-                0,
-            ) {
-                (Some(_round), _) => doubao_checkin::run_batch(state, None),
-                (None, _) => Ok(serde_json::json!({
-                    "ok": true,
-                    "skipped": "其他进程正在执行签到，本轮跳过",
-                    "skipped_busy": true
-                })),
-            }
-        }
         // WorkBuddy 每日签到（schtasks 直调；--json-stream --skip-checked 同款参数）。
         // issue #134 方案4：抢完整轮次锁与 GUI 进程互斥——CLI 是独立进程，GUI 进程内
         // 的 tokio 轮次锁对它无效，必须靠跨进程命名互斥体；GUI 正在跑（UI/调度器/
@@ -307,54 +250,6 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
         "qoder-refresh" => qoder_refresh::run_task(state),
         // Qoder 模型目录每日同步（调度器/CLI 共用；空池/无凭证空转，p3-3 收尾）
         "qoder-catalog-sync" => qoder_catalog::run_task(state),
-        // Buddy 国际版积分数据同步 / 凭证兜底续期 / 模型目录同步（调度器/CLI 共用；
-        // runtime=None：CLI 独立进程无网关运行态，仅落库不做运行池拨新）
-        "buddy-ai-credits-sync" => {
-            crate::commands::workbuddy::buddy_ai_credits_sync_impl(state, None)
-                .map(|v| serde_json::json!({ "ok": true, "accounts": v.len() }))
-        }
-        "buddy-ai-renew" => crate::commands::workbuddy::buddy_ai_renew_task(state),
-        "buddy-ai-catalog-sync" => crate::commands::workbuddy::buddy_ai_catalog_sync_impl(state)
-            .map(|n| serde_json::json!({ "ok": true, "models": n })),
-        // Buddy 国际版每日活跃打卡（T4 审查修复：调度器有 buddy-ai-checkin 分支，
-        // run_cli_task 却无对应分发——`--task-run buddy-ai-checkin` 落入未知任务
-        // 报错退出）。口径对齐 scheduler.rs 同名分支：抢轮次锁与 UI 路径互斥
-        // （skipped_busy 幂等跳过）；存在失败账号返 Err（退出码可见，NDJSON 事件
-        // 已逐行打印失败明细）。不设 permanent 剔除：buddy-ai 凭证 401 可经续期/
-        // 401 自愈轮换新值重试成功（T7 归一语义），CLI 无冷却重试链、次日调度覆盖
-        "buddy-ai-checkin" => {
-            match crate::commands::workbuddy::try_acquire_buddy_ai_round() {
-                Ok(_round) => {
-                    // runtime=None：CLI 独立进程无网关运行态，打卡到账仅落持久池
-                    let done =
-                        buddy_ai_checkin::run_checkin_round(state, None, &mut print_progress);
-                    let ok = done
-                        .get("ok")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or(0);
-                    let already = done
-                        .get("already")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or(0);
-                    let failed = done
-                        .get("failed")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or(0);
-                    if failed > 0 {
-                        Err(format!(
-                            "buddy-ai 打卡：{ok} 成功 / {already} 已完成 / {failed} 失败"
-                        ))
-                    } else {
-                        Ok(done)
-                    }
-                }
-                Err(_) => Ok(serde_json::json!({
-                    "ok": true,
-                    "skipped": "已有 buddy-ai 打卡任务在执行中，本轮跳过",
-                    "skipped_busy": true
-                })),
-            }
-        }
         // Trae JWT 定时续期（issue #27；调度器/CLI 共用批量惰性刷新）
         "trae-renew" => crate::commands::accounts::renew_due_accounts_impl(state),
         // Trae 每日签到：vault 解密全量账号跑单轮
@@ -369,35 +264,9 @@ pub fn run_cli_task(name: &str, state: &AppState) -> i32 {
                 &mut print_progress,
             ))
         }
-        // 豆包会话续期巡检（诊断 + 网络续期；schtasks 每日任务走 PS 桥 KeepAlive，此为手动巡检入口）
-        "doubao-renew" => doubao_session::run(state, false, None),
         // TRAE 本地登录态捕获（原 device_proxy.py --capture-local 兜底迁移）：
         // MITM 抓不到鉴权头时，解密 TRAE 本地 Cookies + 扫描 leveldb 提取 Cloud-IDE-JWT 写回
         "trae-capture-local" => crate::device_proxy::local_capture::capture_from_local(state),
-        // 豆包会话保活（schtasks 直调主 exe；原 PS 桥 KeepAlive 已 Rust 化）：
-        // 进度 NDJSON 打印到 stdout（任务日志可查），终态 {"ok":bool}
-        "doubao-keepalive" => {
-            // 前置检查（issue #147）：无账号/客户端缺失时静默跳过，不拉起客户端
-            if let Some(reason) = doubao_keepalive_skip_reason(state) {
-                Ok(serde_json::json!({ "ok": true, "skipped": reason }))
-            } else {
-                let sink = crate::switcher::CliSink::new(&state.data_dir);
-                crate::switcher::run_action(
-                    crate::switcher::RunArgs {
-                        action: crate::switcher::Action::KeepAlive,
-                        target_app: crate::switcher::TargetApp::Doubao,
-                        user_id: None,
-                        proxy_port: None,
-                        include_indexeddb: false,
-                        expected_current_uid: String::new(),
-                        machine_id_override: None,
-                        data_dir: state.data_dir.clone(),
-                    },
-                    &sink,
-                )
-                .map(|_| serde_json::json!({ "ok": true }))
-            }
-        }
         // 刷新全部账号剩余积分：按积分包 CycleStartTime 归日口径重算 credits_daily
         // 快照（今日 earned + API 可见历史修正），无需启动 GUI。
         // runtime=None：CLI 独立进程，不存在网关运行态

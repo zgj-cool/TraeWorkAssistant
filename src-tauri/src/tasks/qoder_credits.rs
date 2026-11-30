@@ -788,7 +788,11 @@ pub fn fetch_credits(
                 // 顺带回填账号的套餐标识（chat 信封 aliyun_user_type 的来源），
                 // 避免为这一个字段额外多打一次套餐接口
                 if let Some(ut) = user_type.filter(|s| !s.is_empty()) {
-                    let id = a.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let id = a
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     if !id.is_empty() {
                         let _ = crate::commands::qoder::with_pool_mut(&state, |pool| {
                             if let Some(acc) = pool.iter_mut().find(|x| x.id == id) {

@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Copy } from 'lucide-react';
-import { Modal } from '../../components/ui';
-import { api } from '../../lib/tauri';
-import { useAppStore } from '../../store';
-import type { AccountView } from '../../types';
+import { useEffect, useState } from "react";
+import { Copy } from "lucide-react";
+import { Modal } from "../../components/ui";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../store";
+import type { AccountView } from "../../types";
 
 export function JwtViewModal({
   account,
@@ -35,7 +35,7 @@ export function JwtViewModal({
       .catch((err) => {
         if (cancel) return;
         setJwt(null);
-        toast('error', `读取 JWT 失败：${String(err)}`);
+        toast("error", `读取 JWT 失败：${String(err)}`);
       })
       .finally(() => {
         if (!cancel) setLoading(false);
@@ -50,10 +50,12 @@ export function JwtViewModal({
     <Modal
       open={!!account}
       onClose={onClose}
-      title={`JWT - ${account?.name ?? ''}`}
+      title={`JWT - ${account?.name ?? ""}`}
       footer={
         <>
-          <button onClick={onClose} className="btn-ghost">关闭</button>
+          <button onClick={onClose} className="btn-ghost">
+            关闭
+          </button>
           <button
             onClick={() => jwt && onCopy(jwt)}
             disabled={loading || !jwt}
@@ -72,21 +74,23 @@ export function JwtViewModal({
           <span>
             {account?.jwt_exp_hours != null
               ? `${account.jwt_exp_hours.toFixed(1)} 小时`
-              : '未知'}
+              : "未知"}
           </span>
           <span className="text-slate-500">过期时间</span>
           <span>
             {account?.jwt_exp_timestamp != null
-              ? new Date(account.jwt_exp_timestamp * 1000).toLocaleString('zh-CN')
-              : '未知'}
+              ? new Date(account.jwt_exp_timestamp * 1000).toLocaleString(
+                  "zh-CN",
+                )
+              : "未知"}
           </span>
         </div>
         <div>
           <label className="label">JWT 原文</label>
           <textarea
             readOnly
-            value={jwt ?? ''}
-            placeholder={loading ? '加载中…' : '加载失败，请关闭后重试'}
+            value={jwt ?? ""}
+            placeholder={loading ? "加载中…" : "加载失败，请关闭后重试"}
             className="input min-h-[160px] font-mono text-xs"
             onClick={(e) => (e.target as HTMLTextAreaElement).select()}
           />

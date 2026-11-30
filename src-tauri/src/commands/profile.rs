@@ -19,13 +19,12 @@ pub struct ProfileInfo {
 }
 
 /// profiles 根目录：data\profiles_trae\（Trae CN，2026-10-14 合并后默认域）、
-/// data\profiles_doubao\（豆包）、data\profiles_codebuddy\（CodeBuddy 桌面）、
-/// data\profiles_workbuddy\（WorkBuddy 桌面，authfile 布局）——profiles_workbuddy
-/// 由切换桥按 -TargetApp WorkBuddy 写入，此处映射保证通用快照命令
-/// （list/backup/restore/delete）与桥同源，防误操作他应用快照
+/// data\profiles_codebuddy\（CodeBuddy 桌面）、data\profiles_workbuddy\（WorkBuddy
+/// 桌面，authfile 布局）——profiles_workbuddy 由切换桥按 -TargetApp WorkBuddy
+/// 写入，此处映射保证通用快照命令（list/backup/restore/delete）与桥同源，
+/// 防误操作他应用快照
 fn profiles_dir(state: &State<AppState>, target_app: Option<&str>) -> PathBuf {
     match target_app {
-        Some("Doubao") => state.data_dir.join("data").join("profiles_doubao"),
         Some("CodeBuddy") => state.data_dir.join("data").join("profiles_codebuddy"),
         Some("WorkBuddy") => state.data_dir.join("data").join("profiles_workbuddy"),
         Some("Qoder") => state.data_dir.join("data").join("profiles_qoder"),
@@ -35,13 +34,11 @@ fn profiles_dir(state: &State<AppState>, target_app: Option<&str>) -> PathBuf {
     }
 }
 
-/// 归一化 target_app：仅接受 "Trae"（Trae CN，默认）/ "Doubao"（豆包）/
-/// "CodeBuddy"（CodeBuddy 桌面）/ "WorkBuddy"（WorkBuddy 桌面，authfile 布局）/
-/// "Qoder"（Qoder CN IDE）/ "QoderWork"（Qoder Work 独立客户端，electron-root 布局），
-/// 其余一律视为 Trae
+/// 归一化 target_app：仅接受 "Trae"（Trae CN，默认）/ "CodeBuddy"（CodeBuddy 桌面）/
+/// "WorkBuddy"（WorkBuddy 桌面，authfile 布局）/ "Qoder"（Qoder CN IDE）/
+/// "QoderWork"（Qoder Work 独立客户端，electron-root 布局），其余一律视为 Trae
 fn normalize_target_app(target_app: Option<&str>) -> &'static str {
     match target_app {
-        Some("Doubao") => "Doubao",
         Some("CodeBuddy") => "CodeBuddy",
         Some("WorkBuddy") => "WorkBuddy",
         Some("Qoder") => "Qoder",
@@ -420,8 +417,6 @@ pub fn profile_backup(
         &state.data_dir,
         &format!("开始备份登录态: user_id={user_id}, target_app={target}"),
     );
-    // C4：豆包快照可选纳入 IndexedDB
-    let include_idb = target == "Doubao" && state.settings().doubao_snapshot_include_idb;
     // F-80 §5.10 保存守卫预探测（2026-10-02 审查新增）：Qoder（IDE vscdb 解密）/
     // QoderWork（客户端 Cookies qoderuid 解密）预探测当前登录账号并传入 L2 守卫
     //（icube/electron_root 守卫优先采用），防把 A 的登录态存进 B 的槽位。
@@ -437,7 +432,6 @@ pub fn profile_backup(
         target_app: TargetApp::parse(target)?,
         user_id: Some(user_id),
         proxy_port: None,
-        include_indexeddb: include_idb,
         expected_current_uid,
         machine_id_override: None,
         data_dir: state.data_dir.clone(),
@@ -484,8 +478,6 @@ pub fn profile_restore(
         &state.data_dir,
         &format!("开始恢复登录态: user_id={user_id}, target_app={target}"),
     );
-    // C4：豆包快照可选纳入 IndexedDB（恢复侧对快照内含 IndexedDB 一律回写，此开关主要影响备份）
-    let include_idb = target == "Doubao" && state.settings().doubao_snapshot_include_idb;
     // F-80 §5.10.2：Qoder 恢复取账号绑定 machine_id（须在 user_id 被 move 前计算）
     let machine_id_override = if target == "Qoder" {
         crate::commands::qoder::machine_id_of(&state, user_id.trim())
@@ -497,7 +489,6 @@ pub fn profile_restore(
         target_app: TargetApp::parse(target)?,
         user_id: Some(user_id),
         proxy_port: None,
-        include_indexeddb: include_idb,
         expected_current_uid: String::new(),
         machine_id_override,
         data_dir: state.data_dir.clone(),

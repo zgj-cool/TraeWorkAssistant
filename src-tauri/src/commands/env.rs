@@ -78,7 +78,7 @@ pub fn open_trae_cn_app(
         }
     }
     let mut cmd = Command::new(&exe);
-    // 子进程收口（macOS 审查 #2）：同 open_doubao_app
+    // 子进程收口（macOS 审查 #2）：隐藏控制台窗口
     cmd.creation_flags(0x0800_0000);
     if let Some(port) = proxy_port {
         cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
@@ -222,11 +222,11 @@ fn is_running_cn() -> bool {
 // ── F-01：安装位置自动识别 app_locate（跨应用通用，四级探测）────────────────
 // 探测顺序：用户手动指定（app_settings.json 持久化值）→ 默认路径候选 → 注册表卸载键
 // → 运行进程反查（F-45 对齐全库原有语义：默认路径优先、注册表兜底）。
-// 方案依据 doubao-trae-switch-plan.md §1.3 / workbuddy-switch-plan.md §2.1。
+// 方案依据 workbuddy-switch-plan.md §2.1。
 
 #[derive(Serialize)]
 pub struct AppLocate {
-    /// 应用标识：trae | doubao | workbuddy
+    /// 应用标识：trae | workbuddy | codebuddy
     pub app: String,
     pub exe: Option<String>,
     pub user_data_dir: String,
@@ -252,21 +252,8 @@ struct AppProfile {
 fn app_profile(target_app: Option<&str>) -> AppProfile {
     let key = target_app.unwrap_or("trae").to_lowercase();
     let appdata = std::env::var("APPDATA").unwrap_or_default();
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let home = std::env::var("USERPROFILE").unwrap_or_default();
     match key.as_str() {
-        "doubao" => AppProfile {
-            display: "豆包",
-            reg_patterns: &["Doubao", "豆包"],
-            reg_exe_names: &["Doubao.exe"],
-            exe_candidates: &[
-                "%LOCALAPPDATA%\\Doubao\\Application\\Doubao.exe",
-                "%ProgramFiles%\\Doubao\\Application\\Doubao.exe",
-            ],
-            proc_names: &["Doubao"],
-            user_data_dir: format!("{local}\\Doubao\\User Data"),
-            settings_key: Some("doubao_path"),
-        },
         "workbuddy" => AppProfile {
             display: "WorkBuddy",
             reg_patterns: &["WorkBuddy", "CodeBuddy"],
@@ -275,37 +262,6 @@ fn app_profile(target_app: Option<&str>) -> AppProfile {
             proc_names: &["WorkBuddy"],
             user_data_dir: format!("{home}\\.workbuddy"),
             settings_key: Some("workbuddy_path"),
-        },
-        // WorkBuddy AI 国际版客户端（buddy-ai 独立应用顶栏/环境配置专用档案，P1 审查修复）。
-        // 2026-10-17 并存实测：国际版安装器与国内共用 %LOCALAPPDATA%\Programs\WorkBuddy\，
-        // 以独立 exe 名 WorkBuddyAI.exe 区分（未落 WorkBuddyAI\ 独立目录）——候选表
-        // 独立目录形态在前（标准布局优先），共享目录并存路径兜底；reg_exe_names 剔除
-        // 国内 "WorkBuddy.exe" 防注册表/回查串台；注册表模式串收窄为 "WorkBuddyAI"/
-        // "WorkBuddy AI"，避免误匹配国内 "WorkBuddy" 卸载项
-        "workbuddy_ai" => AppProfile {
-            display: "WorkBuddy AI",
-            reg_patterns: &["WorkBuddyAI", "WorkBuddy AI"],
-            reg_exe_names: &["WorkBuddyAI.exe", "WorkBuddy AI.exe"],
-            exe_candidates: &[
-                "%LOCALAPPDATA%\\Programs\\WorkBuddyAI\\WorkBuddyAI.exe",
-                "%LOCALAPPDATA%\\Programs\\WorkBuddyAI\\WorkBuddy AI.exe",
-                "%LOCALAPPDATA%\\Programs\\WorkBuddy\\WorkBuddyAI.exe",
-            ],
-            proc_names: &["WorkBuddyAI", "WorkBuddy AI"],
-            user_data_dir: format!("{home}\\.workbuddy-ai"),
-            settings_key: Some("workbuddy_ai_path"),
-        },
-        // CodeBuddy AI 国际客户端档案：用户实测与 codebuddy 同目录
-        //（%LOCALAPPDATA%\Programs\CodeBuddy\CodeBuddy.exe），独立档案仅为
-        // BuddyAI 应用上下文语义清晰（徽标/打开文案标注 AI，避免与国内页共用探测口径混淆）
-        "codebuddy_ai" => AppProfile {
-            display: "CodeBuddy AI",
-            reg_patterns: &["CodeBuddy"],
-            reg_exe_names: &["CodeBuddy.exe"],
-            exe_candidates: &["%LOCALAPPDATA%\\Programs\\CodeBuddy\\CodeBuddy.exe"],
-            proc_names: &["CodeBuddy"],
-            user_data_dir: format!("{home}\\.codebuddy"),
-            settings_key: Some("codebuddy_ai_path"),
         },
         // CodeBuddy IDE 独立探测（顶栏安装徽标/打开客户端）：默认路径同 WorkBuddy 的 Electron 惯例。
         // 本机实测（2026-09-12）：安装形态为 CodeBuddy CN（带空格），exe/进程名均为 "CodeBuddy CN"，
@@ -363,73 +319,7 @@ fn app_profile(target_app: Option<&str>) -> AppProfile {
 // AppProfile.user_data_dir 的对位字段）是行为核心，
 // 移植前必须实机确认 macOS 版 Trae 的登录态文件结构与 Windows 同构。
 
-/// 打开豆包桌面版（复用 app_locate 豆包档案四级探测；命中即回写设置以便下次直开）。
-/// 与 Trae 同款代理注入：proxy_port 存在时以 --proxy-server 启动，让豆包客户端流量
-/// 必走本地 MITM 代理（凭证/额度自动抓取不再依赖系统代理设置）。
-#[tauri::command(async)]
-pub fn open_doubao_app(state: State<AppState>, proxy_port: Option<u16>) -> Result<(), String> {
-    let loc = app_locate_inner(&state, "doubao");
-    let exe = loc
-        .exe
-        .ok_or("未检测到豆包安装，请在豆包「环境配置」中指定 Doubao.exe 路径")?;
-    // 直开（不注入代理）前，清理可能指向已停止本地代理的残留系统代理
-    if proxy_port.is_none() {
-        crate::commands::proxy::cleanup_stale_local_proxy(&state);
-    }
-    // Chromium 单实例：已运行的窗口会忽略新启动参数，注入代理前先关闭现有进程确保生效
-    if proxy_port.is_some() {
-        crate::commands::process::graceful_kill_app("Doubao")?;
-    }
-    let mut cmd = Command::new(&exe);
-    // 子进程收口（macOS 审查 #2）：GUI 启动客户端不闪控制台窗口
-    // （open_trae_cn_app 同款；CREATE_NO_WINDOW 仅对 GUI 子进程无副作用）
-    cmd.creation_flags(0x0800_0000);
-    if let Some(port) = proxy_port {
-        cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
-    }
-    cmd.stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("启动豆包失败: {e}"))?;
-    Ok(())
-}
-
 // ── Buddy 双应用（WorkBuddy / CodeBuddy）打开与环境检测 ────────────────────
-
-/// 打开 WorkBuddy AI 国际版客户端（buddy-ai 应用顶栏/环境配置，P1 审查修复）：
-/// 走 workbuddy_ai 独立档案探测（Programs\WorkBuddyAI），不再误开国内 WorkBuddy。
-/// 代理运行中传 proxy_port 以 `--proxy-server` 启动（对齐 Trae/豆包同款注入，
-/// workbuddy.ai 流量必走本地 MITM 代理——模型目录 /v3/config 等官网请求可抓）。
-#[tauri::command(async)]
-pub fn open_workbuddy_ai_app(
-    state: State<AppState>,
-    proxy_port: Option<u16>,
-) -> Result<(), String> {
-    open_buddy_app(
-        &state,
-        "workbuddy_ai",
-        "WorkBuddy AI",
-        proxy_port,
-        "WorkBuddy AI",
-    )
-}
-
-/// 打开 CodeBuddy AI 国际客户端（buddy-ai 应用上下文；探测同 codebuddy 目录）。
-/// 审查修复（M6）：kill_kind 传 "CodeBuddy AI"（映像表仅国际 CodeBuddy.exe），
-/// 原传 "CodeBuddy" 在双客户端并存时会连带关闭国内 "CodeBuddy CN.exe" 实例。
-#[tauri::command(async)]
-pub fn open_codebuddy_ai_app(
-    state: State<AppState>,
-    proxy_port: Option<u16>,
-) -> Result<(), String> {
-    open_buddy_app(
-        &state,
-        "codebuddy_ai",
-        "CodeBuddy AI",
-        proxy_port,
-        "CodeBuddy AI",
-    )
-}
 
 /// 打开 WorkBuddy 桌面版：复用 app_locate workbuddy 档案四级探测取 exe。
 /// 代理运行中传 proxy_port 以 `--proxy-server` 启动（copilot.tencent.com/codebuddy.cn/
@@ -446,10 +336,8 @@ pub fn open_codebuddy_app(state: State<AppState>, proxy_port: Option<u16>) -> Re
     open_buddy_app(&state, "codebuddy", "CodeBuddy", proxy_port, "CodeBuddy")
 }
 
-/// Buddy 双应用打开共用实现。CN 双应用（open_workbuddy_app/open_codebuddy_app）
-/// 传 proxy_port=None 走极简路径；国际双应用代理运行中注入 `--proxy-server`
-/// （对齐 open_doubao_app：直开前清理残留系统代理；注入前三级关闭既有进程——
-/// Electron/Chromium 单实例会忽略新启动参数）。
+/// Buddy 双应用打开共用实现。代理运行中注入 `--proxy-server`
+/// （直开前三级关闭既有进程——Electron/Chromium 单实例会忽略新启动参数）。
 fn open_buddy_app(
     state: &State<AppState>,
     app: &str,
@@ -469,7 +357,7 @@ fn open_buddy_app(
         crate::commands::process::graceful_kill_app(kill_kind)?;
     }
     let mut cmd = Command::new(&exe);
-    // 子进程收口（macOS 审查 #2）：同 open_doubao_app
+    // 子进程收口（macOS 审查 #2）：隐藏控制台窗口
     cmd.creation_flags(0x0800_0000);
     if let Some(port) = proxy_port {
         cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"));
@@ -603,11 +491,8 @@ pub(crate) fn app_locate_inner(state: &State<AppState>, app: &str) -> AppLocate 
         let settings = state.settings();
         let custom = match sk {
             "trae_cn_path" => settings.trae_cn_path,
-            "doubao_path" => settings.doubao_path,
             "workbuddy_path" => settings.workbuddy_path,
             "codebuddy_path" => settings.codebuddy_path,
-            "workbuddy_ai_path" => settings.workbuddy_ai_path,
-            "codebuddy_ai_path" => settings.codebuddy_ai_path,
             _ => None,
         };
         if let Some(p) = custom {
@@ -665,15 +550,7 @@ fn finish_locate(
     source: &str,
     version: Option<String>,
 ) -> AppLocate {
-    let mut version = version.or_else(|| version_of(&exe));
-    // 豆包客户端版本号官方形态带平台后缀（与安装包命名一致，如 2.28.13_win）
-    if profile.settings_key == Some("doubao_path") {
-        if let Some(v) = version.as_mut() {
-            if !v.ends_with("_win") {
-                *v = format!("{v}_win");
-            }
-        }
-    }
+    let version = version.or_else(|| version_of(&exe));
     AppLocate {
         app: profile.display.to_lowercase().replace(' ', "_"),
         exe: Some(exe),

@@ -5,17 +5,17 @@
  * issue #26 全局模型白名单：白名单非空 = 仅放行名单内模型（/v1/models 过滤 + 推理端点准入），
  * 空 = 不限；编辑弹框为三源全量多选，管理端目录（unifiedModels）不过滤白名单。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Globe, ListFilter, Pencil, Save, Search, X } from 'lucide-react';
-import { api } from '../../lib/tauri';
-import { withMinDelay } from '../../lib/delay';
-import { copyText } from '../../lib/clipboard';
-import { getVisiblePoolText, isPoolVisible } from '../../lib/appVisibility';
-import { useAppStore } from '../../store';
-import { Badge, Modal } from '../ui';
-import { buildClientExamples, CLIENT_EXAMPLE_TABS } from './clientExamples';
-import type { ClientExampleKey } from './clientExamples';
-import type { GatewaySettings, LanIfaceIp, UnifiedModel } from '../../types';
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Globe, ListFilter, Pencil, Save, Search, X } from "lucide-react";
+import { api } from "../../lib/tauri";
+import { withMinDelay } from "../../lib/delay";
+import { copyText } from "../../lib/clipboard";
+import { getVisiblePoolText, isPoolVisible } from "../../lib/appVisibility";
+import { useAppStore } from "../../store";
+import { Badge, Modal } from "../ui";
+import { buildClientExamples, CLIENT_EXAMPLE_TABS } from "./clientExamples";
+import type { ClientExampleKey } from "./clientExamples";
+import type { GatewaySettings, LanIfaceIp, UnifiedModel } from "../../types";
 
 /** 与后端 canonical_id 一致：trim + 小写（§3.3 #1） */
 const canonical = (id: string) => id.trim().toLowerCase();
@@ -27,7 +27,13 @@ function PoolBadges({ pools }: { pools: string[] }) {
     <>
       {pools.map((p) => {
         const label =
-          p === 'trae' ? 'Trae' : p === 'buddy' ? 'Buddy' : p === 'buddy-ai' ? 'BuddyAi' : p === 'qoder' ? 'Qoder' : '自定义';
+          p === "trae"
+            ? "Trae"
+            : p === "buddy"
+              ? "Buddy"
+              : p === "qoder"
+                ? "Qoder"
+                : p;
         if (!isPoolVisible(settings, p)) {
           return (
             <Badge
@@ -43,7 +49,15 @@ function PoolBadges({ pools }: { pools: string[] }) {
         return (
           <Badge
             key={p}
-            tone={p === 'trae' ? 'blue' : p === 'buddy' ? 'violet' : p === 'buddy-ai' ? 'cyan' : p === 'qoder' ? 'green' : 'amber'}
+            tone={
+              p === "trae"
+                ? "blue"
+                : p === "buddy"
+                  ? "violet"
+                  : p === "qoder"
+                    ? "green"
+                    : "slate"
+            }
           >
             {label}
           </Badge>
@@ -58,13 +72,13 @@ export default function InterfaceConfig() {
   const settings = useAppStore((s) => s.settings);
   const [gw, setGw] = useState<GatewaySettings | null>(null);
   const [port, setPort] = useState(7864);
-  const [host, setHost] = useState('127.0.0.1');
-  const [model, setModel] = useState('glm-5.3');
+  const [host, setHost] = useState("127.0.0.1");
+  const [model, setModel] = useState("glm-5.3");
   const [models, setModels] = useState<UnifiedModel[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   // F-83：客户端配置示例 Tab（issue #174）与复制成功态（记录 Tab 键，2 秒复位）
-  const [exampleTab, setExampleTab] = useState<ClientExampleKey>('openai');
+  const [exampleTab, setExampleTab] = useState<ClientExampleKey>("openai");
   const [copiedTab, setCopiedTab] = useState<ClientExampleKey | null>(null);
   // D-15：复制成功态复位定时器句柄（重复点击重置、卸载清理，防卸载后 setState 泄漏）
   const copiedTabTimerRef = useRef<number | null>(null);
@@ -72,7 +86,8 @@ export default function InterfaceConfig() {
   // 卸载时清理复位定时器（StrictMode 下卸载重建亦安全）
   useEffect(
     () => () => {
-      if (copiedTabTimerRef.current !== null) window.clearTimeout(copiedTabTimerRef.current);
+      if (copiedTabTimerRef.current !== null)
+        window.clearTimeout(copiedTabTimerRef.current);
     },
     [],
   );
@@ -85,7 +100,7 @@ export default function InterfaceConfig() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Set<string>>(new Set());
   const [draftEnabled, setDraftEnabled] = useState(false);
-  const [wlSearch, setWlSearch] = useState('');
+  const [wlSearch, setWlSearch] = useState("");
 
   useEffect(() => {
     api.apiServer
@@ -93,7 +108,7 @@ export default function InterfaceConfig() {
       .then((s) => {
         setGw(s);
         setPort(s.port);
-        setHost(s.host || '127.0.0.1');
+        setHost(s.host || "127.0.0.1");
         setModel(s.default_model);
       })
       .catch(() => {
@@ -123,7 +138,7 @@ export default function InterfaceConfig() {
   const save = async () => {
     const p = Math.floor(port);
     if (!Number.isFinite(p) || p < 1 || p > 65535) {
-      toast('error', '端口需为 1-65535 的整数');
+      toast("error", "端口需为 1-65535 的整数");
       return;
     }
     setSaving(true);
@@ -139,11 +154,11 @@ export default function InterfaceConfig() {
       );
       setGw(next);
       setPort(next.port);
-      setHost(next.host || '127.0.0.1');
+      setHost(next.host || "127.0.0.1");
       setModel(next.default_model);
-      toast('success', '网关设置已保存；端口改动将在下次启动 API 服务后生效');
+      toast("success", "网关设置已保存；端口改动将在下次启动 API 服务后生效");
     } catch (e) {
-      toast('error', `保存失败：${String(e).slice(0, 120)}`);
+      toast("error", `保存失败：${String(e).slice(0, 120)}`);
     } finally {
       setSaving(false);
     }
@@ -155,10 +170,15 @@ export default function InterfaceConfig() {
     try {
       const next = await withMinDelay(api.apiServer.modelWhitelistSet(list));
       setWhitelist(next);
-      toast('success', next.length ? `白名单已保存（${next.length} 个模型）` : '白名单已关闭（不限模型）');
+      toast(
+        "success",
+        next.length
+          ? `白名单已保存（${next.length} 个模型）`
+          : "白名单已关闭（不限模型）",
+      );
       return true;
     } catch (e) {
-      toast('error', `白名单保存失败：${String(e).slice(0, 120)}`);
+      toast("error", `白名单保存失败：${String(e).slice(0, 120)}`);
       return false;
     } finally {
       setSavingWl(false);
@@ -168,13 +188,13 @@ export default function InterfaceConfig() {
   const openEditing = () => {
     setDraft(new Set(whitelist));
     setDraftEnabled(whitelist.length > 0);
-    setWlSearch('');
+    setWlSearch("");
     setEditing(true);
   };
 
   const saveEditing = async () => {
     if (draftEnabled && draft.size === 0) {
-      toast('error', '启用白名单时至少选择 1 个模型');
+      toast("error", "启用白名单时至少选择 1 个模型");
       return;
     }
     const ok = await saveWhitelist(draftEnabled ? [...draft] : []);
@@ -193,16 +213,20 @@ export default function InterfaceConfig() {
   /** F-83：复制当前客户端 Tab 的配置片段（issue #174，copiedTab 2 秒复位防重复点击误觉） */
   const copyClientExample = async (key: ClientExampleKey) => {
     const p = gw?.port ?? 7864;
-    const m = gw?.default_model ?? 'glm-5.3';
+    const m = gw?.default_model ?? "glm-5.3";
     const example = buildClientExamples(p, m, lanIps)[key];
     if (await copyText(example)) {
       setCopiedTab(key);
-      toast('success', '配置示例已复制到剪贴板');
+      toast("success", "配置示例已复制到剪贴板");
       // 重复点击先清旧定时器再起新的，句柄留存供卸载清理
-      if (copiedTabTimerRef.current !== null) window.clearTimeout(copiedTabTimerRef.current);
-      copiedTabTimerRef.current = window.setTimeout(() => setCopiedTab((cur) => (cur === key ? null : cur)), 2000);
+      if (copiedTabTimerRef.current !== null)
+        window.clearTimeout(copiedTabTimerRef.current);
+      copiedTabTimerRef.current = window.setTimeout(
+        () => setCopiedTab((cur) => (cur === key ? null : cur)),
+        2000,
+      );
     } else {
-      toast('error', '复制失败');
+      toast("error", "复制失败");
     }
   };
 
@@ -221,22 +245,42 @@ export default function InterfaceConfig() {
   const modelOptions =
     visibleModels.some((m) => m.id === model) || !model
       ? visibleModels
-      : [{ id: model, display: model, rate: null, efforts: [], max_mode: false, context_length: null, max_tokens: null, supports_image: null, manual: false, sources: [] }, ...visibleModels];
+      : [
+          {
+            id: model,
+            display: model,
+            rate: null,
+            efforts: [],
+            max_mode: false,
+            context_length: null,
+            max_tokens: null,
+            supports_image: null,
+            manual: false,
+            sources: [],
+          },
+          ...visibleModels,
+        ];
 
   // 说明文案随「应用显示」联动（隐藏池不再出现在目录说明中）
-  const visiblePoolText = useMemo(() => getVisiblePoolText(settings), [settings]);
+  const visiblePoolText = useMemo(
+    () => getVisiblePoolText(settings),
+    [settings],
+  );
 
   // 网关 host 环回判定（按已保存设置）：环回（127.0.0.1/localhost/::1）时局域网接入
   // 仅展示「仅本机可访问」提示；非环回才列出各网卡 IP（审查 G1：原写死 0.0.0.0 与实际不符）
-  const gwHost = gw?.host || '127.0.0.1';
-  const gwLoopback = gwHost === '127.0.0.1' || gwHost === 'localhost' || gwHost === '::1';
+  const gwHost = gw?.host || "127.0.0.1";
+  const gwLoopback =
+    gwHost === "127.0.0.1" || gwHost === "localhost" || gwHost === "::1";
 
   // ---- 白名单派生数据 ----
   const catalogByCanonical = new Map(models.map((m) => [canonical(m.id), m]));
   const wlEnabled = whitelist.length > 0;
   // 已失效判定须以目录加载完成为前提：加载中/失败时 catalogByCanonical 为空，
   // 会把全部条目误标失效（「清除失效」将误清所有勾选）
-  const draftStale = modelsLoaded ? [...draft].filter((c) => !catalogByCanonical.has(c)) : [];
+  const draftStale = modelsLoaded
+    ? [...draft].filter((c) => !catalogByCanonical.has(c))
+    : [];
   const searchLc = wlSearch.trim().toLowerCase();
   const catalogList = models.filter(
     (m) =>
@@ -251,7 +295,9 @@ export default function InterfaceConfig() {
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Globe size={16} className="text-brand-500" />
-          <h3 className="text-sm font-semibold text-slate-800 dark:text-zinc-100">接口配置</h3>
+          <h3 className="text-sm font-semibold text-slate-800 dark:text-zinc-100">
+            接口配置
+          </h3>
         </div>
         {/* 保存配置置于右上角（2026-10-02 评审：原在表单底部，长表单需滚动到底才能保存） */}
         <button
@@ -261,7 +307,7 @@ export default function InterfaceConfig() {
           title="保存端口 / 监听地址 / 默认模型 / 模型白名单"
         >
           <Save size={15} />
-          {saving ? '保存中…' : '保存配置'}
+          {saving ? "保存中…" : "保存配置"}
         </button>
       </div>
 
@@ -277,7 +323,9 @@ export default function InterfaceConfig() {
               value={port}
               onChange={(e) => setPort(parseInt(e.target.value) || 0)}
             />
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">改动将在下次启动 API 服务后生效</p>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
+              改动将在下次启动 API 服务后生效
+            </p>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-zinc-400">
@@ -291,7 +339,8 @@ export default function InterfaceConfig() {
               placeholder="127.0.0.1"
             />
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-              默认仅本机 127.0.0.1 可访问；如需局域网设备访问可设为 0.0.0.0，此时必须启用 API Key
+              默认仅本机 127.0.0.1 可访问；如需局域网设备访问可设为
+              0.0.0.0，此时必须启用 API Key
             </p>
           </div>
           <div>
@@ -306,18 +355,20 @@ export default function InterfaceConfig() {
               {modelOptions.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.display || m.id}
-                  {m.rate != null ? `（${m.rate.toFixed(2)}x）` : ''}
+                  {m.rate != null ? `（${m.rate.toFixed(2)}x）` : ""}
                 </option>
               ))}
             </select>
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-              统一目录（{visiblePoolText || '无可见应用'}聚合）；用于 CC Switch 注册与未指定 model 的请求
+              统一目录（{visiblePoolText || "无可见应用"}聚合）；用于 CC Switch
+              注册与未指定 model 的请求
             </p>
-            {modelsLoaded && gw?.default_model &&
-              // 复审修复：仅「目录中存在但仅由隐藏池服务」才提示；目录中不存在的
-              // 存量默认模型走上方占位选项兜底，不误报为隐藏池专属
-              models.some((m) => m.id === gw.default_model) &&
-              !visibleModels.some((m) => m.id === gw.default_model) ? (
+            {modelsLoaded &&
+            gw?.default_model &&
+            // 复审修复：仅「目录中存在但仅由隐藏池服务」才提示；目录中不存在的
+            // 存量默认模型走上方占位选项兜底，不误报为隐藏池专属
+            models.some((m) => m.id === gw.default_model) &&
+            !visibleModels.some((m) => m.id === gw.default_model) ? (
               <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
                 当前默认模型仅由已隐藏应用的资源池服务，仍按原配置生效；如需更换请在上方重新选择。
               </p>
@@ -329,8 +380,13 @@ export default function InterfaceConfig() {
         <div className="rounded-lg border border-slate-200 p-3 dark:border-zinc-700/60">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ListFilter size={14} className={wlEnabled ? 'text-amber-500' : 'text-slate-400'} />
-              <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">模型白名单</span>
+              <ListFilter
+                size={14}
+                className={wlEnabled ? "text-amber-500" : "text-slate-400"}
+              />
+              <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">
+                模型白名单
+              </span>
               {wlEnabled ? (
                 <Badge tone="amber">已启用 · {whitelist.length} 个</Badge>
               ) : (
@@ -358,7 +414,9 @@ export default function InterfaceConfig() {
                   <button
                     className="opacity-60 hover:opacity-100"
                     disabled={savingWl}
-                    onClick={() => void saveWhitelist(whitelist.filter((w) => w !== c))}
+                    onClick={() =>
+                      void saveWhitelist(whitelist.filter((w) => w !== c))
+                    }
                     aria-label={`移除 ${c}`}
                   >
                     <X size={11} />
@@ -368,7 +426,8 @@ export default function InterfaceConfig() {
             </div>
           ) : (
             <p className="mt-1.5 text-xs text-slate-400">
-              未启用：目录内全部模型均可访问。启用后 /v1/models 与推理端点仅放行名单内模型（自定义模型同受管辖）。
+              未启用：目录内全部模型均可访问。启用后 /v1/models
+              与推理端点仅放行名单内模型。
             </p>
           )}
         </div>
@@ -380,18 +439,23 @@ export default function InterfaceConfig() {
           <div className="space-y-1.5">
             <div>
               <span className="text-slate-400">接口地址：</span>
-              <code className="break-all text-[11px]">http://127.0.0.1:{gw?.port ?? 7864}/v1</code>
+              <code className="break-all text-[11px]">
+                http://127.0.0.1:{gw?.port ?? 7864}/v1
+              </code>
             </div>
             <div>
               <span className="text-slate-400">局域网接入：</span>
               {gwLoopback ? (
                 <code className="text-[11px]">
-                  当前仅本机可访问（监听 {gwHost}）；如需局域网访问请修改上方监听地址为 0.0.0.0 并启用 API Key
+                  当前仅本机可访问（监听 {gwHost}
+                  ）；如需局域网访问请修改上方监听地址为 0.0.0.0 并启用 API Key
                 </code>
               ) : (
                 <>
                   <code className="block text-[11px]">
-                    当前监听 {gwHost}，局域网内设备可通过下列地址访问；出于安全要求已强制启用 API Key 鉴权
+                    当前监听 {gwHost}
+                    ，局域网内设备可通过下列地址访问；出于安全要求已强制启用 API
+                    Key 鉴权
                   </code>
                   {lanIps.length ? (
                     lanIps.map((e) => (
@@ -404,24 +468,29 @@ export default function InterfaceConfig() {
                       </code>
                     ))
                   ) : (
-                    <code className="text-[11px]">未检测到局域网地址（已排除回环/虚拟网卡）</code>
+                    <code className="text-[11px]">
+                      未检测到局域网地址（已排除回环/虚拟网卡）
+                    </code>
                   )}
                 </>
               )}
             </div>
             <div>
               <span className="text-slate-400">API Key：</span>
-              <code className="text-[11px]">在「API Keys 管理」中创建并复制（网关共享）</code>
+              <code className="text-[11px]">
+                在「API Keys 管理」中创建并复制（网关共享）
+              </code>
             </div>
             <div>
               <span className="text-slate-400">默认模型：</span>
-              <code className="text-[11px]">{gw?.default_model ?? '—'}</code>
+              <code className="text-[11px]">{gw?.default_model ?? "—"}</code>
             </div>
             <div className="pt-1">
               <span className="text-slate-400">其他端点：</span>
             </div>
             <code className="block break-all text-[11px]">
-              POST http://127.0.0.1:{gw?.port ?? 7864}/v1/messages（Anthropic 兼容，x-api-key 鉴权）
+              POST http://127.0.0.1:{gw?.port ?? 7864}/v1/messages（Anthropic
+              兼容，x-api-key 鉴权）
             </code>
             <code className="block break-all text-[11px]">
               GET http://127.0.0.1:{gw?.port ?? 7864}/v1/models（统一模型目录）
@@ -432,13 +501,16 @@ export default function InterfaceConfig() {
             <div className="border-t border-slate-200 pt-1.5 dark:border-zinc-700/60">
               <span className="text-slate-400">模型档位：</span>
               <code className="text-[11px]">
-                reasoning_effort（OpenAI）/ thinking（Anthropic），统一六档 minimal/low/medium/high/xhigh/max，按池自动映射；Trae 未实证模型显式请求时填充默认映射
+                reasoning_effort（OpenAI）/ thinking（Anthropic），统一六档
+                minimal/low/medium/high/xhigh/max，按池自动映射；Trae
+                未实证模型显式请求时填充默认映射
               </code>
             </div>
             <div>
               <span className="text-slate-400">Max Mode：</span>
               <code className="text-[11px]">
-                支持模型（Max 列 ✓）ID 加 -max 后缀启用 1M 上下文，如 glm-5.3-max；qwen3.8-max 需写 qwen3.8-max-max
+                支持模型（Max 列 ✓）ID 加 -max 后缀启用 1M 上下文，如
+                glm-5.3-max；qwen3.8-max 需写 qwen3.8-max-max
               </code>
             </div>
           </div>
@@ -451,8 +523,8 @@ export default function InterfaceConfig() {
                   key={t.key}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     exampleTab === t.key
-                      ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                      : "text-slate-500 hover:text-slate-700 dark:text-zinc-400 dark:hover:text-zinc-200"
                   }`}
                   onClick={() => setExampleTab(t.key)}
                 >
@@ -462,17 +534,24 @@ export default function InterfaceConfig() {
               <button
                 className="btn-ghost ml-auto flex items-center gap-1 !p-1 text-xs"
                 onClick={() => void copyClientExample(exampleTab)}
-                title={`复制 ${CLIENT_EXAMPLE_TABS.find((t) => t.key === exampleTab)?.label ?? ''} 配置片段`}
+                title={`复制 ${CLIENT_EXAMPLE_TABS.find((t) => t.key === exampleTab)?.label ?? ""} 配置片段`}
               >
                 <Copy size={12} />
-                {copiedTab === exampleTab ? '已复制' : '复制'}
+                {copiedTab === exampleTab ? "已复制" : "复制"}
               </button>
             </div>
             <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-slate-200 bg-white p-2.5 font-mono text-[11px] leading-relaxed text-slate-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-              {buildClientExamples(gw?.port ?? 7864, gw?.default_model ?? 'glm-5.3', lanIps)[exampleTab]}
+              {
+                buildClientExamples(
+                  gw?.port ?? 7864,
+                  gw?.default_model ?? "glm-5.3",
+                  lanIps,
+                )[exampleTab]
+              }
             </pre>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              片段中的 &lt;API Key&gt; 请替换为「API Keys 管理」中创建的完整 Key（ck_ 前缀）；模型 ID 可换成统一目录内任一模型。
+              片段中的 &lt;API Key&gt; 请替换为「API Keys 管理」中创建的完整
+              Key（ck_ 前缀）；模型 ID 可换成统一目录内任一模型。
             </p>
           </div>
         </div>
@@ -494,12 +573,19 @@ export default function InterfaceConfig() {
               checked={draftEnabled}
               onChange={(e) => setDraftEnabled(e.target.checked)}
             />
-            <span className="text-xs font-medium text-slate-700 dark:text-zinc-200">启用白名单</span>
-            <span className="text-xs text-slate-400">关闭 = 目录内全部模型均可访问</span>
+            <span className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+              启用白名单
+            </span>
+            <span className="text-xs text-slate-400">
+              关闭 = 目录内全部模型均可访问
+            </span>
           </label>
 
           <div className="relative">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search
+              size={13}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+            />
             <input
               className="input !py-1.5 pl-7 text-xs"
               placeholder="搜索模型 ID / 名称 / 供应商"
@@ -511,7 +597,9 @@ export default function InterfaceConfig() {
 
           <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-zinc-700/60">
             {catalogList.length === 0 && (
-              <p className="p-3 text-xs text-slate-400">目录为空或无匹配项；可先在目录页同步官网模型。</p>
+              <p className="p-3 text-xs text-slate-400">
+                目录为空或无匹配项；可先在目录页同步官网模型。
+              </p>
             )}
             {catalogList.map((m) => {
               const c = canonical(m.id);
@@ -520,8 +608,8 @@ export default function InterfaceConfig() {
                 <label
                   key={m.id}
                   className={`flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs last:border-b-0 dark:border-zinc-800 ${
-                    checked ? 'bg-amber-50/60 dark:bg-amber-500/5' : ''
-                  } ${!draftEnabled ? 'cursor-not-allowed opacity-50' : ''}`}
+                    checked ? "bg-amber-50/60 dark:bg-amber-500/5" : ""
+                  } ${!draftEnabled ? "cursor-not-allowed opacity-50" : ""}`}
                 >
                   <input
                     type="checkbox"
@@ -533,12 +621,16 @@ export default function InterfaceConfig() {
                   <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-zinc-200">
                     {m.display || m.id}
                     {m.display !== m.id && (
-                      <span className="ml-1.5 font-normal text-slate-400">{m.id}</span>
+                      <span className="ml-1.5 font-normal text-slate-400">
+                        {m.id}
+                      </span>
                     )}
                   </span>
                   <PoolBadges pools={m.sources.map((s) => s.pool)} />
                   {m.rate != null && (
-                    <span className="tabular-nums text-slate-400">{m.rate.toFixed(2)}x</span>
+                    <span className="tabular-nums text-slate-400">
+                      {m.rate.toFixed(2)}x
+                    </span>
                   )}
                 </label>
               );
@@ -553,7 +645,14 @@ export default function InterfaceConfig() {
                 </span>
                 <button
                   className="btn-ghost !p-1 text-xs text-rose-500"
-                  onClick={() => setDraft((prev) => new Set([...prev].filter((c) => catalogByCanonical.has(c))))}
+                  onClick={() =>
+                    setDraft(
+                      (prev) =>
+                        new Set(
+                          [...prev].filter((c) => catalogByCanonical.has(c)),
+                        ),
+                    )
+                  }
                 >
                   清除失效
                 </button>
@@ -565,7 +664,11 @@ export default function InterfaceConfig() {
                     className="flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
                   >
                     {c}
-                    <button className="opacity-60 hover:opacity-100" onClick={() => toggleDraft(c)} aria-label={`移除 ${c}`}>
+                    <button
+                      className="opacity-60 hover:opacity-100"
+                      onClick={() => toggleDraft(c)}
+                      aria-label={`移除 ${c}`}
+                    >
                       <X size={11} />
                     </button>
                   </span>
@@ -576,10 +679,14 @@ export default function InterfaceConfig() {
 
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">
-              {draftEnabled ? `已选 ${draft.size} 个模型` : '白名单未启用'}
+              {draftEnabled ? `已选 ${draft.size} 个模型` : "白名单未启用"}
             </span>
             <div className="flex gap-2">
-              <button className="btn-ghost text-xs" onClick={() => setEditing(false)} disabled={savingWl}>
+              <button
+                className="btn-ghost text-xs"
+                onClick={() => setEditing(false)}
+                disabled={savingWl}
+              >
                 取消
               </button>
               <button
@@ -588,7 +695,7 @@ export default function InterfaceConfig() {
                 disabled={savingWl}
               >
                 <Save size={13} />
-                {savingWl ? '保存中…' : '保存'}
+                {savingWl ? "保存中…" : "保存"}
               </button>
             </div>
           </div>

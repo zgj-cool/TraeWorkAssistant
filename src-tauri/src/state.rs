@@ -150,12 +150,6 @@ pub struct AppState {
     /// （命令线程/后台刷新线程/调度器三方并发）持锁执行，防旧副本整文档覆盖
     /// 丢账号（lost-update）；长窗口网络调用（回填/续期）在锁外完成后短临界区写回
     pub wb_pool_lock: Arc<Mutex<()>>,
-    /// Buddy 国际版（buddy-ai）账号池读-改-写互斥：与 wb_pool_lock 同语义、
-    /// 独立实例（§3.4 隔离清单——失败域与锁域均不与国内池交织）
-    pub buddy_ai_pool_lock: Arc<Mutex<()>>,
-    /// Doubao 账号池读-改-写互斥：同 wb_pool_lock，罩住命令/巡检任务/保活线程
-    /// 与 vault 启动迁移的全部写点
-    pub doubao_pool_lock: Arc<Mutex<()>>,
     /// 组织定义（groups / tags 行文档表）读-改-写互斥：shared_groups 的
     /// create/update/delete、tags 的 create/update/delete、qoder 导入的 defs
     /// 合并、account_tags_set 的校验+写入全部持锁执行，杜绝并发「load→save」
@@ -201,8 +195,6 @@ impl AppState {
             jwt_refresh_lock: Arc::new(Mutex::new(())),
             qoder_pool_lock: Arc::new(Mutex::new(())),
             wb_pool_lock: Arc::new(Mutex::new(())),
-            buddy_ai_pool_lock: Arc::new(Mutex::new(())),
-            doubao_pool_lock: Arc::new(Mutex::new(())),
             group_defs_lock: Arc::new(Mutex::new(())),
         })
     }
@@ -273,46 +265,6 @@ impl AppState {
         {
             s.proxy_domains = crate::models::default_proxy_domains();
         }
-        // 豆包端点已实测固化，回填默认值；旧默认（doubao.com 首页）也迁移到新默认（用户未自定义才替换）
-        if s.doubao_renew_url
-            .clone()
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-            || s.doubao_renew_url.clone().unwrap_or_default()
-                == crate::models::legacy_doubao_renew_url()
-        {
-            s.doubao_renew_url = Some(crate::models::default_doubao_renew_url());
-        }
-        if s.doubao_quota_url
-            .clone()
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-        {
-            s.doubao_quota_url = Some(crate::models::default_doubao_quota_url());
-        }
-        // 豆包调度开关（issue #147，默认开）：kv 完全缺失走 Settings::default()
-        //（派生 Default bool=false）会漏开——kv 无 app_settings 键即「从未配置」，
-        // 回填默认开；kv 存在时新增字段由 serde default_true 兜底，
-        // 用户显式关闭后不会被此处重新打开。外层布尔守卫：默认开的常规路径
-        // 不追加第二次 kv 查询（settings() 为高频调用）。
-        // 「从未配置」判定含损坏 kv（审查 Low）：值存在但解析失败时 kv_get 已
-        // 回退默认（豆包双开关落 false），仅按键存在性放行会把损坏行误当
-        // 「已配置」漏回填——值不可解析同样视为从未配置
-        if !s.doubao_keepalive_enabled || !s.doubao_quota_enabled || !s.doubao_probe_auto_keepalive
-        {
-            let never_configured = match crate::store::db(&self.data_dir).kv_get_raw("app_settings")
-            {
-                None => true,
-                Some(raw) => serde_json::from_str::<serde_json::Value>(&raw).is_err(),
-            };
-            if never_configured {
-                s.doubao_keepalive_enabled = true;
-                s.doubao_quota_enabled = true;
-                s.doubao_probe_auto_keepalive = true;
-            }
-        }
         // Trae JWT 续期调度（issue #27）：kv 完全缺失走 Settings::default()（bool=false/
         // String=""）会漏开——时刻为空视为从未配置，统一回填默认开 + 09:00；
         // 用户显式关闭后 hhmm 保持非空，不会被此处重新打开
@@ -328,10 +280,6 @@ impl AppState {
         // WorkBuddy 每日签到时刻零值回填（默认 09:10；开关 auto_checkin 在 workbuddy_settings 不动）
         if s.wb_checkin_hhmm.trim().is_empty() {
             s.wb_checkin_hhmm = "09:10".into();
-        }
-        // buddy-ai 打卡时刻零值回填（Settings::default 路径 String=""）
-        if s.buddy_ai_checkin_hhmm.trim().is_empty() {
-            s.buddy_ai_checkin_hhmm = "09:20".into();
         }
         // Trae 每日签到时刻零值回填（默认 09:00；签到恒开无独立开关）
         if s.trae_checkin_hhmm.trim().is_empty() {
@@ -351,16 +299,6 @@ impl AppState {
         if s.qoder_credits_sync_mode.trim().is_empty() {
             s.qoder_credits_sync_mode = if s.qoder_credits_sync_enabled {
                 "every_hours"
-            } else {
-                "off"
-            }
-            .into();
-        }
-        // buddy-ai 积分同步模式零值归一：空视为旧数据（只有 enabled 布尔），
-        // 按旧开关派生保持语义：true→daily（原每日定时口径）、false→off
-        if s.buddy_ai_credits_sync_mode.trim().is_empty() {
-            s.buddy_ai_credits_sync_mode = if s.buddy_ai_credits_sync_enabled {
-                "daily"
             } else {
                 "off"
             }
@@ -386,15 +324,10 @@ impl AppState {
         if s.trae_credits_sync_mode.trim().is_empty() {
             s.trae_credits_sync_mode = "every_hours".into();
         }
-        if s.doubao_sync_mode.trim().is_empty() {
-            s.doubao_sync_mode = "every_hours".into();
-        }
         for field in [
             &mut s.wb_credits_sync_hours,
             &mut s.trae_credits_sync_hours,
             &mut s.qoder_credits_sync_hours,
-            &mut s.buddy_ai_credits_sync_hours,
-            &mut s.doubao_sync_hours,
         ] {
             let v = field
                 .trim()
@@ -403,38 +336,24 @@ impl AppState {
                 .unwrap_or(2);
             *field = v.to_string();
         }
-        // buddy-ai 积分同步 every_days 间隔天数：非法回退 1，越界 clamp 到 1..=30
-        {
-            let v = s
-                .buddy_ai_credits_sync_days
-                .trim()
-                .parse::<i64>()
-                .map(|d| d.clamp(1, 30))
-                .unwrap_or(1);
-            s.buddy_ai_credits_sync_days = v.to_string();
-        }
         // 积分到期提醒窗口归一（可选 3 / 5 / 7，默认 7）：旧配置缺字段时 serde 已回退
         // 默认值，脏值（0/负数/其它天数）统一收敛，避免各处提示窗口分叉
         s.credits_expiry_days = crate::models::normalize_credits_expiry_days(s.credits_expiry_days);
         // 侧边栏应用显示：固定应用零值回填（kv 全缺失走 Settings::default() 时 String=""）
-        if s.pinned_app.trim().is_empty() || s.pinned_app == "buddy-ai" {
-            // buddy-ai（国际版）默认隐藏、不参与固定应用（GeneralSettingsPanel 同口径）；
+        if s.pinned_app.trim().is_empty() {
             // 脏值防御性回落 trae
             s.pinned_app = "trae".into();
         }
         // 隐藏列表归一：丢弃非法 key、去重排序；固定应用强制可见（双保险，前端同样约束）
         {
             let pinned = s.pinned_app.clone();
-            s.hidden_apps.retain(|k| {
-                matches!(k.as_str(), "trae" | "buddy" | "qoder" | "doubao") && k != &pinned
-            });
+            s.hidden_apps
+                .retain(|k| matches!(k.as_str(), "trae" | "buddy" | "qoder") && k != &pinned);
             s.hidden_apps.sort_unstable();
             s.hidden_apps.dedup();
         }
         // 自定义图标归一：丢弃非法 key 与空图标名（等于未配置）；非法图标名不在此校验，
         // 前端 resolveAppIcon 未命中即回退默认图标（候选表只有前端持有，避免后端重复维护）
-        // buddy-ai（BuddyAI 国际版）：图标自定义放行（应用显示面板行首入口），hidden_apps 不放行——
-        // 其可见性走独立 opt-in 开关 buddy_ai_visible，不进隐藏列表
         s.app_icons
             .retain(|k, v| crate::models::is_valid_app_key(k) && !v.trim().is_empty());
         // 应用显示顺序归一：仅保留合法 key + 保序去重（HashSet 全量去重——
@@ -500,8 +419,6 @@ mod tests {
             jwt_refresh_lock: Arc::new(Mutex::new(())),
             qoder_pool_lock: Arc::new(Mutex::new(())),
             wb_pool_lock: Arc::new(Mutex::new(())),
-            buddy_ai_pool_lock: Arc::new(Mutex::new(())),
-            doubao_pool_lock: Arc::new(Mutex::new(())),
             group_defs_lock: Arc::new(Mutex::new(())),
         }
     }

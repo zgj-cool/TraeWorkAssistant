@@ -175,6 +175,92 @@ fn sync_tray_proxy_text(app: &tauri::AppHandle, running: bool) {
 
 // ---------------- 启动 / 停止 核心逻辑（页面命令 / 托盘菜单共用） ----------------
 
+/// 注入到 IDE 类客户端 settings.json 的三个键（回滚粒度与此一致）
+const IDE_PROXY_KEYS: [&str; 3] = ["http.proxy", "http.proxySupport", "http.systemCertificates"];
+
+/// 注入回滚记录：product → 注入前原值（缺失/null = 原本不存在，回滚时删键）。
+/// 标记文件是回滚的唯一依据——用户后来改过的值一律不动，避免误删用户自己的抓包配置。
+fn ide_proxy_marker_path(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("ide_proxy_injected.json")
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+struct IdeProxyRollback {
+    /// 我们写入的代理地址（端口变过也能识别旧记录）
+    #[serde(default)]
+    proxy: String,
+    #[serde(default)]
+    prev: std::collections::BTreeMap<String, Option<serde_json::Value>>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct IdeProxyMarker {
+    #[serde(default)]
+    products: std::collections::BTreeMap<String, IdeProxyRollback>,
+}
+
+fn read_ide_proxy_marker(data_dir: &std::path::Path) -> IdeProxyMarker {
+    std::fs::read_to_string(ide_proxy_marker_path(data_dir))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn write_ide_proxy_marker(data_dir: &std::path::Path, marker: &IdeProxyMarker) {
+    if marker.products.is_empty() {
+        let _ = std::fs::remove_file(ide_proxy_marker_path(data_dir));
+        return;
+    }
+    match serde_json::to_string_pretty(marker) {
+        Ok(raw) => {
+            if let Err(e) = std::fs::write(ide_proxy_marker_path(data_dir), raw) {
+                fs_utils::app_log(data_dir, &format!("IDE 代理注入记录写入失败: {e}"));
+            }
+        }
+        Err(e) => fs_utils::app_log(data_dir, &format!("IDE 代理注入记录序列化失败: {e}")),
+    }
+}
+
+fn ide_settings_path(appdata: &std::path::Path, product: &str) -> PathBuf {
+    appdata.join(product).join("User").join("settings.json")
+}
+
+/// 本软件最近一次使用的代理端口（do_start 写盘）
+fn last_proxy_port(data_dir: &std::path::Path) -> Option<u16> {
+    std::fs::read_to_string(data_dir.join("last_proxy_port.txt"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+}
+
+/// 从 `http://127.0.0.1:<port>` / `http://localhost:<port>` 形态取端口
+fn local_proxy_port(url: &str) -> Option<u16> {
+    let rest = url.trim().strip_prefix("http://")?;
+    let rest = rest.trim_end_matches('/');
+    let (host, port) = rest.rsplit_once(':')?;
+    if !host.eq_ignore_ascii_case("127.0.0.1") && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    port.parse::<u16>().ok()
+}
+
+/// 判断 settings.json 里的 http.proxy 是否为本软件注入（而非用户自己的抓包工具）：
+/// 端口命中「最近使用的代理端口」或命中回滚记录里的地址才算，绝不按 127.0.0.1 泛匹配
+fn is_our_injected_url(
+    url: &str,
+    data_dir: &std::path::Path,
+    rollback: Option<&IdeProxyRollback>,
+) -> bool {
+    let Some(port) = local_proxy_port(url) else {
+        return false;
+    };
+    if last_proxy_port(data_dir) == Some(port) {
+        return true;
+    }
+    rollback
+        .map(|r| local_proxy_port(&r.proxy) == Some(port))
+        .unwrap_or(false)
+}
+
 /// 把代理地址注入 IDE 类客户端的 `http.proxy` 设置（只增补键，绝不覆盖用户已有配置）。
 ///
 /// 背景（2026-11-30 定位）：Qoder / Trae 这类 Code OSS 客户端里，**聊天请求不走系统
@@ -187,15 +273,27 @@ fn sync_tray_proxy_text(app: &tauri::AppHandle, running: bool) {
 /// 故启动代理时直接把地址写进两处客户端的 User/settings.json：该键优先级最高，
 /// 且 `http.proxySupport=override` 让所有扩展宿主请求也走代理。
 ///
-/// 已存在 `http.proxy` 时**不覆盖**（用户可能指向自己的抓包工具，尊重其选择）。
+/// **写入即登记回滚快照**（首次注入时的原值），代理停止/崩溃/应用退出时由
+/// [`remove_ide_proxy_settings`] 精确回滚——否则代理一关，客户端仍死连本地端口，
+/// 会话与登录全部不可用（2026-11-30 实测缺陷）。
+///
+/// 已存在**用户自己的** `http.proxy` 时跳过；已存在的是本软件上次注入的本地地址时
+/// 视为自注入残留，按新端口更新（顺带修复旧版无快照的脏值）。
 fn inject_ide_proxy_settings(port: u16, data_dir: &std::path::Path) {
     let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else {
         return;
     };
+    inject_ide_proxy_settings_at(&appdata, port, data_dir);
+}
+
+/// 注入实现（APPDATA 可注入，便于单测不篡改进程环境变量）
+fn inject_ide_proxy_settings_at(appdata: &std::path::Path, port: u16, data_dir: &std::path::Path) {
     let proxy_url = format!("http://127.0.0.1:{port}");
+    let mut marker = read_ide_proxy_marker(data_dir);
+    let mut changed = false;
     // Qoder 与 Trae 的 userData 目录并列放在 %APPDATA% 下
     for product in ["QoderCN", "Trae CN"] {
-        let path = appdata.join(product).join("User").join("settings.json");
+        let path = ide_settings_path(appdata, product);
         if !path.is_file() {
             continue; // 该客户端未安装
         }
@@ -220,14 +318,32 @@ fn inject_ide_proxy_settings(port: u16, data_dir: &std::path::Path) {
         let Some(obj) = value.as_object_mut() else {
             continue;
         };
-        if obj
-            .get("http.proxy")
-            .and_then(|v| v.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false)
-        {
-            continue; // 用户已显式配置，不覆盖
+        let rollback = marker.products.get(product).cloned();
+        if let Some(existing) = obj.get("http.proxy").and_then(|v| v.as_str()) {
+            let existing = existing.trim();
+            if !existing.is_empty() && !is_our_injected_url(existing, data_dir, rollback.as_ref()) {
+                continue; // 用户已显式配置（可能是自己的抓包工具），不覆盖
+            }
         }
+        // 原值快照只在首次注入时采集；重复启动/改端口沿用首次快照
+        let prev = match rollback {
+            Some(r) => r.prev,
+            None => IDE_PROXY_KEYS
+                .iter()
+                .map(|k| {
+                    let mut v = obj.get(*k).cloned();
+                    // 旧版无快照的脏值（http.proxy 已指向本软件端口）不能当作用户原值
+                    if *k == "http.proxy" {
+                        if let Some(serde_json::Value::String(s)) = &v {
+                            if is_our_injected_url(s, data_dir, None) {
+                                v = None;
+                            }
+                        }
+                    }
+                    ((*k).to_string(), v)
+                })
+                .collect(),
+        };
         obj.insert("http.proxy".into(), serde_json::json!(proxy_url));
         obj.insert("http.proxySupport".into(), serde_json::json!("override"));
         obj.insert("http.systemCertificates".into(), serde_json::json!(true));
@@ -238,14 +354,22 @@ fn inject_ide_proxy_settings(port: u16, data_dir: &std::path::Path) {
                         data_dir,
                         &format!("注入 {product} 代理设置失败（写入）: {e}"),
                     );
-                } else {
-                    fs_utils::app_log(
-                        data_dir,
-                        &format!(
-                            "{product} 已注入 http.proxy={proxy_url}（该客户端聊天请求只认此项，不读系统代理）；重启该客户端后生效"
-                        ),
-                    );
+                    continue;
                 }
+                fs_utils::app_log(
+                    data_dir,
+                    &format!(
+                        "{product} 已注入 http.proxy={proxy_url}（该客户端聊天请求只认此项，不读系统代理）；重启该客户端后生效"
+                    ),
+                );
+                marker.products.insert(
+                    product.to_string(),
+                    IdeProxyRollback {
+                        proxy: proxy_url.clone(),
+                        prev,
+                    },
+                );
+                changed = true;
             }
             Err(e) => fs_utils::app_log(
                 data_dir,
@@ -253,6 +377,122 @@ fn inject_ide_proxy_settings(port: u16, data_dir: &std::path::Path) {
             ),
         }
     }
+    if changed {
+        write_ide_proxy_marker(data_dir, &marker);
+    }
+}
+
+/// 回滚注入到 IDE settings.json 的代理键（proxy_stop / 看门狗崩溃 / 应用退出 / 启动残留
+/// 四条路径共用）。只在「当前 http.proxy 仍等于本软件注入值」时回滚，用户后来改过的键
+/// 一律不动；无标记文件的旧版注入按 last_proxy_port 识别（同端口才删）。
+pub(crate) fn remove_ide_proxy_settings(data_dir: &std::path::Path) {
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+        return;
+    };
+    remove_ide_proxy_settings_at(&appdata, data_dir);
+}
+
+/// 回滚实现（APPDATA 可注入，便于单测）
+fn remove_ide_proxy_settings_at(appdata: &std::path::Path, data_dir: &std::path::Path) {
+    let mut marker = read_ide_proxy_marker(data_dir);
+    let mut changed = false;
+    let products: Vec<String> = {
+        let mut set: std::collections::BTreeSet<String> = ["QoderCN", "Trae CN"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        set.extend(marker.products.keys().cloned());
+        set.into_iter().collect()
+    };
+    for product in products {
+        let rollback = marker.products.get(&product).cloned();
+        let path = ide_settings_path(appdata, &product);
+        if !path.is_file() {
+            if rollback.is_some() {
+                marker.products.remove(&product);
+                changed = true;
+            }
+            continue;
+        }
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                fs_utils::app_log(
+                    data_dir,
+                    &format!("回滚 {product} 代理设置失败（读取）: {e}"),
+                );
+                continue;
+            }
+        };
+        let Some(mut value) = parse_jsonc(&raw) else {
+            fs_utils::app_log(
+                data_dir,
+                &format!("回滚 {product} 代理设置跳过：settings.json 含无法解析的内容"),
+            );
+            continue;
+        };
+        let Some(obj) = value.as_object_mut() else {
+            continue;
+        };
+        let current = obj
+            .get("http.proxy")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if current.is_empty() || !is_our_injected_url(&current, data_dir, rollback.as_ref()) {
+            // 用户已改成别的代理（或未注入过）：文件不动，仅丢弃过期的回滚记录
+            if rollback.is_some() {
+                marker.products.remove(&product);
+                changed = true;
+            }
+            continue;
+        }
+        for key in IDE_PROXY_KEYS {
+            match rollback.as_ref().and_then(|r| r.prev.get(key)) {
+                Some(Some(prev)) => {
+                    obj.insert(key.to_string(), prev.clone());
+                }
+                _ => {
+                    obj.remove(key);
+                }
+            }
+        }
+        match serde_json::to_vec_pretty(&value) {
+            Ok(bytes) => {
+                match std::fs::write(&path, bytes) {
+                    Ok(()) => {
+                        fs_utils::app_log(
+                        data_dir,
+                        &format!("{product} 已回滚注入的代理设置（http.proxy={current} → 移除/还原）"),
+                    );
+                        marker.products.remove(&product);
+                        changed = true;
+                    }
+                    Err(e) => fs_utils::app_log(
+                        data_dir,
+                        &format!("回滚 {product} 代理设置失败（写入）: {e}"),
+                    ),
+                }
+            }
+            Err(e) => fs_utils::app_log(
+                data_dir,
+                &format!("回滚 {product} 代理设置失败（序列化）: {e}"),
+            ),
+        }
+    }
+    if changed {
+        write_ide_proxy_marker(data_dir, &marker);
+    }
+}
+
+/// 应用启动 / 直开客户端前的兜底清理：本地代理未运行时，settings.json 里本软件的注入
+/// 就是死端口，会让 Qoder/Trae 会话与登录全部失败（缺陷回归入口）。
+pub(crate) fn cleanup_stale_ide_proxy(data_dir: &std::path::Path) {
+    if proxy_is_running() {
+        return;
+    }
+    remove_ide_proxy_settings(data_dir);
 }
 
 /// 宽松解析 JSONC（去行注释与块注释，字符串内的 `//` 不误伤）
@@ -612,6 +852,9 @@ fn spawn_watchdog(app: AppHandle, data_dir: PathBuf, gen: u64, mut exit_rx: watc
                 );
             }
         }
+        // 崩溃路径同样要回滚 IDE settings.json 的代理注入：进程已死但 Qoder/Trae 仍会
+        // 死连本地端口（不清理则客户端会话全断，且用户无从感知原因）
+        remove_ide_proxy_settings(&data_dir);
         // 关键通知（前端弹「代理异常退出」）：emit 失败落日志（issue #44 遗留项）
         crate::events::emit_logged(
             &app,
@@ -672,8 +915,15 @@ pub fn proxy_stop(app: AppHandle, state: State<AppState>) -> Result<ProxyStatus,
                 &format!("还原系统代理失败(可手动在设置中关闭): {e}"),
             );
         }
+        // 回滚启动时对 Qoder/Trae settings.json 的代理注入：本地代理已停，注入值
+        // （http://127.0.0.1:<port>）变成死端口，会让这两个客户端的会话/登录全断
+        remove_ide_proxy_settings(&state.data_dir);
     } else {
         let _ = app.emit("proxy-log", "代理未在运行，系统代理无需还原");
+        // 句柄已无（崩溃后回收/进程重启等）：残留注入同样是死端口，顺手清理。
+        // 注意此处仍持有 proxy_handle_lock，只能用不取锁的 remove_*（cleanup_stale_ide_proxy
+        // 内部会查 proxy_is_running，重入同一 Mutex 会死锁）
+        remove_ide_proxy_settings(&state.data_dir);
     }
     sync_tray_proxy_text(&app, false);
     Ok(ProxyStatus {
@@ -710,8 +960,10 @@ pub(crate) fn stop_proxy_blocking(
                 &format!("还原系统代理失败(可手动在设置中关闭): {e}"),
             );
         }
-    } else if let Some(app) = app {
-        let _ = app.emit("proxy-log", "代理未在运行，系统代理无需还原");
+        remove_ide_proxy_settings(&state.data_dir);
+    } else {
+        // 同 proxy_stop：此处持有 proxy_handle_lock，不可调 cleanup_stale_ide_proxy
+        remove_ide_proxy_settings(&state.data_dir);
     }
     if let Some(app) = app {
         sync_tray_proxy_text(app, false);
@@ -820,6 +1072,8 @@ pub(crate) fn restore_system_proxy_on_exit(proxy_was_running: bool) -> Result<()
 /// 只匹配我们自己写盘记录的端口，不会误伤用户自己的 VPN 本地代理（如 Clash 7890）。
 #[cfg(target_os = "windows")]
 pub(crate) fn cleanup_stale_local_proxy(state: &AppState) {
+    // 直开客户端前：本地代理未运行时，IDE settings.json 里本软件的注入同样是死端口
+    cleanup_stale_ide_proxy(&state.data_dir);
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     let enable = reg_query_value(key, "ProxyEnable")
         .map(|v| v.contains("1"))
@@ -854,7 +1108,9 @@ pub(crate) fn cleanup_stale_local_proxy(state: &AppState) {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn cleanup_stale_local_proxy(_state: &AppState) {}
+pub(crate) fn cleanup_stale_local_proxy(state: &AppState) {
+    cleanup_stale_ide_proxy(&state.data_dir);
+}
 
 /// 通知 WinINet 代理设置已变更，让运行中的进程立即生效
 /// 不调用此函数的话，已有进程会继续使用缓存的旧代理设置
@@ -978,7 +1234,10 @@ mod tests {
         }"#;
         let v = parse_jsonc(raw).expect("带注释的 settings.json 应可解析");
         assert_eq!(v["editor.fontSize"], 14);
-        assert_eq!(v["some.url"], "http://example.com/a//b", "字符串内 // 不得剔除");
+        assert_eq!(
+            v["some.url"], "http://example.com/a//b",
+            "字符串内 // 不得剔除"
+        );
         assert_eq!(v["a"], 1);
         // 非法 JSON 返回 None（调用方据此跳过，不破坏用户文件）
         assert!(parse_jsonc("{ 坏 }").is_none());
@@ -1006,9 +1265,114 @@ mod tests {
             .and_then(|x| x.as_str())
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
-        assert!(existing, "已有 http.proxy 必须被识别为「已配置」，注入逻辑据此跳过");
+        assert!(
+            existing,
+            "已有 http.proxy 必须被识别为「已配置」，注入逻辑据此跳过"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 本地代理地址识别：只认 http://127.0.0.1|localhost:port，其它一概不碰
+    #[test]
+    fn local_proxy_port_only_accepts_loopback_http() {
+        assert_eq!(local_proxy_port("http://127.0.0.1:6699"), Some(6699));
+        assert_eq!(local_proxy_port("http://localhost:8899/"), Some(8899));
+        assert_eq!(local_proxy_port("https://127.0.0.1:6699"), None);
+        assert_eq!(local_proxy_port("http://127.0.0.1:8080"), Some(8080));
+        assert_eq!(local_proxy_port("http://example.com:8080"), None);
+        assert_eq!(local_proxy_port(""), None);
+    }
+
+    /// 回归：注入 → 回滚必须把 settings.json 还原到注入前形态（否则代理一停，
+    /// Qoder/Trae 就死连本地端口，会话与登录全部不可用）
+    #[test]
+    fn inject_then_remove_restores_settings() {
+        let root = std::env::temp_dir().join(format!("aiwork_ide_proxy_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let appdata = root.join("appdata");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let user = appdata.join("QoderCN").join("User");
+        std::fs::create_dir_all(&user).unwrap();
+        let path = user.join("settings.json");
+        std::fs::write(&path, r#"{ "editor.fontSize": 14 }"#).unwrap();
+        std::fs::write(data_dir.join("last_proxy_port.txt"), "6699").unwrap();
+
+        inject_ide_proxy_settings_at(&appdata, 6699, &data_dir);
+        let injected = parse_jsonc(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(injected["http.proxy"], "http://127.0.0.1:6699");
+        assert_eq!(injected["http.proxySupport"], "override");
+        assert!(
+            ide_proxy_marker_path(&data_dir).is_file(),
+            "注入必须登记回滚快照"
+        );
+
+        remove_ide_proxy_settings_at(&appdata, &data_dir);
+        let restored = parse_jsonc(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(
+            restored.get("http.proxy").is_none(),
+            "http.proxy 必须回滚掉"
+        );
+        assert!(restored.get("http.proxySupport").is_none());
+        assert!(restored.get("http.systemCertificates").is_none());
+        assert_eq!(restored["editor.fontSize"], 14, "用户其它设置不得丢失");
+        assert!(
+            !ide_proxy_marker_path(&data_dir).exists(),
+            "回滚完成后标记文件应清空"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 旧版残留（无回滚标记）也必须能清掉：按 last_proxy_port 识别本软件死角端口
+    #[test]
+    fn remove_legacy_injection_by_last_port() {
+        let root = std::env::temp_dir().join(format!("aiwork_ide_legacy_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let appdata = root.join("appdata");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let user = appdata.join("QoderCN").join("User");
+        std::fs::create_dir_all(&user).unwrap();
+        let path = user.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{ "http.proxy": "http://127.0.0.1:6699", "http.proxySupport": "override", "http.systemCertificates": true, "a": 1 }"#,
+        )
+        .unwrap();
+        std::fs::write(data_dir.join("last_proxy_port.txt"), "6699").unwrap();
+
+        remove_ide_proxy_settings_at(&appdata, &data_dir);
+        let v = parse_jsonc(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(v.get("http.proxy").is_none(), "旧版死角代理注入必须清除");
+        assert_eq!(v["a"], 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 用户自己的代理（不同端口）不得被回滚误伤
+    #[test]
+    fn remove_keeps_user_configured_proxy() {
+        let root = std::env::temp_dir().join(format!("aiwork_ide_user_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let appdata = root.join("appdata");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let user = appdata.join("QoderCN").join("User");
+        std::fs::create_dir_all(&user).unwrap();
+        let path = user.join("settings.json");
+        std::fs::write(&path, r#"{ "http.proxy": "http://127.0.0.1:8080" }"#).unwrap();
+        std::fs::write(data_dir.join("last_proxy_port.txt"), "6699").unwrap();
+
+        remove_ide_proxy_settings_at(&appdata, &data_dir);
+        let v = parse_jsonc(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            v["http.proxy"], "http://127.0.0.1:8080",
+            "用户抓包工具配置必须保留"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// 实证回归：监听表行端口字段为网络字节序（from_be 解码）。自身进程绑定

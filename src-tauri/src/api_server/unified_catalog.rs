@@ -449,13 +449,11 @@ pub fn unified_models_whitelisted(
     trae_ok: bool,
     buddy_ok: bool,
 ) -> Vec<UnifiedModel> {
-    unified_models_whitelisted_ex(data_dir, wb_enabled, trae_ok, buddy_ok, None, None, false)
+    unified_models_whitelisted_ex(data_dir, wb_enabled, trae_ok, buddy_ok, None, false)
 }
 
 /// 同 [`unified_models_whitelisted`]，`qoder = Some((开关, 池健康))` 时合并
 /// Qoder 目录（p3-3：HTTP /v1/models 端点传入，管理端/测试传 None）；
-/// `buddy_ai = Some((开关, 池健康))` 时合并 buddy-ai 国际静态目录（阶段 2 审查修复：
-/// Intl 专属模型入对外目录，白名单可管理；传 None = 既有调用方/测试零变化）；
 /// `qoder_flash_free`：Qwen3.8-Flash 免费活动覆盖开关（issue #111，与取号/
 /// 排序同口径，旧签名包装传 false 测试零变化）
 pub fn unified_models_whitelisted_ex(
@@ -464,7 +462,6 @@ pub fn unified_models_whitelisted_ex(
     trae_ok: bool,
     buddy_ok: bool,
     qoder: Option<(bool, bool)>,
-    buddy_ai: Option<(bool, bool)>,
     qoder_flash_free: bool,
 ) -> Vec<UnifiedModel> {
     let wl = load_whitelist(data_dir);
@@ -474,7 +471,6 @@ pub fn unified_models_whitelisted_ex(
         trae_ok,
         buddy_ok,
         qoder,
-        buddy_ai,
         qoder_flash_free,
     )
     .into_iter()
@@ -504,25 +500,13 @@ pub struct UnifiedSource {
     pub rate_window: Option<String>,
 }
 
-/// 自定义模型上游组的目录聚合中间态（P1：同 canonical 多条合并为单行）——
-/// rate 取组内最小、vendor/img/ctx/mt 取首个 enabled 条目、enabled = 组内任一 enabled
-struct CustomGroupAgg {
-    name: String,
-    rate: Option<f64>,
-    enabled: bool,
-    vendor: String,
-    img: bool,
-    ctx: Option<u64>,
-    mt: Option<u64>,
-}
-
 /// 统一目录条目（api_unified_models 命令 / GET /v1/models 共用）
 #[derive(Debug, Clone, Serialize)]
 pub struct UnifiedModel {
     pub id: String,
     /// 展示名：L1 人工 label 绝对优先；否则双源按调度策略命中侧（trae 侧含 L2 label）
     pub display: String,
-    /// 供应商：自定义模型用户填写值优先；否则按模型名系列推断（未知为空串，前端显示 —）
+    /// 供应商：按模型名系列推断（未知为空串，前端显示 —）
     pub vendor: String,
     /// 地区归属（Qoder 双区特有 cn|global，qoder_upstream::list 注入；非 Qoder 源恒 None）
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -641,13 +625,11 @@ pub fn unified_models(
     trae_ok: bool,
     buddy_ok: bool,
 ) -> Vec<UnifiedModel> {
-    unified_models_ex(data_dir, wb_enabled, trae_ok, buddy_ok, None, None, false)
+    unified_models_ex(data_dir, wb_enabled, trae_ok, buddy_ok, None, false)
 }
 
 /// 同 [`unified_models`]，`qoder = Some((开关, 池健康))` 时合并 Qoder 目录：
 /// 条目始终入表（镜像 WB 内置目录语义），`enabled` 徽章 = 开关 && 池健康；
-/// `buddy_ai = Some((开关, 池健康))` 时合并 buddy-ai 国际静态目录（审查修复：
-/// Intl 专属模型入统一目录，同 id 双区条目仅追加来源标记）；
 /// `qoder_flash_free`：Qwen3.8-Flash 免费活动覆盖（issue #111，旧签名包装传 false）
 pub fn unified_models_ex(
     data_dir: &Path,
@@ -655,7 +637,6 @@ pub fn unified_models_ex(
     trae_ok: bool,
     buddy_ok: bool,
     qoder: Option<(bool, bool)>,
-    buddy_ai: Option<(bool, bool)>,
     qoder_flash_free: bool,
 ) -> Vec<UnifiedModel> {
     // 注：模型同义组（model_alias）不参与目录聚合——同义组只是请求入口的前置判断，
@@ -673,11 +654,6 @@ pub fn unified_models_ex(
     let enabled_of = |pool: TargetPool| match pool {
         TargetPool::Trae => trae_ok,
         TargetPool::Buddy => wb_enabled && buddy_ok,
-        // buddy-ai（阶段 2 审查修复）：旗标由调用方传入（HTTP 端点/管理端），
-        // 徽章 = 开关 && 池健康（qoder 同款口径）；未提供旗标（旧包装/测试）不参与聚合
-        TargetPool::BuddyAi => buddy_ai.map_or(false, |(e, ok)| e && ok),
-        // 自定义模型可用性 = 条目 enabled（find_enabled 只回 enabled 条目）
-        TargetPool::Custom => true,
         // Qoder：开关 && 池健康（调用方未提供旗标时该源不参与聚合）
         TargetPool::Qoder => qoder.map_or(false, |(e, ok)| e && ok),
     };
@@ -706,8 +682,6 @@ pub fn unified_models_ex(
     let mut qoder_ctx: HashMap<String, u64> = HashMap::new();
     let mut qoder_mt: HashMap<String, u64> = HashMap::new();
     let mut qoder_img: HashMap<String, bool> = HashMap::new();
-    // 自定义模型供应商（canonical → 用户填写值；聚合末段优先于系列推断）
-    let mut custom_vendor: HashMap<String, String> = HashMap::new();
 
     // 源1：Trae（先入者；同 canonical 的 wb 条目随后合并）
     for m in &trae_list {
@@ -860,212 +834,6 @@ pub fn unified_models_ex(
                             disabled: b_disabled,
                             rate_base: b_src_base,
                             rate_window: b_src_win,
-                        }],
-                        manual: false,
-                    },
-                );
-            }
-        }
-    }
-
-    // 源2.5：buddy-ai（国际版目录）：调用方提供旗标时并入（旧签名包装传 None =
-    // 测试面与既有调用方零变化）。CN 目录已有条目仅追加来源标记（R-9 同账号体系
-    // 同名模型双区可服务）；Intl 专属 id 建新条目。倍率静态占位（1.0 待人工核对
-    // 回填）不进展示——rate 记 None（未声明，显示 —），防假定价；条目始终入表
-    //（镜像 Qoder 语义），`enabled` 徽章 = 开关 && 池健康。
-    // 目录源修复（审查 P1）：消费动态目录 buddy_ai_load（kv buddy_ai_model_catalog，
-    // 与 dispatch 取号/资源调度页同源）——原用 builtin 静态表，「同步官网模型」新增的
-    // Intl 模型不出现在 /v1/models 与管理端目录，上游下架的模型仍展示为可路由
-    if buddy_ai.is_some() {
-        // 倍率来源判定（审查修复配套）：动态目录（kv buddy_ai_model_catalog）存在才
-        // 透传真实倍率——kv 缺失时 buddy_ai_load 回落 builtin 占位 1.0，维持 None
-        // 防假定价（与「静态占位不进展示」原口径一致）
-        let dynamic_catalog = crate::store::db(data_dir)
-            .kv_get_raw(super::wb_catalog::BUDDY_AI_CATALOG_KEY)
-            .map(|t| !t.trim().is_empty())
-            .unwrap_or(false);
-        let rate_of = |m: &super::wb_catalog::WbModel| {
-            if dynamic_catalog && m.rate.is_finite() {
-                Some(m.rate)
-            } else {
-                None
-            }
-        };
-        for m in super::wb_catalog::buddy_ai_load(data_dir) {
-            let canonical = canonical_id(&m.id);
-            if canonical.is_empty() {
-                continue;
-            }
-            let bai_enabled = enabled_of(TargetPool::BuddyAi);
-            match acc.get_mut(&canonical) {
-                Some(u) => {
-                    if u.sources.iter().any(|s| s.pool == "buddy-ai") {
-                        continue;
-                    }
-                    u.sources.push(UnifiedSource {
-                        pool: "buddy-ai",
-                        rate: None,
-                        enabled: bai_enabled,
-                        disabled: false,
-                        rate_base: None,
-                        rate_window: None,
-                    });
-                }
-                None => {
-                    order.push(canonical.clone());
-                    acc.insert(
-                        canonical.clone(),
-                        UnifiedModel {
-                            id: m.id.clone(),
-                            display: if m.display.is_empty() {
-                                m.id.clone()
-                            } else {
-                                m.display.clone()
-                            },
-                            vendor: String::new(),
-                            region: None,
-                            // 动态目录自带真实倍率（credits "x1.39" 解析；NaN=元数据缺失
-                            // 哨兵与 builtin 回落均保持 None 防假定价）
-                            rate: rate_of(&m),
-                            // buddy-ai 无时段折扣通道：基准/窗口恒空
-                            rate_base: None,
-                            rate_window: None,
-                            efforts: m.supported_efforts.clone(),
-                            max_mode: false,
-                            context_length: (m.context_length > 0).then_some(m.context_length),
-                            max_tokens: (m.max_tokens > 0).then_some(m.max_tokens),
-                            supports_image: Some(m.supports_image),
-                            sources: vec![UnifiedSource {
-                                pool: "buddy-ai",
-                                rate: rate_of(&m),
-                                enabled: bai_enabled,
-                                disabled: false,
-                                rate_base: None,
-                                rate_window: None,
-                            }],
-                            manual: false,
-                        },
-                    );
-                }
-            }
-        }
-    }
-
-    // 源3：自定义模型（custom_models.json，对外标识 custom）——P1 同名多条 = 上游组：
-    // 同 canonical 多条必须聚合为单行单源标记（否则 /v1/models 出现重复模型名）。
-    // 倍率取组内最小（展示口径与 Smart 调度「倍率小者优先」一致）；vendor /
-    // supports_image / context / max_tokens 取首条 enabled 条目；组内任一条
-    // enabled 即整体可命中（find_enabled_all 已按 enabled 过滤，天然一致）
-    let mut custom_groups: Vec<(String, CustomGroupAgg)> = Vec::new();
-    let mut custom_idx: HashMap<String, usize> = HashMap::new();
-    for m in super::custom_models::load(data_dir).iter() {
-        let canonical = canonical_id(&m.name);
-        if canonical.is_empty() {
-            continue;
-        }
-        let cctx = if m.context_length > 0 {
-            Some(m.context_length)
-        } else {
-            None
-        };
-        let cmt = if m.max_tokens > 0 {
-            Some(m.max_tokens)
-        } else {
-            None
-        };
-        match custom_idx.get(&canonical) {
-            Some(&i) => {
-                let g = &mut custom_groups[i].1;
-                if m.enabled {
-                    if !g.enabled {
-                        // 首条为 disabled：整组展示值改由首个 enabled 条目接手
-                        // （rate 此前为 None 占位，直接赋值即脱离 disabled 污染）
-                        g.enabled = true;
-                        g.vendor = m.vendor.clone();
-                        g.img = m.supports_image;
-                        g.ctx = cctx;
-                        g.mt = cmt;
-                    }
-                    g.rate = Some(g.rate.map_or(m.rate, |r| r.min(m.rate)));
-                }
-            }
-            None => {
-                custom_idx.insert(canonical.clone(), custom_groups.len());
-                custom_groups.push((
-                    canonical,
-                    CustomGroupAgg {
-                        name: m.name.clone(),
-                        // 倍率只统计 enabled 条目（disabled 条目 0=免费 会污染组内
-                        // 最小倍率，展示「免费」而实际服务条目有价）——disabled
-                        // 首条以 None 占位，首个 enabled 条目接手时直接赋值
-                        rate: if m.enabled { Some(m.rate) } else { None },
-                        enabled: m.enabled,
-                        vendor: m.vendor.clone(),
-                        img: m.supports_image,
-                        ctx: cctx,
-                        mt: cmt,
-                    },
-                ));
-            }
-        }
-    }
-    for (canonical, g) in &custom_groups {
-        if !g.vendor.is_empty() {
-            custom_vendor.insert(canonical.clone(), g.vendor.clone());
-        }
-        // 展示倍率：0 = 免费（有效语义，透传聚合层）——命中 custom 即按免费展示；
-        // 聚合尾部 rate=命中侧倍率，disabled 的 custom 源不会被命中，不影响 Trae/Buddy 侧
-        let crate_rate: Option<f64> = g.rate;
-        match acc.get_mut(canonical) {
-            Some(u) => {
-                u.sources.push(UnifiedSource {
-                    pool: "custom",
-                    rate: crate_rate,
-                    enabled: g.enabled,
-                    disabled: false,
-                    rate_base: None,
-                    rate_window: None,
-                });
-                if g.enabled {
-                    if let Some(r) = crate_rate {
-                        u.rate = Some(r);
-                    }
-                    if let Some(c) = g.ctx {
-                        u.context_length = Some(c);
-                    }
-                    if let Some(t) = g.mt {
-                        u.max_tokens = Some(t);
-                    }
-                    // 审查修复：disabled 自定义条目不参与顶层 supports_image 覆盖
-                    // （停用模型的多模态声明不得改变聚合视图展示，仅 enabled 条目参与）
-                    u.supports_image = Some(g.img);
-                }
-            }
-            None => {
-                order.push(canonical.clone());
-                acc.insert(
-                    canonical.clone(),
-                    UnifiedModel {
-                        id: g.name.clone(),
-                        display: g.name.clone(),
-                        vendor: g.vendor.clone(),
-                        region: None,
-                        rate: if g.enabled { crate_rate } else { None },
-                        // custom 无时段折扣通道：基准/窗口恒空
-                        rate_base: None,
-                        rate_window: None,
-                        efforts: Vec::new(),
-                        max_mode: false,
-                        context_length: g.ctx,
-                        max_tokens: g.mt,
-                        supports_image: g.enabled.then_some(g.img),
-                        sources: vec![UnifiedSource {
-                            pool: "custom",
-                            rate: crate_rate,
-                            enabled: g.enabled,
-                            disabled: false,
-                            rate_base: None,
-                            rate_window: None,
                         }],
                         manual: false,
                     },
@@ -1231,24 +999,17 @@ pub fn unified_models_ex(
             .iter()
             .filter_map(|s| TargetPool::parse(s))
             .collect();
-        // 命中池：自定义来源命中即直达（dispatch ⓪ 短路）→ 显示层同步命中 custom；
-        // 否则优先级序首个 enabled 且未被池级开关禁用的源 → 任一可用源（A2：按
-        // POOL_FIXED_ORDER，与 dispatch 候选序尾部补全同源——此前按 sources 插入序，
-        // buddy-ai 被插在 trae 之前导致回退顺序与默认候选序不一致）→ 首源。
+        // 命中池：优先级序首个 enabled 且未被池级开关禁用的源 → 任一可用源（A2：按
+        // POOL_FIXED_ORDER，与 dispatch 候选序尾部补全同源）→ 首源。
         // `!s.disabled`：池级/L1 人工禁用的源不参与调度（dispatch 同语义），
         // 展示层也不得作为命中侧，防「目录显示 buddy 倍率、实际路由 Trae」漂移
-        let hit = u
-            .sources
+        let hit = pools
             .iter()
-            .find(|s| s.pool == "custom" && s.enabled && !s.disabled)
-            .map(|s| s.pool)
-            .or_else(|| {
-                pools.iter().find_map(|p| {
-                    u.sources
-                        .iter()
-                        .find(|s| s.pool == p.as_str() && s.enabled && !s.disabled)
-                        .map(|s| s.pool)
-                })
+            .find_map(|p| {
+                u.sources
+                    .iter()
+                    .find(|s| s.pool == p.as_str() && s.enabled && !s.disabled)
+                    .map(|s| s.pool)
             })
             .or_else(|| {
                 super::dispatch::POOL_FIXED_ORDER.iter().find_map(|p| {
@@ -1294,7 +1055,7 @@ pub fn unified_models_ex(
         u.rate_window = win;
         u.rate_base = base;
         // context_length 跟随命中侧（issue #38-4）：命中 buddy → WB 目录值；
-        // 命中 trae/custom 或未命中 → Trae 四层链值（L1/L2/L3 诚实口径）。
+        // 命中 trae 或未命中 → Trae 四层链值（L1/L2/L3 诚实口径）。
         // WB 池未启用时命中侧不可能是 buddy，残留快照数值不再拖低双源条目
         if hit == Some("buddy") {
             if let Some(c) = buddy_ctx.get(&canonical) {
@@ -1344,11 +1105,8 @@ pub fn unified_models_ex(
         u.manual = l1.contains_key(&canonical)
             || pool_meta.contains_key(&pool_meta_key("buddy", &canonical))
             || pool_meta.contains_key(&pool_meta_key("qoder", &canonical));
-        // 供应商：自定义模型用户填写值优先，否则按模型名系列推断（未知空串 → 前端显示 —）
-        u.vendor = custom_vendor
-            .get(&canonical)
-            .cloned()
-            .unwrap_or_else(|| vendor_of(&canonical).to_string());
+        // 供应商：按模型名系列推断（未知空串 → 前端显示 —）
+        u.vendor = vendor_of(&canonical).to_string();
     }
 
     // 目录序：双源在前、单源在后，组内字母序（§3.3 #4）
@@ -1582,46 +1340,6 @@ mod tests {
         assert!(!g.sources.iter().find(|s| s.pool == "trae").unwrap().enabled);
     }
 
-    /// 阶段 2 审查修复：buddy-ai 静态目录并入统一目录（提供旗标时）。
-    /// Intl 专属 id 新条目；CN 目录已有条目仅追加来源标记；开关关闭徽章置灰
-    /// 条目仍在（镜像 Qoder 语义）；未提供旗标（旧包装）不合并零变化
-    #[test]
-    fn t_buddy_ai_source_merged() {
-        let f = fixture(&[("glm-5.3", None)], &["glm-5.3"], None);
-        let list = unified_models_ex(&f.dir, true, true, true, None, Some((true, true)), false);
-        // Intl 专属 id：deepseek-v4.1-flash 新条目，来源 buddy-ai 且 enabled
-        let d = find(&list, "deepseek-v4.1-flash");
-        let ds = d
-            .sources
-            .iter()
-            .find(|s| s.pool == "buddy-ai")
-            .expect("Intl 专属条目应带 buddy-ai 源");
-        assert!(ds.enabled);
-        assert_eq!(d.rate, None, "静态占位倍率不进展示（未声明显示 —）");
-        // CN 已有条目：buddy + buddy-ai 双来源标记
-        let g = find(&list, "glm-5.3");
-        assert!(g.sources.iter().any(|s| s.pool == "buddy"));
-        assert!(g.sources.iter().any(|s| s.pool == "buddy-ai"));
-        // 开关关闭 → 徽章置灰，条目仍在
-        let list2 = unified_models_ex(&f.dir, true, true, true, None, Some((false, true)), false);
-        let d2 = find(&list2, "deepseek-v4.1-flash");
-        assert!(
-            !d2.sources
-                .iter()
-                .find(|s| s.pool == "buddy-ai")
-                .unwrap()
-                .enabled
-        );
-        // 未提供旗标（旧签名包装语义）→ 不合并
-        let list3 = unified_models(&f.dir, true, true, true);
-        assert!(
-            list3
-                .iter()
-                .all(|m| canonical_id(&m.id) != "deepseek-v4.1-flash"),
-            "未提供旗标不得合并 buddy-ai 目录"
-        );
-    }
-
     /// 双源 context_length 跟随命中侧/启用池（issue #38-4）：WB 池未启用时
     /// 残留 buddy 快照数值不得拖低双源条目的上下文声明（原实现无条件取 min，
     /// glm-5.2 等被压到 128K）
@@ -1820,131 +1538,6 @@ mod tests {
         let g = find(&list2, "glm-5.3");
         assert_eq!(g.display, "glm-5.3", "命中 trae → Trae 侧展示名");
         assert_eq!(g.supports_image, Some(true), "Trae 侧未声明退 WB 兜底");
-    }
-
-    /// disabled 自定义条目不得覆盖聚合视图顶层 supports_image（仅 enabled 参与）。
-    /// 用不在内置目录的唯一模型名，避开 wb_catalog 缺失自愈内置表的干扰
-    #[test]
-    fn t13_disabled_custom_entry_does_not_override_supports_image() {
-        // Trae 侧 L4 对 my-vision-model 无图片推断 → supports_image = None；
-        // disabled 自定义条目声明 supports_image=true → 不得覆盖
-        let f = fixture(&[("my-vision-model", None)], &[], None);
-        // SQLite 化（P3）：custom_models 表
-        crate::store::docs::custom_models_save(
-            &crate::store::db(&f.dir),
-            &crate::api_server::custom_models::CustomModelsFile {
-                models: vec![crate::api_server::custom_models::CustomModel {
-                    id: "cm1".into(),
-                    name: "my-vision-model".into(),
-                    base_url: "https://x".into(),
-                    enabled: false,
-                    supports_image: true,
-                    ..Default::default()
-                }],
-                updated_at: 0,
-            },
-        )
-        .unwrap();
-        super::super::config_cache::invalidate(&f.dir, "custom_models");
-        let list = unified_models(&f.dir, true, true, true);
-        assert_eq!(
-            find(&list, "my-vision-model").supports_image,
-            None,
-            "disabled 条目不覆盖顶层 supports_image"
-        );
-        // enabled 条目参与覆盖 → true
-        crate::store::docs::custom_models_save(
-            &crate::store::db(&f.dir),
-            &crate::api_server::custom_models::CustomModelsFile {
-                models: vec![crate::api_server::custom_models::CustomModel {
-                    id: "cm1".into(),
-                    name: "my-vision-model".into(),
-                    base_url: "https://x".into(),
-                    enabled: true,
-                    supports_image: true,
-                    ..Default::default()
-                }],
-                updated_at: 0,
-            },
-        )
-        .unwrap();
-        super::super::config_cache::invalidate(&f.dir, "custom_models");
-        let list = unified_models(&f.dir, true, true, true);
-        assert_eq!(find(&list, "my-vision-model").supports_image, Some(true));
-    }
-
-    /// 自定义模型 rate=0 = 免费（有效展示语义）：source/顶层均透传 Some(0.0)，
-    /// 帮助列表按「免费」徽标展示（不得再当「未声明」丢弃为 None）
-    #[test]
-    fn t14_custom_zero_rate_is_free() {
-        let f = fixture(&[], &[], None);
-        // SQLite 化（P3）：custom_models 表
-        crate::store::docs::custom_models_save(
-            &crate::store::db(&f.dir),
-            &crate::api_server::custom_models::CustomModelsFile {
-                models: vec![crate::api_server::custom_models::CustomModel {
-                    id: "cm1".into(),
-                    name: "my-free-model".into(),
-                    base_url: "https://x".into(),
-                    enabled: true,
-                    rate: 0.0,
-                    ..Default::default()
-                }],
-                updated_at: 0,
-            },
-        )
-        .unwrap();
-        super::super::config_cache::invalidate(&f.dir, "custom_models");
-        let list = unified_models(&f.dir, true, true, true);
-        let m = find(&list, "my-free-model");
-        assert_eq!(m.rate, Some(0.0), "rate=0 必须透传为免费（Some(0.0)）");
-        assert_eq!(m.sources[0].rate, Some(0.0));
-    }
-
-    /// P1 上游组目录聚合（方案 §4.4/§4.6）：同 canonical 两条 custom 条目
-    /// 聚合后目录单行单 custom 源；倍率取组内最小；组内一条 disabled 不影响
-    /// 整体可命中（enabled = 任一条 enabled）
-    #[test]
-    fn t13b_custom_group_aggregates_single_row_min_rate() {
-        let f = fixture(&[], &[], None);
-        let cm = |id: &str, url: &str, rate: f64, enabled: bool| {
-            crate::api_server::custom_models::CustomModel {
-                id: id.into(),
-                name: "My-Relay-Model".into(),
-                base_url: url.into(),
-                enabled,
-                rate,
-                ..Default::default()
-            }
-        };
-        crate::store::docs::custom_models_save(
-            &crate::store::db(&f.dir),
-            &crate::api_server::custom_models::CustomModelsFile {
-                models: vec![
-                    cm("cm-a", "https://a.example.com", 0.05, true),
-                    cm("cm-b", "https://b.example.com", 0.01, true),
-                    // 完全第三条：disabled —— find_enabled_all 已过滤，聚合不含其倍率
-                    // 完全第三条：disabled 且 rate=0（免费）——不得污染组内最小倍率
-                    cm("cm-c", "https://c.example.com", 0.0, false),
-                ],
-                updated_at: 0,
-            },
-        )
-        .unwrap();
-        super::super::config_cache::invalidate(&f.dir, "custom_models");
-        let list = unified_models(&f.dir, true, true, true);
-        let hits: Vec<_> = list.iter().filter(|m| m.id == "My-Relay-Model").collect();
-        assert_eq!(hits.len(), 1, "同 canonical 多条必须聚合为目录单行");
-        let m = hits[0];
-        let custom_sources: Vec<_> = m.sources.iter().filter(|s| s.pool == "custom").collect();
-        assert_eq!(custom_sources.len(), 1, "单 custom 源标记（非多条）");
-        assert_eq!(
-            custom_sources[0].rate,
-            Some(0.01),
-            "倍率取组内 enabled 最小（disabled 免费(0) 条目不污染）"
-        );
-        assert!(custom_sources[0].enabled, "任一条 enabled 即整体可命中");
-        assert_eq!(m.rate, Some(0.01), "顶层展示倍率随聚合倍率");
     }
 
     // ==================== issue #26 全局模型白名单 ====================

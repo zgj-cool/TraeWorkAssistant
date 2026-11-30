@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { MessagesSquare } from 'lucide-react';
-import { Badge, EmptyState } from '../../components/ui';
-import { api } from '../../lib/tauri';
-import { fmtCredits, fmtTokens } from '../../lib/format';
-import { useAppStore } from '../../store';
-import type { UsageSessionView, UsageSessionsResult } from '../../types';
-import type { PlatformScope } from './KpiRow';
+import { useEffect, useRef, useState } from "react";
+import { MessagesSquare } from "lucide-react";
+import { Badge, EmptyState } from "../../components/ui";
+import { api } from "../../lib/tauri";
+import { fmtCredits, fmtTokens } from "../../lib/format";
+import { useAppStore } from "../../store";
+import type { UsageSessionView, UsageSessionsResult } from "../../types";
+import type { PlatformScope } from "./KpiRow";
 
 /**
  * 会话明细 Tab（issue #82）：
@@ -36,7 +36,7 @@ const DEFAULT_PAGE_SIZE = PAGE_SIZES[0];
  * 勾选态以行键为身份跨页留存，翻页回来仍处于选中状态。
  */
 function rowKeyOf(r: UsageSessionView, idx: number): string {
-  return `${r.user_id}-${r.session_id || 'x'}-${r.ts}-${idx}`;
+  return `${r.user_id}-${r.session_id || "x"}-${r.ts}-${idx}`;
 }
 
 /**
@@ -50,24 +50,24 @@ function columnCount(
   showCacheCost: boolean,
 ): number {
   // 时间 / 账号 / 模型 / 消耗积分（会话说明列仅 Trae、Buddy 有）
-  const base = 4 + (scope === 'qoder' ? 0 : 1);
+  const base = 4 + (scope === "qoder" ? 0 : 1);
   return (
     base +
     (selCol ? 1 : 0) +
     // Qoder：原价/折扣 + 费用
-    (scope === 'qoder' ? 2 : 0) +
+    (scope === "qoder" ? 2 : 0) +
     (richColumns ? 1 : 0) +
     (showCacheCost ? 2 : 0)
   );
 }
 
 function fmtDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function fmtTime(ts: number): string {
   const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
+  const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
@@ -84,12 +84,13 @@ export default function SessionsTab({
 }) {
   const pushToast = useAppStore((s) => s.pushToast);
   // 会话概述显示开关（issue #82 T6.1）：settings 未加载/缺字段时按默认开处理
-  const showPreview = useAppStore((s) => s.settings?.sessions_preview_enabled) !== false;
+  const showPreview =
+    useAppStore((s) => s.settings?.sessions_preview_enabled) !== false;
   // 默认「今日」：会话明细最常看当天消耗，跨天更直观（快捷区间仍可切近 7/30 天）
   const [start, setStart] = useState(() => fmtDate(new Date()));
   const [end, setEnd] = useState(() => fmtDate(new Date()));
-  const [model, setModel] = useState('');
-  const [userId, setUserId] = useState('');
+  const [model, setModel] = useState("");
+  const [userId, setUserId] = useState("");
   const [page, setPage] = useState(1);
   // 每页条数（50 / 100 / 150 / 200）：改每页条数后回到第 1 页并按新尺寸重查
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
@@ -102,7 +103,9 @@ export default function SessionsTab({
   // 改为跨查询累计并集（切换平台时重置），下拉始终可选全部出现过的模型
   const [modelsUnion, setModelsUnion] = useState<string[]>([]);
   // 多会话积分合计：rowKey → 行数据（勾选态跨页留存，故存快照）
-  const [selected, setSelected] = useState<Record<string, UsageSessionView>>({});
+  const [selected, setSelected] = useState<Record<string, UsageSessionView>>(
+    {},
+  );
   // 表头「全选本页」复选框的三态（部分选中显示 indeterminate）
   const headCbRef = useRef<HTMLInputElement>(null);
   // Shift 连选锚点（对齐 Windows 资源管理器）：key = 上一次单击的行，action = 那次点击
@@ -110,7 +113,7 @@ export default function SessionsTab({
   // 锚点只在普通单击时移动；翻页保留（跨页时退化为普通点击）/ 改筛选 / 清空时置空。
   const anchorRef = useRef<{
     key: string;
-    action: 'select' | 'deselect';
+    action: "select" | "deselect";
   } | null>(null);
   // 连选基准快照：锚点那次单击「之前」的勾选态。每次 shift 连选都以它重算区间，
   // 因此反向再 shift 点击会把上一次多选的段自动还原（区间可伸缩）。
@@ -118,7 +121,7 @@ export default function SessionsTab({
 
   useEffect(() => {
     setModelsUnion([]);
-    setModel('');
+    setModel("");
   }, [scope]);
 
   // 筛选条件变化（含看板刷新）即清空勾选：行键带页内序号，结果集一变就可能
@@ -135,16 +138,16 @@ export default function SessionsTab({
     // 静默返回空列表，用户误以为无数据）——复用既有 error 横幅提示调整区间
     if (start > end) {
       setLoading(false);
-      setError('开始日期晚于结束日期，请调整时间范围后重试');
+      setError("开始日期晚于结束日期，请调整时间范围后重试");
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
     const fetchFn =
-      scope === 'buddy'
+      scope === "buddy"
         ? api.workbuddy.usageSessions
-        : scope === 'qoder'
+        : scope === "qoder"
           ? api.qoder.usageSessions
           : api.accounts.usageSessions;
     fetchFn({
@@ -159,7 +162,9 @@ export default function SessionsTab({
         if (!cancelled) {
           setData(r);
           // 模型清单并入并集（排序去重；过滤态返回的子集不收缩下拉选项）
-          setModelsUnion((prev) => Array.from(new Set([...prev, ...(r.models ?? [])])).sort());
+          setModelsUnion((prev) =>
+            Array.from(new Set([...prev, ...(r.models ?? [])])).sort(),
+          );
         }
         // 空页回夹（审查修复）：筛选/刷新后数据缩水，本地页码可能越界停在
         // 空页——以服务端夹取后的 r.page 为准回同步（触发一次纠正查询）。
@@ -170,7 +175,7 @@ export default function SessionsTab({
         // 审查 No.11：失败保留上次成功结果（不清空已渲染表格），错误横幅持续可见
         if (!cancelled) {
           setError(`会话明细查询失败：${String(err)}`);
-          pushToast('error', `会话明细查询失败：${String(err)}`);
+          pushToast("error", `会话明细查询失败：${String(err)}`);
         }
       })
       .finally(() => {
@@ -181,17 +186,29 @@ export default function SessionsTab({
     };
   }, [scope, start, end, model, userId, page, pageSize, refreshKey, pushToast]);
 
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+  const totalPages = data
+    ? Math.max(1, Math.ceil(data.total / data.page_size))
+    : 1;
   // ---- 勾选合计（Trae / Buddy）----
   const pageRows = data?.rows ?? [];
   const pageRowKeys = pageRows.map((r, i) => rowKeyOf(r, i));
   const pageSelectedCount = pageRowKeys.filter((k) => selected[k]).length;
-  const allPageSelected = pageRowKeys.length > 0 && pageSelectedCount === pageRowKeys.length;
+  const allPageSelected =
+    pageRowKeys.length > 0 && pageSelectedCount === pageRowKeys.length;
   const selectedRows = Object.values(selected);
   const selectedCount = selectedRows.length;
-  const selectedCredits = selectedRows.reduce((sum, r) => sum + (r.credits || 0), 0);
-  const selectedInputTokens = selectedRows.reduce((sum, r) => sum + (r.input_tokens || 0), 0);
-  const selectedOutputTokens = selectedRows.reduce((sum, r) => sum + (r.output_tokens || 0), 0);
+  const selectedCredits = selectedRows.reduce(
+    (sum, r) => sum + (r.credits || 0),
+    0,
+  );
+  const selectedInputTokens = selectedRows.reduce(
+    (sum, r) => sum + (r.input_tokens || 0),
+    0,
+  );
+  const selectedOutputTokens = selectedRows.reduce(
+    (sum, r) => sum + (r.output_tokens || 0),
+    0,
+  );
   // 三平台均渲染勾选列（行点击与复选框同效，供多选合计积分）
   const selCol = true;
 
@@ -205,7 +222,7 @@ export default function SessionsTab({
       delete next[key];
       return next;
     });
-    anchorRef.current = { key, action: deselect ? 'deselect' : 'select' };
+    anchorRef.current = { key, action: deselect ? "deselect" : "select" };
   };
 
   /**
@@ -229,7 +246,7 @@ export default function SessionsTab({
     // 以锚点点击前的快照为基准：区间内按方向应用，区间外保持原态（支持收缩）
     const next = { ...baseRef.current };
     for (let i = lo; i <= hi; i++) {
-      if (anchor.action === 'select') next[pageRowKeys[i]] = pageRows[i];
+      if (anchor.action === "select") next[pageRowKeys[i]] = pageRows[i];
       else delete next[pageRowKeys[i]];
     }
     setSelected(next);
@@ -254,16 +271,17 @@ export default function SessionsTab({
   // 部分选中时表头复选框显示为 indeterminate（HTML 属性只能命令式设置）
   useEffect(() => {
     if (headCbRef.current) {
-      headCbRef.current.indeterminate = pageSelectedCount > 0 && !allPageSelected;
+      headCbRef.current.indeterminate =
+        pageSelectedCount > 0 && !allPageSelected;
     }
   }, [pageSelectedCount, allPageSelected]);
 
   // issue #82 问题2：Buddy 官网请求级行无 token、费用字段 → 隐藏这两列（恒显示 '—' 无信息量）。
   // 注：Qoder 亦有勾选列，行点击与复选框同效（点击整行选中）。
   // 会话说明列三平台均展示：Buddy 已接入上游 input/inputTrunc（旧缓存未刷新前显示 '—'）
-  const richColumns = scope !== 'buddy';
+  const richColumns = scope !== "buddy";
   // issue #82 问题5：Qoder 网关流水无缓存 token/费用字段 → 隐藏这两列
-  const showCacheCost = scope === 'trae';
+  const showCacheCost = scope === "trae";
   const setRange = (days: number) => {
     setStart(fmtDate(new Date(Date.now() - days * 86400_000)));
     setEnd(fmtDate(new Date()));
@@ -274,7 +292,9 @@ export default function SessionsTab({
     <div className="space-y-4">
       {/* 筛选行：日期区间 + 快捷区间 + 账号 / 模型下拉 */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">筛选</span>
+        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+          筛选
+        </span>
         <input
           type="date"
           value={start}
@@ -294,13 +314,22 @@ export default function SessionsTab({
           }}
           className="input !py-1.5 !text-xs w-36"
         />
-        <button className="btn-outline !px-2 !py-1 !text-[12px]" onClick={() => setRange(0)}>
+        <button
+          className="btn-outline !px-2 !py-1 !text-[12px]"
+          onClick={() => setRange(0)}
+        >
           今日
         </button>
-        <button className="btn-outline !px-2 !py-1 !text-[12px]" onClick={() => setRange(6)}>
+        <button
+          className="btn-outline !px-2 !py-1 !text-[12px]"
+          onClick={() => setRange(6)}
+        >
           近 7 天
         </button>
-        <button className="btn-outline !px-2 !py-1 !text-[12px]" onClick={() => setRange(29)}>
+        <button
+          className="btn-outline !px-2 !py-1 !text-[12px]"
+          onClick={() => setRange(29)}
+        >
           近 30 天
         </button>
         <select
@@ -349,10 +378,10 @@ export default function SessionsTab({
             className="h-3 w-px shrink-0 bg-brand-200 dark:bg-brand-500/30"
           />
           <span className="shrink-0 whitespace-nowrap">
-            合计消耗{' '}
+            合计消耗{" "}
             <b className="tabular-nums text-brand-600 dark:text-brand-400">
               {fmtCredits(selectedCredits)}
-            </b>{' '}
+            </b>{" "}
             积分
           </span>
           {(selectedInputTokens > 0 || selectedOutputTokens > 0) && (
@@ -360,7 +389,8 @@ export default function SessionsTab({
               className="shrink-0 whitespace-nowrap tabular-nums text-slate-500 dark:text-zinc-400"
               title={`输入 ${selectedInputTokens.toLocaleString()} / 输出 ${selectedOutputTokens.toLocaleString()}`}
             >
-              Token 入/出 {fmtTokens(selectedInputTokens)} / {fmtTokens(selectedOutputTokens)}
+              Token 入/出 {fmtTokens(selectedInputTokens)} /{" "}
+              {fmtTokens(selectedOutputTokens)}
             </span>
           )}
           <button
@@ -382,14 +412,19 @@ export default function SessionsTab({
       {error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-600 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
           {error}
-          {data ? '（下方为上次成功查询的结果，可调整筛选后重试）' : '（尚无已加载数据，可调整筛选后重试）'}
+          {data
+            ? "（下方为上次成功查询的结果，可调整筛选后重试）"
+            : "（尚无已加载数据，可调整筛选后重试）"}
         </div>
       )}
 
-      {scope === 'qoder' && (
+      {scope === "qoder" && (
         <p className="mb-2 text-[11px] leading-relaxed text-slate-400">
-          Qoder 会话明细优先取自官网采集（积分看板「官网采集」逐请求落盘）；未采集时回退 API 网关本地流水。
-          官网行不含 token，相关列为 0；「原价/折扣/费用」取自上游 original_credits / discount_factor / cost。
+          Qoder
+          会话明细优先取自官网采集（积分看板「官网采集」逐请求落盘）；未采集时回退
+          API 网关本地流水。 官网行不含 token，相关列为
+          0；「原价/折扣/费用」取自上游 original_credits / discount_factor /
+          cost。
         </p>
       )}
 
@@ -400,18 +435,20 @@ export default function SessionsTab({
           title="暂无会话明细"
           hint={
             data.fetched_at > 0
-              ? '当前筛选条件下暂无会话记录，可调整时间范围、账号或模型后重试。'
-              : '点击右上角「刷新数据」拉取消耗明细后查看；仅展示已拉取缓存窗口内的会话。'
+              ? "当前筛选条件下暂无会话记录，可调整时间范围、账号或模型后重试。"
+              : "点击右上角「刷新数据」拉取消耗明细后查看；仅展示已拉取缓存窗口内的会话。"
           }
         />
       ) : (
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3 dark:border-zinc-800">
-            <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">会话明细</h3>
+            <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">
+              会话明细
+            </h3>
             <span className="text-xs text-slate-400">
               {data
                 ? `共 ${data.total.toLocaleString()} 条会话 · 区间合计 ${fmtCredits(data.credits_total)} 积分`
-                : ''}
+                : ""}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -433,7 +470,9 @@ export default function SessionsTab({
                   <th className="px-4 py-2 text-left">时间</th>
                   <th className="px-4 py-2 text-left">账号</th>
                   {/* Qoder 官网无会话说明字段（name 为空）→ 该页隐藏此列，不展示空列 */}
-                  {scope !== 'qoder' && <th className="px-4 py-2 text-left">会话说明</th>}
+                  {scope !== "qoder" && (
+                    <th className="px-4 py-2 text-left">会话说明</th>
+                  )}
                   <th className="px-4 py-2 text-left">模型</th>
                   <th className="px-4 py-2 text-right">消耗积分</th>
                   {richColumns && (
@@ -455,7 +494,7 @@ export default function SessionsTab({
                       <th className="px-4 py-2 text-right">费用</th>
                     </>
                   )}
-                  {scope === 'qoder' && (
+                  {scope === "qoder" && (
                     <>
                       <th
                         className="px-4 py-2 text-right"
@@ -463,7 +502,10 @@ export default function SessionsTab({
                       >
                         原价 / 折扣
                       </th>
-                      <th className="px-4 py-2 text-right" title="官网 cost（实际费用）">
+                      <th
+                        className="px-4 py-2 text-right"
+                        title="官网 cost（实际费用）"
+                      >
                         费用
                       </th>
                     </>
@@ -481,7 +523,9 @@ export default function SessionsTab({
                       scope={scope}
                       selCol={selCol}
                       selected={Boolean(selected[rowKey])}
-                      onToggleSelected={(shift) => toggleSelected(rowKey, r, shift)}
+                      onToggleSelected={(shift) =>
+                        toggleSelected(rowKey, r, shift)
+                      }
                       richColumns={richColumns}
                       showCacheCost={showCacheCost}
                       showPreview={showPreview}
@@ -491,7 +535,12 @@ export default function SessionsTab({
                 {data && data.rows.length === 0 && (
                   <tr>
                     <td
-                      colSpan={columnCount(scope, selCol, richColumns, showCacheCost)}
+                      colSpan={columnCount(
+                        scope,
+                        selCol,
+                        richColumns,
+                        showCacheCost,
+                      )}
                       className="px-4 py-6 text-center text-xs text-slate-400"
                     >
                       当前筛选条件下无会话记录
@@ -576,19 +625,26 @@ function SessionRow({
   return (
     <tr
       className={`row-hover cursor-pointer border-t border-slate-200/70 dark:border-zinc-800${
-        selected ? ' bg-brand-500/10 dark:bg-brand-500/10' : ''
+        selected ? " bg-brand-500/10 dark:bg-brand-500/10" : ""
       }`}
       onClick={(e) => onToggleSelected(e.shiftKey)}
       // Shift + 点击在浏览器里会顺带扩展文本选区，这里压掉，避免连选时整表文字被刷蓝
       // （复选框/按钮自身不走这条：拦 mousedown 会影响其激活行为）
       onMouseDown={(e) => {
         const t = e.target as HTMLElement | null;
-        if (e.shiftKey && !t?.closest('input,button')) e.preventDefault();
+        if (e.shiftKey && !t?.closest("input,button")) e.preventDefault();
       }}
-      title={selected ? '点击取消选中（按住 Shift 连选区间）' : '点击选中加入合计（按住 Shift 连选区间）'}
+      title={
+        selected
+          ? "点击取消选中（按住 Shift 连选区间）"
+          : "点击选中加入合计（按住 Shift 连选区间）"
+      }
     >
       {selCol && (
-        <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+        <td
+          className="px-2 py-2 text-center"
+          onClick={(e) => e.stopPropagation()}
+        >
           <input
             type="checkbox"
             className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500"
@@ -596,7 +652,11 @@ function SessionRow({
             // 切换统一走 onClick（click 事件稳定携带 shiftKey）；onChange 留空只为受控态闭嘴
             onChange={() => {}}
             onClick={(e) => onToggleSelected(e.shiftKey)}
-            title={selected ? '移出已选合计（按住 Shift 连选区间）' : '加入已选合计（按住 Shift 连选区间）'}
+            title={
+              selected
+                ? "移出已选合计（按住 Shift 连选区间）"
+                : "加入已选合计（按住 Shift 连选区间）"
+            }
           />
         </td>
       )}
@@ -607,12 +667,12 @@ function SessionRow({
         {r.account_name || r.user_id}
       </td>
       {/* Qoder 官网无会话说明字段 → 该页不渲染说明列 */}
-      {scope !== 'qoder' && (
+      {scope !== "qoder" && (
         <td
           className="max-w-[260px] truncate px-4 py-2 text-xs"
           title={showPreview ? r.preview : undefined}
         >
-          {showPreview ? r.preview || '—' : '—'}
+          {showPreview ? r.preview || "—" : "—"}
         </td>
       )}
       <td className="whitespace-nowrap px-4 py-2 text-xs">
@@ -639,7 +699,7 @@ function SessionRow({
         >
           {r.input_tokens || r.output_tokens
             ? `${fmtTokens(r.input_tokens)} / ${fmtTokens(r.output_tokens)}`
-            : '—'}
+            : "—"}
         </td>
       )}
       {showCacheCost && (
@@ -654,31 +714,35 @@ function SessionRow({
           >
             {r.cache_read_tokens || r.cache_write_tokens
               ? `${fmtTokens(r.cache_read_tokens)} / ${fmtTokens(r.cache_write_tokens)}`
-              : '—'}
+              : "—"}
           </td>
           <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
-            {r.cost_money > 0 ? `$${r.cost_money.toFixed(4)}` : '—'}
+            {r.cost_money > 0 ? `$${r.cost_money.toFixed(4)}` : "—"}
           </td>
         </>
       )}
-      {scope === 'qoder' && (
+      {scope === "qoder" && (
         <>
           <td
             className="whitespace-nowrap px-4 py-2 text-right text-xs tabular-nums text-slate-500"
             title={
-              r.original_cost != null ? `原价费用 ${r.original_cost.toFixed(4)}` : undefined
+              r.original_cost != null
+                ? `原价费用 ${r.original_cost.toFixed(4)}`
+                : undefined
             }
           >
             {r.original_credits != null
               ? `${fmtCredits(r.original_credits)}${
-                  r.discount_factor != null && r.discount_factor > 0 && r.discount_factor < 1
-                    ? ` · ${(r.discount_factor * 10).toFixed(1).replace(/\.0$/, '')} 折`
-                    : ''
+                  r.discount_factor != null &&
+                  r.discount_factor > 0 &&
+                  r.discount_factor < 1
+                    ? ` · ${(r.discount_factor * 10).toFixed(1).replace(/\.0$/, "")} 折`
+                    : ""
                 }`
-              : '—'}
+              : "—"}
           </td>
           <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
-            {r.cost_money > 0 ? r.cost_money.toFixed(4) : '—'}
+            {r.cost_money > 0 ? r.cost_money.toFixed(4) : "—"}
           </td>
         </>
       )}

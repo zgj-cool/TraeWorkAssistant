@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { Eraser, Save } from 'lucide-react';
-import { Modal, Spinner } from '../ui';
-import { api } from '../../lib/tauri';
-import { useAppStore } from '../../store';
-import { withMinDelay } from '../../lib/delay';
-import type { TraeModelMeta, TraeRateWindow } from '../../types';
+import { useEffect, useRef, useState } from "react";
+import { Eraser, Save } from "lucide-react";
+import { Modal, Spinner } from "../ui";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../store";
+import { withMinDelay } from "../../lib/delay";
+import type { TraeModelMeta, TraeRateWindow } from "../../types";
 
 /**
  * Buddy/Qoder 模型目录池级人工覆盖编辑弹框（kv pool_model_meta，键 pool|canonical）。
@@ -19,13 +19,16 @@ import type { TraeModelMeta, TraeRateWindow } from '../../types';
 /** 表单数值解析：空串 → null（未设置）；非法数字或负数返回 NaN 由调用方拦截 */
 const numOrNull = (s: string) => {
   const t = s.trim();
-  if (t === '') return null;
+  if (t === "") return null;
   const n = Number(t);
   // 倍率无负值语义；min="0" 只约束 spinner，需在保存侧拦截
   return Number.isFinite(n) && n >= 0 ? n : NaN;
 };
 
-const POOL_LABELS: Record<'buddy' | 'qoder', string> = { buddy: 'Buddy', qoder: 'Qoder' };
+const POOL_LABELS: Record<"buddy" | "qoder", string> = {
+  buddy: "Buddy",
+  qoder: "Qoder",
+};
 
 export default function PoolModelMetaModal({
   pool,
@@ -33,7 +36,7 @@ export default function PoolModelMetaModal({
   onClose,
   onSaved,
 }: {
-  pool: 'buddy' | 'qoder';
+  pool: "buddy" | "qoder";
   /** null = 关闭态 */
   model: { id: string } | null;
   onClose: () => void;
@@ -41,13 +44,13 @@ export default function PoolModelMetaModal({
   onSaved: () => void;
 }) {
   const pushToast = useAppStore((s) => s.pushToast);
-  const [label, setLabel] = useState('');
-  const [rate, setRate] = useState('');
+  const [label, setLabel] = useState("");
+  const [rate, setRate] = useState("");
   // 倍率时段规则行级表单（与 Trae 编辑弹框同款交互）
   const [windows, setWindows] = useState<
     { start: string; end: string; rate: string; label: string }[]
   >([]);
-  const [enabled, setEnabled] = useState<'' | 'true' | 'false'>('');
+  const [enabled, setEnabled] = useState<"" | "true" | "false">("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -60,27 +63,33 @@ export default function PoolModelMetaModal({
     reqSeq.current += 1;
     const seq = reqSeq.current;
     setLoading(true);
-    setLabel('');
-    setRate('');
+    setLabel("");
+    setRate("");
     setWindows([]);
-    setEnabled('');
+    setEnabled("");
     setHasManual(false);
     void api.apiServer
       .poolMetaGet(pool, model.id)
       .then((known) => {
         if (reqSeq.current !== seq) return;
         setHasManual(known != null);
-        setLabel(known?.label ?? '');
-        setRate(known?.rate != null ? String(known.rate) : '');
+        setLabel(known?.label ?? "");
+        setRate(known?.rate != null ? String(known.rate) : "");
         setWindows(
           (known?.rate_windows ?? []).map((w) => ({
             start: w.start,
             end: w.end,
             rate: String(w.rate),
-            label: w.label ?? '',
+            label: w.label ?? "",
           })),
         );
-        setEnabled(known?.enabled === true ? 'true' : known?.enabled === false ? 'false' : '');
+        setEnabled(
+          known?.enabled === true
+            ? "true"
+            : known?.enabled === false
+              ? "false"
+              : "",
+        );
       })
       .catch(() => {})
       .finally(() => {
@@ -91,13 +100,13 @@ export default function PoolModelMetaModal({
 
   if (!model) return null;
   const inputCls =
-    'h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200';
+    "h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200";
   const metaInputCls = loading ? `${inputCls} opacity-60` : inputCls;
 
   const save = async () => {
     const rateNum = numOrNull(rate);
     if (Number.isNaN(rateNum)) {
-      pushToast('error', '数值字段格式不正确，请检查倍率');
+      pushToast("error", "数值字段格式不正确，请检查倍率");
       return;
     }
     // 时段规则：时刻须为合法 HH:MM、倍率须为非负有限数、起止不得相等
@@ -108,15 +117,18 @@ export default function PoolModelMetaModal({
       const wr = numOrNull(w.rate);
       const validHhmm = (s: string) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(s);
       if (!validHhmm(start) || !validHhmm(end)) {
-        pushToast('error', `第 ${i + 1} 条时段规则：时刻格式应为 HH:MM（如 12:00）`);
+        pushToast(
+          "error",
+          `第 ${i + 1} 条时段规则：时刻格式应为 HH:MM（如 12:00）`,
+        );
         return;
       }
       if (start === end) {
-        pushToast('error', `第 ${i + 1} 条时段规则：起止时刻不能相同`);
+        pushToast("error", `第 ${i + 1} 条时段规则：起止时刻不能相同`);
         return;
       }
       if (wr == null || Number.isNaN(wr)) {
-        pushToast('error', `第 ${i + 1} 条时段规则：窗口倍率必填且不能为负`);
+        pushToast("error", `第 ${i + 1} 条时段规则：窗口倍率必填且不能为负`);
         return;
       }
       wins.push({ start, end, rate: wr, label: w.label.trim() || null });
@@ -126,19 +138,19 @@ export default function PoolModelMetaModal({
       rate: rateNum,
       // 空列表 = 未设置（不落空数组）
       rate_windows: wins.length > 0 ? wins : null,
-      enabled: enabled === '' ? null : enabled === 'true',
+      enabled: enabled === "" ? null : enabled === "true",
     };
     setSaving(true);
     try {
       await withMinDelay(api.apiServer.poolMetaSet(pool, model.id, meta), 300);
       pushToast(
-        'success',
+        "success",
         `已保存 ${model.id} 人工覆盖（${POOL_LABELS[pool]} 池；目录同步不覆盖人工值）`,
       );
       onClose();
       onSaved();
     } catch (err) {
-      pushToast('error', `保存失败：${String(err)}`);
+      pushToast("error", `保存失败：${String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -148,11 +160,11 @@ export default function PoolModelMetaModal({
     setClearing(true);
     try {
       await withMinDelay(api.apiServer.poolMetaClear(pool, model.id), 300);
-      pushToast('success', `已清除 ${model.id} 人工覆盖，恢复上游同步值`);
+      pushToast("success", `已清除 ${model.id} 人工覆盖，恢复上游同步值`);
       onClose();
       onSaved();
     } catch (err) {
-      pushToast('error', `清除失败：${String(err)}`);
+      pushToast("error", `清除失败：${String(err)}`);
     } finally {
       setClearing(false);
     }
@@ -176,10 +188,14 @@ export default function PoolModelMetaModal({
               title="清除人工覆盖，恢复上游同步值"
             >
               <Eraser size={14} />
-              {clearing ? '清除中…' : '清除人工值'}
+              {clearing ? "清除中…" : "清除人工值"}
             </button>
           )}
-          <button className="btn-ghost" onClick={onClose} disabled={saving || clearing}>
+          <button
+            className="btn-ghost"
+            onClick={onClose}
+            disabled={saving || clearing}
+          >
             取消
           </button>
           <button
@@ -188,18 +204,20 @@ export default function PoolModelMetaModal({
             disabled={saving || loading || clearing}
           >
             {saving ? <Spinner className="text-white" /> : <Save size={15} />}
-            {saving ? '保存中…' : '保存'}
+            {saving ? "保存中…" : "保存"}
           </button>
         </>
       }
     >
       <p className="mb-3 text-xs text-slate-400 dark:text-zinc-500">
-        人工覆盖优先于上游同步值（目录同步<b>不会覆盖</b>人工值）；<b>留空 = 未设置</b>，
-        交由上游目录数据。
+        人工覆盖优先于上游同步值（目录同步<b>不会覆盖</b>人工值）；
+        <b>留空 = 未设置</b>， 交由上游目录数据。
       </p>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">展示名</label>
+          <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">
+            展示名
+          </label>
           <input
             className={metaInputCls}
             value={label}
@@ -236,7 +254,10 @@ export default function PoolModelMetaModal({
               className="btn-ghost !px-1.5 !py-0.5 text-[11px]"
               disabled={loading}
               onClick={() =>
-                setWindows((prev) => [...prev, { start: '12:00', end: '14:00', rate: '', label: '' }])
+                setWindows((prev) => [
+                  ...prev,
+                  { start: "12:00", end: "14:00", rate: "", label: "" },
+                ])
               }
             >
               + 添加时段
@@ -257,7 +278,9 @@ export default function PoolModelMetaModal({
                     disabled={loading}
                     onChange={(e) =>
                       setWindows((prev) =>
-                        prev.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)),
+                        prev.map((x, j) =>
+                          j === i ? { ...x, start: e.target.value } : x,
+                        ),
                       )
                     }
                   />
@@ -269,7 +292,9 @@ export default function PoolModelMetaModal({
                     disabled={loading}
                     onChange={(e) =>
                       setWindows((prev) =>
-                        prev.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)),
+                        prev.map((x, j) =>
+                          j === i ? { ...x, end: e.target.value } : x,
+                        ),
                       )
                     }
                   />
@@ -283,7 +308,9 @@ export default function PoolModelMetaModal({
                     disabled={loading}
                     onChange={(e) =>
                       setWindows((prev) =>
-                        prev.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)),
+                        prev.map((x, j) =>
+                          j === i ? { ...x, rate: e.target.value } : x,
+                        ),
                       )
                     }
                   />
@@ -294,7 +321,9 @@ export default function PoolModelMetaModal({
                     disabled={loading}
                     onChange={(e) =>
                       setWindows((prev) =>
-                        prev.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)),
+                        prev.map((x, j) =>
+                          j === i ? { ...x, label: e.target.value } : x,
+                        ),
                       )
                     }
                   />
@@ -303,7 +332,9 @@ export default function PoolModelMetaModal({
                     className="btn-ghost !px-1.5 !py-0.5 text-[11px] text-rose-500"
                     disabled={loading}
                     title="删除该时段"
-                    onClick={() => setWindows((prev) => prev.filter((_, j) => j !== i))}
+                    onClick={() =>
+                      setWindows((prev) => prev.filter((_, j) => j !== i))
+                    }
                   >
                     删除
                   </button>
@@ -313,15 +344,20 @@ export default function PoolModelMetaModal({
           )}
           <p className="mt-1 text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
             命中窗口按窗口倍率计费与调度，未命中回落基准倍率；结束早于开始表示跨午夜
-            （如 22:00–08:00）。时段生效中时目录倍率列会标注「闲时」并回显基准值。
+            （如
+            22:00–08:00）。时段生效中时目录倍率列会标注「闲时」并回显基准值。
           </p>
         </div>
         <div>
-          <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">模型启用</label>
+          <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">
+            模型启用
+          </label>
           <select
             className={metaInputCls}
             value={enabled}
-            onChange={(e) => setEnabled(e.target.value as '' | 'true' | 'false')}
+            onChange={(e) =>
+              setEnabled(e.target.value as "" | "true" | "false")
+            }
             disabled={loading}
           >
             <option value="">未设置（默认启用）</option>

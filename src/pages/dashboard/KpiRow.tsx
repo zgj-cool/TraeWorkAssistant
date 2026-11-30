@@ -1,6 +1,9 @@
-import { StatCard } from '../../components/ui';
-import { fmtCredits } from '../../lib/format';
-import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../lib/creditsExpiry';
+import { StatCard } from "../../components/ui";
+import { fmtCredits } from "../../lib/format";
+import {
+  DEFAULT_CREDITS_EXPIRY_DAYS,
+  normalizeCreditsExpiryDays,
+} from "../../lib/creditsExpiry";
 
 /**
  * 积分看板 KPI 统计面板（credits-dashboard-plan.md §2）。
@@ -9,7 +12,7 @@ import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../l
  */
 
 /** 数据源平台维度（Tab 内部过滤用；页面级已固定为单平台，无「全部」混合口径） */
-export type PlatformScope = 'trae' | 'buddy' | 'qoder';
+export type PlatformScope = "trae" | "buddy" | "qoder";
 
 /** 单平台 KPI 口径（credits-dashboard-plan.md §2.1） */
 export interface PlatformKpi {
@@ -39,7 +42,7 @@ export default function KpiRow({
 }: {
   kpi: PlatformKpi;
   /** 页面所属平台（决定 hint 文案） */
-  platform: 'trae' | 'buddy' | 'qoder';
+  platform: "trae" | "buddy" | "qoder";
   /** 本地日期 YYYY-MM-DD（今日新增/消耗卡 hint） */
   today: string;
   /** 可用积分总数卡 hint（Buddy 缓存/stale 状态说明；无数据时缺省） */
@@ -54,11 +57,17 @@ export default function KpiRow({
   expiryDays?: number;
 }) {
   const days = normalizeCreditsExpiryDays(expiryDays);
-  const label = platform === 'trae' ? 'Trae' : platform === 'buddy' ? 'Buddy' : 'Qoder';
+  const label =
+    platform === "trae" ? "Trae" : platform === "buddy" ? "Buddy" : "Qoder";
   const avg = kpi.accounts > 0 ? kpi.totalCredits / kpi.accounts : 0;
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-      <StatCard label="账号数" value={kpi.accounts} hint={`${label} ${kpi.accounts} 个账号`} tone="brand" />
+      <StatCard
+        label="账号数"
+        value={kpi.accounts}
+        hint={`${label} ${kpi.accounts} 个账号`}
+        tone="brand"
+      />
       <StatCard
         label="可用积分总数"
         value={fmtCredits(kpi.totalCredits)}
@@ -67,7 +76,7 @@ export default function KpiRow({
       />
       <StatCard
         label="平均可用积分"
-        value={kpi.accounts > 0 ? Math.round(avg).toLocaleString() : '0'}
+        value={kpi.accounts > 0 ? Math.round(avg).toLocaleString() : "0"}
         hint="平台内平均"
         tone="blue"
       />
@@ -75,36 +84,36 @@ export default function KpiRow({
         label="积分包总数"
         value={String(kpi.packages)}
         hint={
-          platform === 'trae'
-            ? '积分包 + 会员包计数'
-            : platform === 'qoder'
-              ? '剩余积分包 + Plan 订阅重置 · 已用完不计（与到期日历一致）'
-              : '剩余积分包（已用完不计）'
+          platform === "trae"
+            ? "积分包 + 会员包计数"
+            : platform === "qoder"
+              ? "剩余积分包 + Plan 订阅重置 · 已用完不计（与到期日历一致）"
+              : "剩余积分包（已用完不计）"
         }
         tone="amber"
       />
       <StatCard
         label="今日新增积分"
         value={fmtCredits(kpi.todayEarned)}
-        hint={[today, earnedHint].filter(Boolean).join(' · ')}
+        hint={[today, earnedHint].filter(Boolean).join(" · ")}
         tone="green"
       />
       {/* 今日消耗：null（差分不可比）显示「—」，避免与真实零消耗混淆（审查修复） */}
       <StatCard
         label="今日消耗积分"
-        value={kpi.todayConsumed == null ? '—' : fmtCredits(kpi.todayConsumed)}
+        value={kpi.todayConsumed == null ? "—" : fmtCredits(kpi.todayConsumed)}
         hint={consumedHint ?? today}
-        tone={(kpi.todayConsumed ?? 0) > 0 ? 'red' : 'green'}
+        tone={(kpi.todayConsumed ?? 0) > 0 ? "red" : "green"}
       />
       <StatCard
         label={`${days} 天内到期`}
         value={fmtCredits(kpi.expiring7d)}
         hint={
-          platform === 'qoder'
-            ? '积分包 + Plan 订阅重置额度 · 见到期日历'
-            : '按剩余积分额度合计 · 见到期日历'
+          platform === "qoder"
+            ? "积分包 + Plan 订阅重置额度 · 见到期日历"
+            : "按剩余积分额度合计 · 见到期日历"
         }
-        tone={kpi.expiring7d > 0 ? 'red' : 'green'}
+        tone={kpi.expiring7d > 0 ? "red" : "green"}
       />
     </div>
   );

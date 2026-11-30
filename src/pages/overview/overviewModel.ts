@@ -1,5 +1,8 @@
-import { dateStrToEndTs } from '../../lib/format';
-import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../lib/creditsExpiry';
+import { dateStrToEndTs } from "../../lib/format";
+import {
+  DEFAULT_CREDITS_EXPIRY_DAYS,
+  normalizeCreditsExpiryDays,
+} from "../../lib/creditsExpiry";
 import type {
   AccountView,
   QoderAccountView,
@@ -13,7 +16,7 @@ import type {
   WbCreditsResult,
   WbUsageOfficialAll,
   WorkBuddyAccountView,
-} from '../../types';
+} from "../../types";
 
 /** 长期有效包哨兵（与 ExpiryTab / Rust pack_to_detail 同口径） */
 export const PERPETUAL_TS = 4102444800;
@@ -23,10 +26,10 @@ const ALERT_SEC = 24 * 3600;
 const EXPIRY_DAYS = DEFAULT_CREDITS_EXPIRY_DAYS;
 
 /** 总览只展示积分型平台（豆包为额度口径，不参与本页） */
-export type PlatformKey = 'trae' | 'buddy' | 'qoder';
+export type PlatformKey = "trae" | "buddy" | "qoder";
 
-/** API 网关用量桶（Token 统计来源；与三平台分账口径一一对应 + 自定义/BuddyAI 独立桶） */
-export type GatewayPoolKey = 'trae' | 'buddy' | 'buddy-ai' | 'custom' | 'qoder';
+/** API 网关用量桶（Token 统计来源；与三平台分账口径一一对应） */
+export type GatewayPoolKey = "trae" | "buddy" | "qoder";
 
 /** 网关账号 token 消耗行（分账号展示，随平台面板内嵌） */
 export interface TokenAccountRow {
@@ -140,6 +143,8 @@ export interface OverviewData {
   qoderWeb?: QoderWebUsage | null;
   /** API 网关五桶今日用量（Token 消耗统计来源；缺省 = 未接入/加载失败） */
   gwUsage?: Partial<Record<GatewayPoolKey, UsageDayView[] | null>>;
+  /** 可见平台集（按侧边栏应用显隐派生）；缺省 = 全部可见，老调用行为不变 */
+  visiblePlatforms?: PlatformKey[];
   nowMs?: number;
   /** 到期提醒窗口（天，3 / 5 / 7）：缺省 7 天；读取设置项 credits_expiry_days */
   expiryDays?: number;
@@ -158,13 +163,15 @@ function round(n: number): number {
 }
 
 function sumDefined(values: (number | null | undefined)[]): number | null {
-  const nums = values.filter((v): v is number => v != null && Number.isFinite(v));
+  const nums = values.filter(
+    (v): v is number => v != null && Number.isFinite(v),
+  );
   return nums.length ? round(nums.reduce((s, n) => s + n, 0)) : null;
 }
 
 function localDate(ms: number): string {
   const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function alert(
@@ -175,7 +182,14 @@ function alert(
   reason: string,
   view: ViewKey,
 ): void {
-  out.push({ id: `${platform}-${user_id}-${reason}`, platform, user_id, name, reason, view });
+  out.push({
+    id: `${platform}-${user_id}-${reason}`,
+    platform,
+    user_id,
+    name,
+    reason,
+    view,
+  });
 }
 
 function finish(
@@ -218,7 +232,9 @@ export function summarizeTrae(
   const todayValues = (usage?.accounts ?? [])
     .map((a) => a.daily.find((d) => d.date.slice(0, 10) === today)?.credits)
     .filter((v): v is number => v != null && Number.isFinite(v));
-  const usedToday = todayValues.length ? round(todayValues.reduce((s, n) => s + n, 0)) : null;
+  const usedToday = todayValues.length
+    ? round(todayValues.reduce((s, n) => s + n, 0))
+    : null;
   const alerts: PlatformAlert[] = [];
   const expiringDetails: ExpiringDetail[] = [];
   let expiring = 0;
@@ -228,7 +244,11 @@ export function summarizeTrae(
     const packs = a.credit_packs ?? [];
     if (a.credit_packs != null) hasPacks = true;
     const soon = packs.filter(
-      (p) => p.remaining > 0 && p.expire_time > 0 && p.expire_time < PERPETUAL_TS && p.expire_time <= windowEnd,
+      (p) =>
+        p.remaining > 0 &&
+        p.expire_time > 0 &&
+        p.expire_time < PERPETUAL_TS &&
+        p.expire_time <= windowEnd,
     );
     if (soon.length) {
       const amount = round(soon.reduce((s, p) => s + p.remaining, 0));
@@ -240,7 +260,7 @@ export function summarizeTrae(
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
         nearestExpire: Math.min(...soon.map((p) => p.expire_time)),
-        view: 'credits',
+        view: "credits",
       });
     } else if (
       a.credit_packs == null &&
@@ -255,18 +275,18 @@ export function summarizeTrae(
         reason: `积分 ${days} 天内到期（未刷新明细）`,
         credits: null,
         nearestExpire: a.credits_expire_at,
-        view: 'credits',
+        view: "credits",
       });
     }
     if (a.jwt_exp_hours != null && a.jwt_exp_hours <= 24) {
-      alert(alerts, 'trae', a.user_id, a.name, '凭证 24h 内到期', 'accounts');
+      alert(alerts, "trae", a.user_id, a.name, "凭证 24h 内到期", "accounts");
     } else if (a.refresh_token_invalid) {
-      alert(alerts, 'trae', a.user_id, a.name, '需重新 OAuth 登录', 'accounts');
+      alert(alerts, "trae", a.user_id, a.name, "需重新 OAuth 登录", "accounts");
     }
   }
 
   return finish(
-    'trae',
+    "trae",
     accounts.length,
     accounts.filter((a) => a.checked_today).length,
     sumDefined(accounts.map((a) => a.remaining_credits)),
@@ -275,8 +295,8 @@ export function summarizeTrae(
     alerts,
     expiringDetails,
     [
-      usedToday == null ? '官网明细暂无数据' : '官网消耗明细',
-      usage?.cached ? '官网明细缓存' : '',
+      usedToday == null ? "官网明细暂无数据" : "官网消耗明细",
+      usage?.cached ? "官网明细缓存" : "",
     ].filter(Boolean),
   );
 }
@@ -302,9 +322,20 @@ export function summarizeBuddy(
   let hasCredits = creditsAccounts.length > 0;
 
   for (const a of accounts) {
-    if (a.needs_relogin) alert(alerts, 'buddy', a.id, a.nickname, '需重新登录', 'buddy-accounts');
-    else if (a.access_token_expires_at != null && a.access_token_expires_at <= nowSec + ALERT_SEC) {
-      alert(alerts, 'buddy', a.id, a.nickname, '凭证 24h 内到期', 'buddy-accounts');
+    if (a.needs_relogin)
+      alert(alerts, "buddy", a.id, a.nickname, "需重新登录", "buddy-accounts");
+    else if (
+      a.access_token_expires_at != null &&
+      a.access_token_expires_at <= nowSec + ALERT_SEC
+    ) {
+      alert(
+        alerts,
+        "buddy",
+        a.id,
+        a.nickname,
+        "凭证 24h 内到期",
+        "buddy-accounts",
+      );
     }
   }
   for (const a of creditsAccounts) {
@@ -326,7 +357,7 @@ export function summarizeBuddy(
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
         nearestExpire: Math.min(...soon.map((p) => p.expire_ts as number)),
-        view: 'buddy-credits',
+        view: "buddy-credits",
       });
     }
   }
@@ -337,15 +368,20 @@ export function summarizeBuddy(
   const sourceNote =
     officialToday != null
       ? official?.stale
-        ? '官网用量（缓存已过期）'
-        : '官网用量'
-      : '官网用量暂无数据';
+        ? "官网用量（缓存已过期）"
+        : "官网用量"
+      : "官网用量暂无数据";
 
   return finish(
-    'buddy',
+    "buddy",
     accounts.length,
-    new Set(checkin.filter((r) => r.date === today && r.status !== 'fail').map((r) => r.user_id)).size,
-    sumDefined(creditsAccounts.map((a) => a.balance)) ?? sumDefined(accounts.map((a) => a.credits_balance)),
+    new Set(
+      checkin
+        .filter((r) => r.date === today && r.status !== "fail")
+        .map((r) => r.user_id),
+    ).size,
+    sumDefined(creditsAccounts.map((a) => a.balance)) ??
+      sumDefined(accounts.map((a) => a.credits_balance)),
     usedToday,
     hasCredits ? round(expiring) : null,
     alerts,
@@ -378,16 +414,27 @@ export function summarizeQoder(
   let hasCredits = creditsAccounts.length > 0;
 
   for (const a of accounts) {
-    if (a.needs_relogin) alert(alerts, 'qoder', a.id, a.nickname, '需重新登录', 'qoder-accounts');
-    else if (a.token_expires_at != null && a.token_expires_at <= nowSec + ALERT_SEC) {
-      alert(alerts, 'qoder', a.id, a.nickname, '凭证 24h 内到期', 'qoder-accounts');
+    if (a.needs_relogin)
+      alert(alerts, "qoder", a.id, a.nickname, "需重新登录", "qoder-accounts");
+    else if (
+      a.token_expires_at != null &&
+      a.token_expires_at <= nowSec + ALERT_SEC
+    ) {
+      alert(
+        alerts,
+        "qoder",
+        a.id,
+        a.nickname,
+        "凭证 24h 内到期",
+        "qoder-accounts",
+      );
     }
   }
   for (const a of creditsAccounts) {
     const pkgs = a.packages ?? [];
     // 明细已含 plan 订阅配额包（R-11 逐包口径）→ 不再按聚合口径补订阅额度，
     // 判定与积分看板 KPI / 到期日历同款（some 不过滤 amount）
-    const hasPlanPkg = pkgs.some((p) => p.source === 'plan');
+    const hasPlanPkg = pkgs.some((p) => p.source === "plan");
     const active = pkgs.filter((p) => p.amount == null || p.amount > 0);
     const soon = active.filter((p) => {
       const end = dateStrToEndTs(p.expire_at);
@@ -402,8 +449,10 @@ export function summarizeQoder(
         name: a.name,
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
-        nearestExpire: Math.min(...soon.map((p) => dateStrToEndTs(p.expire_at) as number)),
-        view: 'qoder-credits',
+        nearestExpire: Math.min(
+          ...soon.map((p) => dateStrToEndTs(p.expire_at) as number),
+        ),
+        view: "qoder-credits",
       });
     }
     // 订阅额度在窗口内重置：与积分看板同口径——明细未含 plan 包时按 plan_credits
@@ -426,7 +475,7 @@ export function summarizeQoder(
         reason: `订阅积分 ${days} 天内重置`,
         credits: amount,
         nearestExpire: planEnd,
-        view: 'qoder-credits',
+        view: "qoder-credits",
       });
     }
   }
@@ -436,18 +485,26 @@ export function summarizeQoder(
   let usedToday: number | null;
   if (usedByUid) {
     const vals = [...usedByUid.values()];
-    usedToday = vals.length ? round(vals.reduce((s, v) => s + v.credits, 0)) : null;
+    usedToday = vals.length
+      ? round(vals.reduce((s, v) => s + v.credits, 0))
+      : null;
   } else {
     const collectUsed = webCollect?.summary?.usage_today;
     usedToday = collectUsed != null ? round(collectUsed) : null;
   }
-  const collectedTotal = webCollect?.accounts_total ?? webCollect?.accounts?.length ?? 0;
+  const collectedTotal =
+    webCollect?.accounts_total ?? webCollect?.accounts?.length ?? 0;
   const sourceNote = `官网采集 ${collectedTotal}/${accounts.length} 账号`;
   return finish(
-    'qoder',
+    "qoder",
     accounts.length,
-    new Set(checkin.filter((r) => r.date === today && r.status !== 'fail').map((r) => r.user_id)).size,
-    sumDefined(creditsAccounts.map((a) => a.total)) ?? sumDefined(accounts.map((a) => a.credits_balance)),
+    new Set(
+      checkin
+        .filter((r) => r.date === today && r.status !== "fail")
+        .map((r) => r.user_id),
+    ).size,
+    sumDefined(creditsAccounts.map((a) => a.total)) ??
+      sumDefined(accounts.map((a) => a.credits_balance)),
     usedToday,
     hasCredits ? round(expiring) : null,
     alerts,
@@ -456,20 +513,37 @@ export function summarizeQoder(
   );
 }
 
-/** 网关特殊 uid 的展示名（非真实账号：自定义池固定 uid / 无健康账号 / 工具代执行） */
+/** 网关特殊 uid 的展示名（非真实账号：无健康账号 / 工具代执行） */
 const GW_SENTINEL_NAMES: Record<string, string> = {
-  custom: '自定义模型',
-  none: '未归属账号',
-  'wb-toolexec': '工具代执行',
+  none: "未归属账号",
+  "wb-toolexec": "工具代执行",
 };
 
 /** 桶内当日单日统计（后端按日历窗口返回；无当日条目返回 null，不用其它日期冒充） */
-function todayUsage(days: UsageDayView[] | null | undefined, today: string): UsageDayView | null {
+function todayUsage(
+  days: UsageDayView[] | null | undefined,
+  today: string,
+): UsageDayView | null {
   return days?.find((d) => d.date.slice(0, 10) === today) ?? null;
 }
 
-/** 总览 Token 只取三平台池（自定义 / BuddyAI 为独立桶，见 API 管理页用量统计） */
-const OVERVIEW_TOKEN_POOLS: PlatformKey[] = ['trae', 'buddy', 'qoder'];
+/** 总览 Token 只取三平台池（trae / buddy / qoder） */
+const OVERVIEW_TOKEN_POOLS: PlatformKey[] = ["trae", "buddy", "qoder"];
+
+/** 全部可进入总览的平台（顺序与卡片渲染顺序一致） */
+const ALL_PLATFORMS: PlatformKey[] = ["trae", "buddy", "qoder"];
+
+/**
+ * 可见平台集：侧边栏隐藏的应用不参与总览聚合。
+ * 缺省（未传 visiblePlatforms）= 全部可见，保证既有调用与测试行为不变；
+ * 非法/未知值一律丢弃（与后端 app_settings 白名单口径一致）。
+ */
+function visibleSet(data: OverviewData): Set<PlatformKey> {
+  const list = data.visiblePlatforms;
+  return new Set(
+    list ? ALL_PLATFORMS.filter((k) => list.includes(k)) : ALL_PLATFORMS,
+  );
+}
 
 function emptyPool(): TokenPoolSummary {
   return { prompt: null, completion: null, total: null, rows: [] };
@@ -480,7 +554,10 @@ function emptyPool(): TokenPoolSummary {
  * 合计取单日统计的 prompt/completion（权威口径）；明细取 account_tokens（按账号分账）。
  * 账号名从各平台账号池解析，解析不到回落 uid / 固定标签。
  */
-export function summarizeGatewayTokens(data: OverviewData, nowMs = Date.now()): TokenSummary {
+export function summarizeGatewayTokens(
+  data: OverviewData,
+  nowMs = Date.now(),
+): TokenSummary {
   const today = localDate(nowMs);
   const names = new Map<string, string>();
   for (const a of data.traeAccounts) names.set(`trae:${a.user_id}`, a.name);
@@ -497,7 +574,10 @@ export function summarizeGatewayTokens(data: OverviewData, nowMs = Date.now()): 
   let completion = 0;
   let hasData = false;
 
-  for (const key of OVERVIEW_TOKEN_POOLS) {
+  // 隐藏平台既不计入合计也不出明细（与卡片、KPI 口径同源）
+  const visible = visibleSet(data);
+  const tokenPools = OVERVIEW_TOKEN_POOLS.filter((key) => visible.has(key));
+  for (const key of tokenPools) {
     const day = todayUsage(data.gwUsage?.[key], today);
     if (!day) continue;
     hasData = true;
@@ -514,7 +594,8 @@ export function summarizeGatewayTokens(data: OverviewData, nowMs = Date.now()): 
         id: `${key}-${t.name}`,
         pool: key,
         uid: t.name,
-        name: names.get(`${key}:${t.name}`) || GW_SENTINEL_NAMES[t.name] || t.name,
+        name:
+          names.get(`${key}:${t.name}`) || GW_SENTINEL_NAMES[t.name] || t.name,
         prompt_tokens: t.prompt_tokens,
         completion_tokens: t.completion_tokens,
         total_tokens: total,
@@ -527,7 +608,7 @@ export function summarizeGatewayTokens(data: OverviewData, nowMs = Date.now()): 
   const byTotalDesc = (a: TokenAccountRow, b: TokenAccountRow) =>
     b.total_tokens - a.total_tokens || a.name.localeCompare(b.name);
   rows.sort(byTotalDesc);
-  for (const key of OVERVIEW_TOKEN_POOLS) byPlatform[key].rows.sort(byTotalDesc);
+  for (const key of tokenPools) byPlatform[key].rows.sort(byTotalDesc);
 
   return {
     prompt: hasData ? prompt : null,
@@ -550,12 +631,14 @@ export interface QoderUsedEntry {
  * 官网采集（Webview 同源 fetch，口径 = 实际扣费 credits，免费模型为 0）逐账号取当日用量。
  * 未采集账号不出现在结果中（明细列 credits=null，不回退网关/快照）。
  */
-export function qoderUsedByUid(data: OverviewData): Map<string, QoderUsedEntry> {
+export function qoderUsedByUid(
+  data: OverviewData,
+): Map<string, QoderUsedEntry> {
   const out = new Map<string, QoderUsedEntry>();
   for (const a of data.qoderWeb?.accounts ?? []) {
     out.set(a.account_id, {
       credits: round(a.summary.usage_today),
-      source: '官网采集',
+      source: "官网采集",
     });
   }
   return out;
@@ -577,65 +660,84 @@ export function summarizeCreditUsage(
   const today = localDate(nowMs);
   const qoderUsed = usedByUid ?? qoderUsedByUid(data);
   const rows: CreditUsageRow[] = [];
+  // 隐藏平台不出逐账号明细（KPI 合计 = 明细合计 的口径保持一致）
+  const visible = visibleSet(data);
 
-  const traeUsageByUid = new Map((data.traeUsage?.accounts ?? []).map((a) => [a.user_id, a]));
-  for (const a of data.traeAccounts) {
-    const day = traeUsageByUid.get(a.user_id)?.daily.find((d) => d.date.slice(0, 10) === today);
-    rows.push({
-      id: `trae-${a.user_id}`,
-      platform: 'trae',
-      uid: a.user_id,
-      name: a.name,
-      credits: day?.credits != null ? round(day.credits) : null,
-      source:
-        day?.credits != null
-          ? '官网消耗明细'
-          : data.traeUsage
-            ? '官网无今日明细'
-            : '官网明细未加载',
-    });
+  if (visible.has("trae")) {
+    const traeUsageByUid = new Map(
+      (data.traeUsage?.accounts ?? []).map((a) => [a.user_id, a]),
+    );
+    for (const a of data.traeAccounts) {
+      const day = traeUsageByUid
+        .get(a.user_id)
+        ?.daily.find((d) => d.date.slice(0, 10) === today);
+      rows.push({
+        id: `trae-${a.user_id}`,
+        platform: "trae",
+        uid: a.user_id,
+        name: a.name,
+        credits: day?.credits != null ? round(day.credits) : null,
+        source:
+          day?.credits != null
+            ? "官网消耗明细"
+            : data.traeUsage
+              ? "官网无今日明细"
+              : "官网明细未加载",
+      });
+    }
   }
 
-  const wbByUid = new Map((data.wbOfficial?.accounts ?? []).map((a) => [a.user_id, a]));
-  for (const a of data.wbAccounts) {
-    const rec = wbByUid.get(a.id);
-    rows.push({
-      id: `buddy-${a.id}`,
-      platform: 'buddy',
-      uid: a.id,
-      name: a.nickname,
-      credits: rec ? round(rec.usage_today) : null,
-      source: rec ? '官网用量' : data.wbOfficial ? '官网仅合计口径' : '官网用量未加载',
-    });
+  if (visible.has("buddy")) {
+    const wbByUid = new Map(
+      (data.wbOfficial?.accounts ?? []).map((a) => [a.user_id, a]),
+    );
+    for (const a of data.wbAccounts) {
+      const rec = wbByUid.get(a.id);
+      rows.push({
+        id: `buddy-${a.id}`,
+        platform: "buddy",
+        uid: a.id,
+        name: a.nickname,
+        credits: rec ? round(rec.usage_today) : null,
+        source: rec
+          ? "官网用量"
+          : data.wbOfficial
+            ? "官网仅合计口径"
+            : "官网用量未加载",
+      });
+    }
   }
 
   // Qoder 逐账号消耗：只认官网采集（qoderUsedByUid 统一计算）
-  for (const a of data.qoderAccounts) {
-    const hit = qoderUsed.get(a.id);
-    if (hit) {
+  if (visible.has("qoder")) {
+    for (const a of data.qoderAccounts) {
+      const hit = qoderUsed.get(a.id);
+      if (hit) {
+        rows.push({
+          id: `qoder-${a.id}`,
+          platform: "qoder",
+          uid: a.id,
+          name: a.nickname,
+          credits: hit.credits,
+          source: hit.source,
+        });
+        continue;
+      }
+      // 官网无该账号数据：保留原因标注（未采集 / 采集未覆盖该账号）
       rows.push({
         id: `qoder-${a.id}`,
-        platform: 'qoder',
+        platform: "qoder",
         uid: a.id,
         name: a.nickname,
-        credits: hit.credits,
-        source: hit.source,
+        credits: null,
+        source: "未采集",
       });
-      continue;
     }
-    // 官网无该账号数据：保留原因标注（未采集 / 采集未覆盖该账号）
-    rows.push({
-      id: `qoder-${a.id}`,
-      platform: 'qoder',
-      uid: a.id,
-      name: a.nickname,
-      credits: null,
-      source: '未采集',
-    });
   }
 
   rows.sort(
-    (a, b) => (b.credits ?? -1) - (a.credits ?? -1) || a.name.localeCompare(b.name),
+    (a, b) =>
+      (b.credits ?? -1) - (a.credits ?? -1) || a.name.localeCompare(b.name),
   );
   const withData = rows.filter((r) => r.credits != null).length;
   const total = withData
@@ -667,26 +769,39 @@ export function buildOverview(data: OverviewData): {
   const expiryDays = normalizeCreditsExpiryDays(data.expiryDays);
   // 逐账号消耗先算一份，KPI 与明细共用（保证「KPI 合计 = 明细合计」）
   const qoderUsed = qoderUsedByUid(data);
-  const platforms = [
-    summarizeTrae(data.traeAccounts, data.traeUsage, now, expiryDays),
-    summarizeBuddy(
-      data.wbAccounts,
-      data.wbCredits,
-      data.wbCheckin,
-      data.wbOfficial,
-      now,
-      expiryDays,
-    ),
-    summarizeQoder(
-      data.qoderAccounts,
-      data.qoderCredits,
-      data.qoderCheckin,
-      data.qoderWeb ?? null,
-      now,
-      qoderUsed,
-      expiryDays,
-    ),
-  ];
+  // 侧边栏隐藏的平台不进卡片、不进 KPI 合计（单一过滤入口，渲染层不再 filter）
+  const visible = visibleSet(data);
+  const platforms: PlatformSummary[] = [];
+  if (visible.has("trae")) {
+    platforms.push(
+      summarizeTrae(data.traeAccounts, data.traeUsage, now, expiryDays),
+    );
+  }
+  if (visible.has("buddy")) {
+    platforms.push(
+      summarizeBuddy(
+        data.wbAccounts,
+        data.wbCredits,
+        data.wbCheckin,
+        data.wbOfficial,
+        now,
+        expiryDays,
+      ),
+    );
+  }
+  if (visible.has("qoder")) {
+    platforms.push(
+      summarizeQoder(
+        data.qoderAccounts,
+        data.qoderCredits,
+        data.qoderCheckin,
+        data.qoderWeb ?? null,
+        now,
+        qoderUsed,
+        expiryDays,
+      ),
+    );
+  }
   return {
     platforms,
     kpis: aggregateKpis(platforms),

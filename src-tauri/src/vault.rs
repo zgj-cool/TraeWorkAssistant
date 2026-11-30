@@ -688,65 +688,6 @@ pub fn migrate_ns_on_startup(state: &AppState) {
             &format!("启动迁移: Qoder 凭证入 vault 失败（数据库未改动，明文保留待重试）: {e}"),
         ),
     }
-    // ③ 豆包账号池（doubao_accounts 表）
-    {
-        // 读-改-写互斥：load→save 持池锁，防启动迁移与并发写方互踩
-        let _guard = state
-            .doubao_pool_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let pool = crate::store::docs::doubao_pool_load(&crate::store::db(&state.data_dir));
-        let plain = pool
-            .accounts
-            .iter()
-            .filter(|a| {
-                [
-                    a.session_id.as_deref(),
-                    a.sid_guard.as_deref(),
-                    a.ttwid.as_deref(),
-                ]
-                .iter()
-                .any(|v| v.map_or(false, |s| !s.is_empty()))
-            })
-            .count();
-        if plain > 0 {
-            match crate::commands::doubao::save_pool(state, &pool) {
-                Ok(()) => fs_utils::app_log(
-                    &state.data_dir,
-                    &format!("启动迁移: 已将 {plain} 个豆包账号的明文凭证加密写入 vault"),
-                ),
-                Err(e) => fs_utils::app_log(
-                    &state.data_dir,
-                    &format!(
-                        "启动迁移: 豆包凭证入 vault 失败（数据库未改动，明文保留待重试）: {e}"
-                    ),
-                ),
-            }
-        }
-    }
-    // ④ 豆包抓包凭证（审查 P1-7：kv doubao_captured_credentials → vault，
-    // ns "doubao"/"captured"；vault 成功后删除明文 kv 行，读取侧 vault 优先）
-    {
-        let plain: serde_json::Value =
-            crate::store::db(&state.data_dir).kv_get("doubao_captured_credentials");
-        let has_session = plain
-            .get("session_id")
-            .and_then(|s| s.as_str())
-            .map_or(false, |s| !s.is_empty());
-        if has_session {
-            match crate::vault::ns_set(&state.data_dir, "doubao", "captured", &plain) {
-                Ok(()) => {
-                    let _ =
-                        crate::store::db(&state.data_dir).kv_delete("doubao_captured_credentials");
-                    fs_utils::app_log(&state.data_dir, "启动迁移: 豆包抓包凭证已加密写入 vault");
-                }
-                Err(e) => fs_utils::app_log(
-                    &state.data_dir,
-                    &format!("启动迁移: 豆包抓包凭证入 vault 失败（下次启动重试）: {e}"),
-                ),
-            }
-        }
-    }
 }
 
 /// 清理目录下残留的临时凭据文件（按前缀匹配，覆盖 write_json 的 .tmp 半成品），返回数量

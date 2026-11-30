@@ -180,53 +180,6 @@ pub struct Settings {
     pub notify: String,
     #[serde(default)]
     pub trae_cn_path: Option<String>,
-    /// 豆包桌面版 exe 手动路径（环境配置页持久化；app_locate doubao 档案读取）
-    #[serde(default)]
-    pub doubao_path: Option<String>,
-    /// 豆包会话续期保活端点（探活巡检用；KeepAlive 不依赖此项；空值由 state 迁移回填默认）
-    #[serde(default)]
-    pub doubao_renew_url: Option<String>,
-    /// 豆包会员额度接口（会员额度汇总 XHR；空 = 额度查询不可用，由 state 迁移回填默认）
-    #[serde(default)]
-    pub doubao_quota_url: Option<String>,
-    /// 豆包快照可选纳入 Default/IndexedDB（C4：对话历史等完整状态随账号迁移；体积代价大，默认排除）
-    #[serde(default)]
-    pub doubao_snapshot_include_idb: bool,
-    /// 豆包会话每日续期调度开关（issue #147，默认开）：调度器 doubao-keepalive 可关闭；
-    /// state::settings 对 kv 完全缺失路径回填默认开（派生 Default bool=false 漏开防御）
-    #[serde(default = "default_true")]
-    pub doubao_keepalive_enabled: bool,
-    /// 豆包会员额度每日巡检调度开关（issue #147，默认开）：调度器 doubao-quota 可关闭
-    #[serde(default = "default_true")]
-    pub doubao_quota_enabled: bool,
-    /// 豆包每日签到调度开关（默认开）：调度器 doubao-checkin 可关闭；
-    /// detail 查询未签账号 → landing/checkin 提交 → 按日落库 + 池回写
-    #[serde(default = "default_true")]
-    pub doubao_checkin_enabled: bool,
-    /// 豆包数据同步模式（对齐 Trae/Buddy/Qoder 积分同步五模式）：off/hourly/
-    /// every_hours/every_days/daily（默认 every_hours 每 2 小时）；同步动作 =
-    /// 额度巡检 run_batch（quota + detail 探针 → 池回写），页面读本地池
-    #[serde(default = "default_doubao_sync_mode")]
-    pub doubao_sync_mode: String,
-    /// 豆包数据同步 every_hours 间隔小时数（1..=24，默认 2；state 归一化 clamp）
-    #[serde(default = "default_doubao_sync_hours")]
-    pub doubao_sync_hours: String,
-    /// 豆包数据同步 daily 模式时刻 HH:MM（默认 23:50 错峰）
-    #[serde(default = "default_doubao_sync_hhmm")]
-    pub doubao_sync_hhmm: String,
-    /// 豆包每日签到调度触发时刻 HH:MM（默认 09:15，错峰 quota 09:30；环境配置页可改）
-    #[serde(default = "default_doubao_checkin_hhmm")]
-    pub doubao_checkin_hhmm: String,
-    /// 豆包 probe 自动保活（2026-11-06 方案 A，默认开）：签到时 probe 缺失/过期 →
-    /// 自动「启动代理 → 以账号打开豆包注入代理 → 等客户端首页 campaign 请求抓包
-    /// 入库 → 继续签到」，无需手动开代理+客户端签到对齐。710010702 设备指纹缺失的自愈链
-    #[serde(default = "default_true")]
-    pub doubao_probe_auto_keepalive: bool,
-    /// 豆包保活单账号等待抓包秒数（2026-11-17 修复③客户端代签等待窗口；默认 75s，
-    /// 客户端自动签到实测 ~16s，用户手动点签到可调大；0/未配置 = 回退默认；
-    /// 审查修复 2026-11-18 #3：读取侧 clamp 1..=600，误配极大值不会拖死整轮签到）
-    #[serde(default)]
-    pub doubao_probe_keepalive_wait_secs: Option<u64>,
     /// Trae 每日签到调度触发时刻 HH:MM（默认 09:00，环境配置页可改；
     /// Windows 计划任务注册时间复用该值）
     #[serde(default = "default_trae_checkin_hhmm")]
@@ -259,48 +212,6 @@ pub struct Settings {
     /// WorkBuddy 每日签到调度触发时刻 HH:MM（默认 09:10，任务配置页可改）
     #[serde(default = "default_wb_checkin_hhmm")]
     pub wb_checkin_hhmm: String,
-    // ── Buddy 国际版（buddy-ai）每日活跃打卡（§4.5 补篇，阶段 3b） ──
-    /// buddy-ai 打卡调度开关（默认关——国际档显式开启制，与 buddy_ai_enabled 独立；
-    /// BuddyAI 页打卡卡可开）
-    #[serde(default)]
-    pub buddy_ai_checkin_enabled: bool,
-    /// buddy-ai 打卡调度触发时刻 HH:MM（默认 09:20，对齐外部项目口径）
-    #[serde(default = "default_buddy_ai_checkin_hhmm")]
-    pub buddy_ai_checkin_hhmm: String,
-    /// buddy-ai 打卡多账号间隔秒（默认 3s，0 = 关闭；复用 effective_checkin_gap）
-    #[serde(default)]
-    pub buddy_ai_checkin_gap_secs: Option<u64>,
-    // ── Buddy 国际版定时同步/续期（2026-10-16 六页对齐批 3，对齐国内任务配置口径） ──
-    /// buddy-ai 积分数据每日定时同步开关（默认开——对齐国内看板同步口径；
-    /// 仅同步 buddy-ai 池内账号，空池静默跳过）
-    #[serde(default = "default_true")]
-    pub buddy_ai_credits_sync_enabled: bool,
-    /// buddy-ai 积分同步触发时刻 HH:MM（默认 23:45，错峰 wb 23:30 / trae 23:40）
-    #[serde(default = "default_buddy_ai_credits_sync_hhmm")]
-    pub buddy_ai_credits_sync_hhmm: String,
-    /// buddy-ai 积分同步模式：off | hourly（每小时）| every_hours（每N小时）|
-    /// every_days（每N天）| daily（每日 HH:MM）。空 = 旧数据（只有 enabled 布尔），
-    /// state 归一化按旧开关派生 daily/off
-    #[serde(default)]
-    pub buddy_ai_credits_sync_mode: String,
-    /// buddy-ai 积分同步间隔小时数（every_hours 模式生效，默认 2，1..=24）
-    #[serde(default = "default_credits_sync_hours")]
-    pub buddy_ai_credits_sync_hours: String,
-    /// buddy-ai 积分同步间隔天数（every_days 模式生效，默认 1，1..=30）
-    #[serde(default = "default_credits_sync_days")]
-    pub buddy_ai_credits_sync_days: String,
-    /// buddy-ai 凭证兜底续期开关（默认开；lazy 48h——AT 到期前 48h 内才真正刷新）
-    #[serde(default = "default_true")]
-    pub buddy_ai_renew_enabled: bool,
-    /// buddy-ai 模型目录每日同步开关（默认开；/v3/config 直连拉取，无账号静默跳过）
-    #[serde(default = "default_true")]
-    pub buddy_ai_catalog_sync_enabled: bool,
-    /// buddy-ai 凭证兜底续期触发时刻 HH:MM（默认 10:35，错峰打卡 09:20；环境配置页可改）
-    #[serde(default = "default_buddy_ai_renew_hhmm")]
-    pub buddy_ai_renew_hhmm: String,
-    /// buddy-ai 模型目录同步触发时刻 HH:MM（默认 05:55；资源调度页可改）
-    #[serde(default = "default_buddy_ai_catalog_sync_hhmm")]
-    pub buddy_ai_catalog_sync_hhmm: String,
     // ── 看板数据定时同步（积分/Token/模型；调度器 credits/models 两类任务） ──
     /// Buddy 积分与 Token 看板同步模式：off（关闭）| hourly（每小时）| daily（每日 HH:MM）| every_hours（每N小时，默认）
     #[serde(default = "default_credits_sync_mode")]
@@ -383,12 +294,6 @@ pub struct Settings {
     /// CodeBuddy 桌面版 exe 手动路径（app_locate codebuddy 档案 settings_key）
     #[serde(default)]
     pub codebuddy_path: Option<String>,
-    /// WorkBuddy AI 国际版 exe 手动路径（app_locate workbuddy_ai 档案 settings_key；BuddyAI 环境配置页）
-    #[serde(default)]
-    pub workbuddy_ai_path: Option<String>,
-    /// CodeBuddy AI 国际客户端 exe 手动路径（app_locate codebuddy_ai 档案 settings_key）
-    #[serde(default)]
-    pub codebuddy_ai_path: Option<String>,
     /// WorkBuddy auth 文件人工路径（默认 %LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\workbuddy-desktop.info；
     /// 非默认安装布局时在环境配置页指定）
     #[serde(default)]
@@ -453,19 +358,13 @@ pub struct Settings {
     /// 顺序；未提及的应用由前端按默认顺序补在末尾，新版本新增应用对老配置天然兼容）
     #[serde(default)]
     pub app_order: Vec<String>,
-    /// BuddyAI（buddy-ai 国际版）应用 Tab 显示开关（默认 false = 不展示）：
-    /// 独立于 hidden_apps——存量用户 hidden_apps 已持久化为 []，若借道隐藏列表
-    /// 无法区分「默认隐藏」与「用户显式取消隐藏」，故用独立 opt-in 字段；
-    /// 系统设置-应用显示面板勾选后置 true
-    #[serde(default)]
-    pub buddy_ai_visible: bool,
 }
 
 /// 侧边栏应用合法 key 白名单（单一来源）：app_order / app_icons / hidden_apps
 /// 的写入侧（settings_set C4 校验）与读取侧（state.rs 归一）共用，杜绝多处
 /// 硬编码漂移——新增应用时仅需改此处与前端 APP_TABS
 pub fn is_valid_app_key(k: &str) -> bool {
-    matches!(k, "trae" | "buddy" | "qoder" | "doubao" | "buddy-ai")
+    matches!(k, "trae" | "buddy" | "qoder")
 }
 
 fn default_api_port() -> u16 {
@@ -515,40 +414,6 @@ fn default_wb_growth_hhmm() -> String {
 }
 fn default_wb_checkin_hhmm() -> String {
     "09:10".into()
-}
-/// 豆包每日签到调度默认 09:15（错峰额度巡检 09:30）
-fn default_doubao_checkin_hhmm() -> String {
-    "09:15".into()
-}
-/// 豆包数据同步默认每 2 小时（对齐 Trae 积分数据同步默认档）
-fn default_doubao_sync_mode() -> String {
-    "every_hours".into()
-}
-fn default_doubao_sync_hours() -> String {
-    "2".into()
-}
-fn default_doubao_sync_hhmm() -> String {
-    "23:50".into()
-}
-/// buddy-ai 打卡调度默认 09:20（§4.5 补篇：对齐外部项目 scheduler 口径）
-fn default_buddy_ai_checkin_hhmm() -> String {
-    "09:20".into()
-}
-/// buddy-ai 积分同步默认 23:45（错峰 wb 23:30 / trae 23:40 / qoder 23:40）
-fn default_buddy_ai_credits_sync_hhmm() -> String {
-    "23:45".into()
-}
-/// buddy-ai 积分同步 every_days 模式默认间隔天数
-fn default_credits_sync_days() -> String {
-    "1".into()
-}
-/// buddy-ai 凭证兜底续期默认 10:35（错峰打卡 09:20 / wb-renew）
-fn default_buddy_ai_renew_hhmm() -> String {
-    "10:35".into()
-}
-/// buddy-ai 模型目录同步默认 05:55（错峰 wb-catalog 05:50 / 打卡 09:20）
-fn default_buddy_ai_catalog_sync_hhmm() -> String {
-    "05:55".into()
 }
 /// Qoder 每日签到调度默认 10:15（F-80 §2.2：10:15 时 0 点签到与 10:00 登录奖励均可领）
 fn default_qoder_checkin_hhmm() -> String {
@@ -659,24 +524,6 @@ pub fn legacy_proxy_domains_with_qoder_cn() -> String {
 /// 「自定义过」导致 qoder.sh/qoder.ai 未进解密白名单（2026-09-30 运行时横幅实测）
 pub fn legacy_proxy_domains_qoder_com() -> String {
     "trae.cn,trae.com.cn,mchost.guru,zijieapi.com,bytedance.com,volcengine.com,volces.com,treecode.com,doubao.com,qoder.com.cn,qoder.cn,qoder.com".into()
-}
-
-/// 豆包保活端点默认值：GET /info/v2/（通知未读数，轻量、必须登录，200=有效 / 302=过期）。
-/// 实测字节 passport 为 30 天滑动续期（服务端按会话活跃内部刷新，不回发新 cookie），
-/// 探活只需携带凭证访问一个"必须登录"的轻量端点即可判定有效性。
-pub fn default_doubao_renew_url() -> String {
-    "https://www.doubao.com/info/v2/".into()
-}
-
-/// 豆包会员额度接口默认值：POST /alice/commerce/sale/subscription/quota/summary/
-/// （请求体 {"product_line":"membership"}，200 JSON 会员额度汇总；代理日志实测确认）
-pub fn default_doubao_quota_url() -> String {
-    "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/".into()
-}
-
-/// 旧版保活端点默认值（doubao.com 首页）：升级时迁移到新默认
-pub fn legacy_doubao_renew_url() -> String {
-    "https://www.doubao.com/".into()
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -938,49 +785,10 @@ pub struct ApiPoolFile {
     /// 覆盖 qoder_sticky store 的 EXPLICIT_TTL_SECS 常量（旧版硬编码不可配）
     #[serde(default = "default_sticky_ttl_secs")]
     pub qoder_sticky_ttl_secs: u64,
-    /// Buddy 国际版（buddy-ai）池上游开关：开启后 buddy-ai 目录模型路由到国际池。
-    /// 默认 false——dispatch「buddy-ai」档显式开启制（§4.2：避免模型路由歧义，
-    /// 用户在 API 服务页显式开启国际档），未部署国际账号时不产生空池噪音
-    #[serde(default)]
-    pub buddy_ai_enabled: bool,
-    /// buddy-ai 显式会话粘性开关（§4.2 同 qoder_sticky_enabled 口径，默认关）
-    #[serde(default)]
-    pub buddy_ai_sticky_enabled: bool,
-    /// buddy-ai 池粘性 TTL 秒（per-pool 参数，默认 300）
-    #[serde(default = "default_pool_sticky_ttl_secs")]
-    pub buddy_ai_pool_sticky_ttl_secs: u64,
-    /// buddy-ai 池账号并发上限（per-pool 三参数之一，默认 1；0 = 不限，
-    /// 对齐 Qoder 池 qoder_account_concurrency_limit 口径）
-    #[serde(default = "default_account_concurrency_limit")]
-    pub buddy_ai_account_concurrency_limit: u32,
-    /// buddy-ai 显式会话粘性 TTL 秒（per-pool 三参数之一，默认 1800）：
-    /// 覆盖 buddy_ai_sticky store 的 EXPLICIT_TTL_SECS 常量（set_explicit_ttl 热应用）
-    #[serde(default = "default_wb_sticky_ttl_secs")]
-    pub buddy_ai_sticky_ttl_secs: u64,
-    /// buddy-ai 竞速对冲阈值毫秒（per-pool 三参数之一，0 = 关闭；默认 8000，
-    /// 运行时 clamp 1s–8s 同 WB/Qoder）
-    #[serde(default = "default_hedge_threshold_ms")]
-    pub buddy_ai_hedge_threshold_ms: u64,
-    /// buddy-ai 池分组筛选（buddy_ai_group_ids）：非空时仅纳入所选分组的国际账号
-    ///（未分组账号不参与，对齐 WB/Qoder 池 T10 语义）；空 = 不限分组
-    #[serde(default)]
-    pub buddy_ai_group_ids: Vec<String>,
-    /// buddy-ai 池标签筛选（tag_ 前缀 id）：与分组筛选取交集（D5 池语义）；空 = 不限
-    #[serde(default)]
-    pub buddy_ai_tag_ids: Vec<String>,
-    /// buddy-ai 池内调度策略（取值同 strategy；空串 = 跟随 Trae 池，与
-    /// qoder_strategy 同语义——wb_strategy 已改公平轮转专属默认，不在此列）。
-    /// 启动（do_start）与热应用（pool_set）
-    /// 共用 PoolStrategy::resolve_buddy_ai 解析，保证两处行为一致
-    #[serde(default)]
-    pub buddy_ai_strategy: String,
     /// WB 池伪流式开关（issue #213）：客户端 stream:true 时内部走聚合管线，
     /// 成功后合成 SSE 下发——断流场景全部可无损换号重试；默认 false（旧行为）
     #[serde(default)]
     pub wb_pseudo_stream: bool,
-    /// buddy-ai 档伪流式开关（issue #213 同构，独立配置与 CN 档分开灰度）
-    #[serde(default)]
-    pub buddy_ai_pseudo_stream: bool,
     /// 伪流式等待期 keep-alive 间隔秒（issue #213）：聚合期间周期性向客户端
     /// 下发 SSE 注释帧防中间层空闲超时断连；0 = 关闭
     #[serde(default = "default_pseudo_keepalive_secs")]
@@ -989,9 +797,6 @@ pub struct ApiPoolFile {
     /// （重试机会 = 池内账号数）
     #[serde(default)]
     pub wb_retry_budget: u32,
-    /// buddy-ai 档换号重试预算（issue #213 阶段2 同构，独立配置）
-    #[serde(default)]
-    pub buddy_ai_retry_budget: u32,
     /// Qwen3.8-Flash 免费活动倍率覆盖（资源调度页模型目录开关，默认开）：
     /// 开启时该模型目录/兜底倍率按 0 处理——/v1/models 展示 0× + 取号豁免
     /// 零积分过滤（issue #111：上游免费活动期 billable=false 不扣分，但
@@ -1070,20 +875,9 @@ impl Default for ApiPoolFile {
             trae_tag_ids: Vec::new(),
             wb_tag_ids: Vec::new(),
             qoder_tag_ids: Vec::new(),
-            buddy_ai_enabled: false,
-            buddy_ai_sticky_enabled: false,
-            buddy_ai_pool_sticky_ttl_secs: default_pool_sticky_ttl_secs(),
-            buddy_ai_account_concurrency_limit: default_account_concurrency_limit(),
-            buddy_ai_sticky_ttl_secs: default_wb_sticky_ttl_secs(),
-            buddy_ai_hedge_threshold_ms: default_hedge_threshold_ms(),
-            buddy_ai_group_ids: Vec::new(),
-            buddy_ai_tag_ids: Vec::new(),
-            buddy_ai_strategy: String::new(),
             wb_pseudo_stream: false,
-            buddy_ai_pseudo_stream: false,
             pseudo_keepalive_secs: default_pseudo_keepalive_secs(),
             wb_retry_budget: 0,
-            buddy_ai_retry_budget: 0,
         }
     }
 }

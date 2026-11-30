@@ -105,7 +105,6 @@ fn build_args(
     target_app: Option<&str>,
     user_id: Option<String>,
     proxy_port: Option<u16>,
-    include_indexeddb: bool,
     expected_current_uid: String,
     machine_id_override: Option<String>,
     data_dir: std::path::PathBuf,
@@ -115,7 +114,6 @@ fn build_args(
         target_app: TargetApp::parse(target_app.unwrap_or("Trae"))?,
         user_id,
         proxy_port: proxy_port.filter(|p| *p > 0),
-        include_indexeddb,
         expected_current_uid,
         machine_id_override,
         data_dir,
@@ -210,23 +208,13 @@ pub fn switch_account(
     fs_utils::ensure_uid_safe(user_id.trim())?;
     fs_utils::app_log(&state.data_dir, &format!("开始切换账号: user_id={user_id}"));
 
-    // C4：豆包快照可选纳入 IndexedDB（设置开关控制，其他应用不受影响）
-    let is_doubao = target_app.as_deref() == Some("Doubao");
     // JWT 预检仅 TRAE（含默认）：WorkBuddy/CodeBuddy 会话模型不同，
     // 且其 uid 与 TRAE 账号池撞库时会被误探活错误拦截——非 trae 一律放行（CodeBuddy 同 WorkBuddy）
     let is_trae = matches!(target_app.as_deref(), None | Some("Trae"));
     // F-80 §5.10.2：Qoder 切号需携带账号绑定 machine_id 做本地存储指纹覆写
     let is_qoder = target_app.as_deref() == Some("Qoder");
     let is_qoder_work = target_app.as_deref() == Some("QoderWork");
-    let include_idb = is_doubao && state.settings().doubao_snapshot_include_idb;
-    // 切换前服务端会话预检（仅豆包）：目标槽位快照里的会话若已被服务端吊销——常见于
-    // 在豆包客户端内退出登录/重登该账号（passport logout 吊销旧会话，快照文件却完好）——
-    // 恢复后客户端一联网即被 SESSION_EXPIRED 强制登出，表现为「切换成功但豆包未登录」。
-    // 实测不对称现象根因：2026-09-09 A 槽探测 code=710012001（expired）、B 槽 code=0（ok）。
-    // 提前拦截给出补救指引，避免白切一场；探测不可用 fail-open 不阻断（见函数内实现）。
-    if is_doubao {
-        crate::commands::doubao::probe_slot_session_alive(&state.data_dir, &user_id)?;
-    } else if is_trae && !skip_jwt_probe.unwrap_or(false) {
+    if is_trae && !skip_jwt_probe.unwrap_or(false) {
         // TRAE：切换前 JWT 服务端预检（issue #9）——目标账号 JWT 被服务端
         // 吊销时本地快照仍完好，切换恢复后 IDE 一联网即被登出，用户感知为「切换了但没反应」。
         // 预检 Err 仅在「判死」时产生（网络故障已在函数内 fail-open 为 Ok）。
@@ -258,48 +246,17 @@ pub fn switch_account(
     // Live Cookies 里验证到登录会话——uid 检测可能被快照 localStorage 残留骗过，
     // Cookie 存在性无法伪造）；icube 布局（Trae）走本机使用证据推导（见下）
     let is_buddy = matches!(target_app.as_deref(), Some("WorkBuddy") | Some("CodeBuddy"));
-    // buddy-ai 国际版（2026-10-16）：WorkBuddyAI 独立客户端档案；CodeBuddyAI 在
-    // TargetApp::parse 归一为 CodeBuddy 档案（同客户端同目录），池归属由本层区分
-    let is_buddy_ai = matches!(
-        target_app.as_deref(),
-        Some("WorkBuddyAI") | Some("CodeBuddyAI")
-    );
     let buddy_app = match target_app.as_deref() {
         Some("CodeBuddy") => BuddyApp::CodeBuddy,
         _ => BuddyApp::WorkBuddy,
     };
-    let expected_uid = if is_doubao {
-        crate::commands::doubao::detect_guard_uid_strict(&state)
-    } else if is_trae {
+    let expected_uid = if is_trae {
         // icube 布局（Trae）切换守卫（issue #55 审查修复）：live_cloud_uid
         // 日志探测优先（当前会话 dynamicConfig.log uid 是「现在登录的是谁」的直接
         // 证据），hybrid 仅在日志不可用时回退——回写来源槽的判定不再被桥标记/冻结
         // 证据带偏。推导失败（None）→ 维持空串 fail-open 不阻断切换
         let kind = target_app.as_deref().unwrap_or("Trae");
         crate::commands::trae_apps::live_cloud_uid(kind, &state.data_dir).unwrap_or_default()
-    } else if is_buddy_ai {
-        // buddy-ai 国际版切换守卫：登录信号按端——WorkBuddy AI = 国际 auth 文件
-        // （workbuddy-desktop-ai.info）uid → buddy-ai 池反查；CodeBuddy AI = 国际
-        // 客户端 live storage.json genie.uid（%APPDATA%\CodeBuddy）→ buddy-ai 池反查。
-        // 桥标记（profiles_workbuddy_ai / profiles_codebuddy_ai current_account.txt）
-        // 兜底。取不到 → 空串 fail-open
-        let by_live = match target_app.as_deref() {
-            Some("CodeBuddyAI") => super::workbuddy::codebuddy_ai_live_uid(),
-            _ => crate::switcher::authfile::auth_file_uid(
-                &crate::switcher::authfile::wb_ai_auth_file(),
-            ),
-        }
-        // 池外账号保留原始 uid（不落回桥标记）：回写守卫会因槽位不存在而跳过，
-        // 避免把「手动登录的池外账号」现场写进旧标记账号的快照
-        .map(|uid| super::workbuddy::buddy_ai_pool_account_id_by_uid(&state, &uid).unwrap_or(uid));
-        by_live
-            .or_else(|| {
-                super::workbuddy::current_account_marker(
-                    &state,
-                    target_app.as_deref().unwrap_or("WorkBuddyAI"),
-                )
-            })
-            .unwrap_or_default()
     } else if is_buddy {
         // F1-3/F2-5 authfile 布局切换守卫：按端取「当前登录账号 id」——
         // WorkBuddy 由共享 auth 文件驱动 → auth 文件 uid 在池反查优先，桥标记兜底；
@@ -451,7 +408,6 @@ pub fn switch_account(
         target_app.as_deref(),
         Some(user_id.clone()),
         proxy_port,
-        include_idb,
         expected_uid,
         machine_id,
         state.data_dir.clone(),
@@ -460,7 +416,6 @@ pub fn switch_account(
     // 不阻塞命令返回；与原 stdout 读线程一致的异步语义）
     let app2 = app.clone();
     let uid_for_dc = user_id.clone();
-    let is_doubao2 = is_doubao;
     let is_qoder2 = is_qoder;
     let is_qoder_work2 = is_qoder_work;
     // Qoder/QoderWork 切换管线没有内建 verify（Trae 走日志 uid、authfile 走 auth 文件/
@@ -553,9 +508,8 @@ pub fn switch_account(
         qd_post_check,
         Some(Box::new(move |_app, dc_dir| {
             // 切换成功后补充该账号的账户中心（icube-dc）id 预留记录（只记录不展示）
-            // 仅 icube 布局（Trae）有意义；豆包快照无 storage.json，跳过；
-            // Qoder/QoderWork 无 icube-dc 通道（qoder_uid 另行回填），同样跳过
-            if !is_doubao2 && !is_qoder2 && !is_qoder_work2 {
+            // 仅 icube 布局（Trae）有意义；Qoder/QoderWork 无 icube-dc 通道（qoder_uid 另行回填），同样跳过
+            if !is_qoder2 && !is_qoder_work2 {
                 let _ = crate::commands::trae_apps::backfill_dc_id_for(dc_dir, &uid_for_dc);
             }
         })),
@@ -566,7 +520,6 @@ pub fn switch_account(
 
 /// 保存当前登录态：关闭客户端 → 精准备份到 userId 槽位 → 重新启动。
 /// 进度经 save-login-progress / save-login-done 事件流式返回，前端订阅契约不变。
-// async：豆包分支含会话预检子进程（网络 I/O），同步命令会冻结 UI
 #[tauri::command(async)]
 pub fn save_current_login(
     app: AppHandle,
@@ -577,58 +530,12 @@ pub fn save_current_login(
     // 审查修复（入参校验）：同 switch_account，uid 白名单校验与其余入口对齐
     fs_utils::ensure_uid_safe(user_id.trim())?;
 
-    // 保存前预检（仅豆包）：Live profile 必须持有登录会话 Cookie。没有 = 客户端当前未登录，
-    // 保存只会把未登录状态存进账号槽（实测 908 槽被未登录态覆盖后"切换成功但永远没登录"），
-    // 直接拒绝并告知补救方式。客户端此时仍在运行，Cookies 被锁由 Rust 复制到临时目录读取。
-    if target_app.as_deref() == Some("Doubao") {
-        crate::commands::doubao::ensure_live_has_login_session()?;
-        // 服务端会话预检：本地 Cookie 存在≠会话有效。会话可能早已被服务端吊销
-        // （客户端内退出过/被新登录顶替），存进去就是死会话，之后每次切换该账号都未登录
-        //（实测 A 槽事故：20:43 保存的快照当时已是/随后被吊销的死会话）。expired 拒绝保存。
-        crate::commands::doubao::probe_live_session_alive(&user_id)?;
-    }
-
     // F2-5 保存守卫（authfile 布局，WorkBuddy/CodeBuddy）：校验客户端**实际登录**与
     // 目标账号一致，防止把 A 的登录态存进 B 的槽位——实测根源事故：CodeBuddy 槽位
     // 互相污染后（wb-45c 与 wb-98e 内容完全相同），「切换」怎么切都是同一个账号。
     // 登录信号：WorkBuddy = 共享 auth 文件 uid → 池反查；CodeBuddy = live storage.json
     // genie.userId → 池反查。检测不可用（未登录/解析失败/池中无此 uid）→ fail-open
     // 放行，交由备份流程既有兜底（auth 缺失整体跳过等）。
-    // buddy-ai 国际版保存守卫（F2-5 同型）：WorkBuddy AI = 国际 auth 文件 uid →
-    // buddy-ai 池反查；CodeBuddy AI = live genie.uid → buddy-ai 池反查。
-    // 检测不可用 → fail-open 放行（备份流程既有兜底）
-    if matches!(
-        target_app.as_deref(),
-        Some("WorkBuddyAI") | Some("CodeBuddyAI")
-    ) {
-        let live_id = match target_app.as_deref() {
-            Some("CodeBuddyAI") => {
-                crate::commands::workbuddy::codebuddy_ai_live_uid().and_then(|uid| {
-                    crate::commands::workbuddy::buddy_ai_pool_account_id_by_uid(&state, &uid)
-                })
-            }
-            _ => crate::switcher::authfile::auth_file_uid(
-                &crate::switcher::authfile::wb_ai_auth_file(),
-            )
-            .and_then(|uid| {
-                crate::commands::workbuddy::buddy_ai_pool_account_id_by_uid(&state, &uid)
-            }),
-        };
-        if let Some(live) = live_id {
-            if !live.is_empty() && live != user_id.trim() {
-                let profiles_dir = crate::switcher::profile::profile_for(
-                    TargetApp::parse(target_app.as_deref().unwrap_or("WorkBuddyAI"))?,
-                    &state.data_dir,
-                )
-                .profiles_dir;
-                let msg =
-                    crate::switcher::save_reject_message(&profiles_dir, user_id.trim(), &live);
-                fs_utils::app_log(&state.data_dir, &format!("保存登录态被守卫拦截: {msg}"));
-                return Err(msg);
-            }
-        }
-    }
-
     if matches!(target_app.as_deref(), Some("WorkBuddy") | Some("CodeBuddy")) {
         let live_id = match target_app.as_deref() {
             Some("CodeBuddy") => crate::commands::workbuddy::codebuddy_live_uid()
@@ -681,21 +588,15 @@ pub fn save_current_login(
         &format!("开始保存当前登录态: user_id={user_id}"),
     );
 
-    // C4：豆包快照可选纳入 IndexedDB
-    let include_idb =
-        target_app.as_deref() == Some("Doubao") && state.settings().doubao_snapshot_include_idb;
-
     let args = build_args(
         Action::SaveCurrentLogin,
         target_app.as_deref(),
         Some(user_id.clone()),
         None,
-        include_idb,
         String::new(),
         None,
         state.data_dir.clone(),
     )?;
-    let is_doubao = target_app.as_deref() == Some("Doubao");
     let is_qoder = target_app.as_deref() == Some("Qoder");
     let is_qoder_work = target_app.as_deref() == Some("QoderWork");
     let app2 = app.clone();
@@ -709,9 +610,8 @@ pub fn save_current_login(
         None,
         Some(Box::new(move |_app, dc_dir| {
             // 保存登录态成功后同样补充 dc id 预留记录（快照刚生成，来源最可靠）
-            // 仅 icube 布局（Trae）有意义；豆包快照无 storage.json，跳过；
-            // Qoder/QoderWork 无 icube-dc 通道，同样跳过
-            if !is_doubao && !is_qoder && !is_qoder_work {
+            // 仅 icube 布局（Trae）有意义；Qoder/QoderWork 无 icube-dc 通道，同样跳过
+            if !is_qoder && !is_qoder_work {
                 let _ = crate::commands::trae_apps::backfill_dc_id_for(dc_dir, &uid_for_dc);
             }
         })),
@@ -737,7 +637,6 @@ pub fn reset_device_ids(
         Some(target),
         None,
         None,
-        false,
         String::new(),
         None,
         state.data_dir.clone(),

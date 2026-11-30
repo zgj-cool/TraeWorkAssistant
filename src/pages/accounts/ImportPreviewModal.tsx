@@ -1,5 +1,5 @@
-import { Badge, Modal } from '../../components/ui';
-import type { ImportPreview } from '../../types';
+import { Badge, Modal } from "../../components/ui";
+import type { ImportPreview } from "../../types";
 
 /** F-46 导入预览：勾选确认后按索引导入 */
 export function ImportPreviewModal({
@@ -30,8 +30,12 @@ export function ImportPreviewModal({
           <button onClick={onClose} className="btn-ghost">
             取消
           </button>
-          <button onClick={onConfirm} disabled={importing} className="btn-primary">
-            {importing ? '导入中…' : `导入所选（${selected.size}）`}
+          <button
+            onClick={onConfirm}
+            disabled={importing}
+            className="btn-primary"
+          >
+            {importing ? "导入中…" : `导入所选（${selected.size}）`}
           </button>
         </>
       }
@@ -40,18 +44,22 @@ export function ImportPreviewModal({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>
-              共 {preview.total} 个账号，
-              已在账号池 {preview.accounts.filter((a) => a.exists).length} 个
+              共 {preview.total} 个账号， 已在账号池{" "}
+              {preview.accounts.filter((a) => a.exists).length} 个
             </span>
             {preview.new_groups.length > 0 && (
               <span className="text-violet-600 dark:text-violet-300">
-                将新增分组：{preview.new_groups.map((g) => g.name).join('、')}
+                将新增分组：{preview.new_groups.map((g) => g.name).join("、")}
               </span>
             )}
             <button
               onClick={() =>
                 onSelectOnly(
-                  new Set(preview.accounts.filter((a) => !a.exists).map((a) => a.index)),
+                  new Set(
+                    preview.accounts
+                      .filter((a) => !a.exists)
+                      .map((a) => a.index),
+                  ),
                 )
               }
               className="ml-auto text-sky-600 hover:underline dark:text-sky-400"
@@ -65,8 +73,8 @@ export function ImportPreviewModal({
                 key={a.index}
                 className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition ${
                   selected.has(a.index)
-                    ? 'border-sky-300 bg-sky-50 dark:border-sky-500/40 dark:bg-sky-500/10'
-                    : 'border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/60'
+                    ? "border-sky-300 bg-sky-50 dark:border-sky-500/40 dark:bg-sky-500/10"
+                    : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/60"
                 }`}
               >
                 <input
@@ -75,10 +83,14 @@ export function ImportPreviewModal({
                   onChange={() => onToggle(a.index)}
                   className="h-4 w-4 accent-sky-500"
                 />
-                <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {a.name}
+                </span>
                 {a.user_id && (
                   <span className="shrink-0 font-mono text-xs text-slate-400">
-                    {a.user_id.length > 12 ? `…${a.user_id.slice(-8)}` : a.user_id}
+                    {a.user_id.length > 12
+                      ? `…${a.user_id.slice(-8)}`
+                      : a.user_id}
                   </span>
                 )}
                 {a.group_id && <Badge tone="slate">分组</Badge>}
@@ -93,7 +105,8 @@ export function ImportPreviewModal({
             ))}
           </div>
           <p className="text-xs text-slate-400">
-            默认勾选未在账号池中的账号；已存在账号勾选导入也不会重复添加（按 uid+JWT 去重）。
+            默认勾选未在账号池中的账号；已存在账号勾选导入也不会重复添加（按
+            uid+JWT 去重）。
           </p>
         </div>
       )}

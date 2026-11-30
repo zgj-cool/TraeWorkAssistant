@@ -208,17 +208,15 @@ mod tests {
     #[test]
     fn resolve_slot_主槽缺失回退bak_两者皆缺报错() {
         let base = tmpdir("slot");
-        let mut args = RunArgs {
+        let args = RunArgs {
             action: Action::Switch,
-            target_app: TargetApp::Doubao,
+            target_app: TargetApp::WorkBuddy,
             user_id: Some("123".into()),
             proxy_port: None,
-            include_indexeddb: false,
             expected_current_uid: String::new(),
             machine_id_override: None,
             data_dir: base.clone(),
         };
-        args.include_indexeddb = false;
         let sess = super::Session::new(&args);
         let sink = QuietSink;
         // 两者皆缺 → Err（fatal 已输出）

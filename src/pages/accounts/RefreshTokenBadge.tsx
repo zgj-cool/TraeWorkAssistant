@@ -1,5 +1,5 @@
-import { AlertTriangle, Clock, ShieldOff, Save, KeyRound } from 'lucide-react';
-import { Badge } from '../../components/ui';
+import { AlertTriangle, Clock, ShieldOff, Save, KeyRound } from "lucide-react";
+import { Badge } from "../../components/ui";
 
 /**
  * F-78 批次 3：refresh_token 生命周期徽标（账号管理 + API 服务账号池两处消费）。
@@ -41,7 +41,10 @@ export function RefreshTokenBadge({
   }
   if ((fails ?? 0) > 0) {
     return (
-      <Badge tone="amber" title={`refresh_token 连续刷新失败 ${fails} 次（累计 3 次判定失效）`}>
+      <Badge
+        tone="amber"
+        title={`refresh_token 连续刷新失败 ${fails} 次（累计 3 次判定失效）`}
+      >
         <AlertTriangle size={12} /> 刷新失败×{fails}
       </Badge>
     );
@@ -57,14 +60,17 @@ export function RefreshTokenBadge({
     }
     if (days <= 7) {
       return (
-        <Badge tone="amber" title={`refresh_token 约 ${days.toFixed(1)} 天后过期`}>
+        <Badge
+          tone="amber"
+          title={`refresh_token 约 ${days.toFixed(1)} 天后过期`}
+        >
           <Clock size={12} /> Refresh {days.toFixed(0)}d
         </Badge>
       );
     }
   }
   if (savedAt) {
-    const t = savedAt.replace('T', ' ');
+    const t = savedAt.replace("T", " ");
     return (
       <span
         className="inline-flex items-center gap-0.5 text-xs text-slate-400"

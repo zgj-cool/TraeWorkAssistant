@@ -1,23 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
-import { Globe, RefreshCw } from 'lucide-react';
-import PageHeader from '../../components/PageHeader';
-import { Badge, SegmentedTabs, Spinner } from '../../components/ui';
-import { MultiSelectDropdown } from '../../components/MultiSelectDropdown';
-import { api } from '../../lib/tauri';
-import { useAppStore, type BoardTab } from '../../store';
-import { withMinDelay } from '../../lib/delay';
-import { fmtCredits, dateStrToEndTs } from '../../lib/format';
-import KpiRow, { type PlatformKpi, type PlatformScope } from './KpiRow';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { Globe, RefreshCw } from "lucide-react";
+import PageHeader from "../../components/PageHeader";
+import { Badge, SegmentedTabs, Spinner } from "../../components/ui";
+import { MultiSelectDropdown } from "../../components/MultiSelectDropdown";
+import { api } from "../../lib/tauri";
+import { useAppStore, type BoardTab } from "../../store";
+import { withMinDelay } from "../../lib/delay";
+import { fmtCredits, dateStrToEndTs } from "../../lib/format";
+import KpiRow, { type PlatformKpi, type PlatformScope } from "./KpiRow";
 // D2/D3（审查修复清单 v1.4.9）：KPI「今日新增」按账号筛选推导
-import { aggregateQoderWebAccounts, qoderEarnedByDateFiltered, traeEarnedByDateFiltered, wbEarnedByDateFiltered } from './adapters';
-import { syncQoderWebAccounts } from '../../lib/qoderWebSync';
-import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
-import ExpiryTab from './ExpiryTab';
-import CreditsTab from './CreditsTab';
-import QoderWebCollectDialog from './QoderWebCollectDialog';
-import TokensTab, { type GatewayDays } from './TokensTab';
-import SessionsTab from './SessionsTab';
+import {
+  aggregateQoderWebAccounts,
+  qoderEarnedByDateFiltered,
+  traeEarnedByDateFiltered,
+  wbEarnedByDateFiltered,
+} from "./adapters";
+import { syncQoderWebAccounts } from "../../lib/qoderWebSync";
+import { useCreditsExpiryDays } from "../../hooks/useCreditsExpiryDays";
+import ExpiryTab from "./ExpiryTab";
+import CreditsTab from "./CreditsTab";
+import QoderWebCollectDialog from "./QoderWebCollectDialog";
+import TokensTab, { type GatewayDays } from "./TokensTab";
+import SessionsTab from "./SessionsTab";
 import type {
   AccountView,
   GroupView,
@@ -32,7 +37,7 @@ import type {
   WbCreditsResult,
   WbCreditsSnapshot,
   WbUsageOfficialAll,
-} from '../../types';
+} from "../../types";
 
 /** 多选下拉已抽至 components/MultiSelectDropdown.tsx（豆包额度看板复用） */
 
@@ -45,24 +50,40 @@ import type {
  */
 
 const TABS: { key: BoardTab; label: string }[] = [
-  { key: 'credits', label: '积分统计' },
-  { key: 'tokens', label: 'Token 统计' },
-  { key: 'expiry', label: '积分到期' },
-  { key: 'sessions', label: '会话明细' },
+  { key: "credits", label: "积分统计" },
+  { key: "tokens", label: "Token 统计" },
+  { key: "expiry", label: "积分到期" },
+  { key: "sessions", label: "会话明细" },
 ];
 
 /** 页面标题/概述（三页同一结构：积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细） */
-const PAGE_META: Record<'trae' | 'buddy' | 'qoder', { title: string; desc: string }> = {
-  trae: { title: 'Trae · 积分看板', desc: '积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细' },
-  buddy: { title: 'Buddy · 积分看板', desc: '积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细' },
-  qoder: { title: 'Qoder · 积分看板', desc: '积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细' },
+const PAGE_META: Record<
+  "trae" | "buddy" | "qoder",
+  { title: string; desc: string }
+> = {
+  trae: {
+    title: "Trae · 积分看板",
+    desc: "积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细",
+  },
+  buddy: {
+    title: "Buddy · 积分看板",
+    desc: "积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细",
+  },
+  qoder: {
+    title: "Qoder · 积分看板",
+    desc: "积分余额 · 积分明细 · Token 统计 · 到期日历 · 会话明细",
+  },
 };
 
 function localDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export default function CreditsDashboard({ platform }: { platform: 'trae' | 'buddy' | 'qoder' }) {
+export default function CreditsDashboard({
+  platform,
+}: {
+  platform: "trae" | "buddy" | "qoder";
+}) {
   const pushToast = useAppStore((s) => s.pushToast);
   const consumePendingBoardNav = useAppStore((s) => s.consumePendingBoardNav);
   const accounts = useAppStore((s) => s.accounts);
@@ -72,18 +93,20 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   const refreshCreditsDaily = useAppStore((s) => s.refreshCreditsDaily);
   const refreshCreditsHistory = useAppStore((s) => s.refreshCreditsHistory);
 
-  const isTrae = platform === 'trae';
-  const isQoder = platform === 'qoder';
+  const isTrae = platform === "trae";
+  const isQoder = platform === "qoder";
   // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days，KPI 与到期日历同口径
   const expiryDays = useCreditsExpiryDays();
 
-  const [tab, setTab] = useState<BoardTab>('credits');
+  const [tab, setTab] = useState<BoardTab>("credits");
   const [loading, setLoading] = useState(false);
 
   // Trae 侧数据（官网源消耗明细 + store 快照/签到历史；Buddy/Qoder 页不加载）
   const [usage, setUsage] = useState<UsageHistoryResult | null>(null);
   // Trae 逐包到期（issue #82 T5.1：expired_ents 实时查询，含已过期包——credit_packs 缓存只含未过期可用包）
-  const [expiredEnts, setExpiredEnts] = useState<TraeExpiredEntsResult | null>(null);
+  const [expiredEnts, setExpiredEnts] = useState<TraeExpiredEntsResult | null>(
+    null,
+  );
   // Buddy 侧数据（Trae/Qoder 页不加载）
   const [wbCredits, setWbCredits] = useState<WbCreditsResult | null>(null);
   // 签到日志取 90 天窗口：KPI 今日新增 + 积分统计 Tab「区间总获得」共用
@@ -92,8 +115,12 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // 快照时序（§2.2 方案 B：earned 已落库；null 日期回退方案 A 签到聚合）
   const [wbSnapshots, setWbSnapshots] = useState<WbCreditsSnapshot[]>([]);
   // Qoder 侧数据（官网积分查询 + 本地快照时序 + 签到日志今日新增回退口径；其他页不加载）
-  const [qoderCredits, setQoderCredits] = useState<QoderCreditsResult | null>(null);
-  const [qoderSnapshots, setQoderSnapshots] = useState<QoderCreditsSnapshot[]>([]);
+  const [qoderCredits, setQoderCredits] = useState<QoderCreditsResult | null>(
+    null,
+  );
+  const [qoderSnapshots, setQoderSnapshots] = useState<QoderCreditsSnapshot[]>(
+    [],
+  );
   const [qoderCheckin, setQoderCheckin] = useState<QoderCheckinRecord[]>([]);
   // Qoder 官网采集聚合（Webview 同源 fetch；null = 未采集过）；collectingId = 正在采集的账号
   const [qoderWeb, setQoderWeb] = useState<QoderWebUsage | null>(null);
@@ -123,9 +150,9 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // 分组成员可能在他处（账号页/其他池）变更，下拉打开时重拉（失败保留旧值）
   const reloadPoolGroups = useCallback(() => {
     const loader =
-      platform === 'trae'
+      platform === "trae"
         ? api.groups.list()
-        : platform === 'buddy'
+        : platform === "buddy"
           ? api.workbuddy.groups.list()
           : api.qoder.groups.list();
     loader.then(setPoolGroups).catch(() => {});
@@ -157,13 +184,22 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       visibleUids ? arr.filter((x) => visibleUids.has(x.user_id)) : arr,
     [visibleUids],
   );
-  const visibleAccounts = useMemo<AccountView[]>(() => filterByUid(accounts), [accounts, filterByUid]);
+  const visibleAccounts = useMemo<AccountView[]>(
+    () => filterByUid(accounts),
+    [accounts, filterByUid],
+  );
   const visibleWbCredits = useMemo<WbCreditsResult | null>(
-    () => (wbCredits ? { ...wbCredits, accounts: filterByUid(wbCredits.accounts) } : wbCredits),
+    () =>
+      wbCredits
+        ? { ...wbCredits, accounts: filterByUid(wbCredits.accounts) }
+        : wbCredits,
     [wbCredits, filterByUid],
   );
   const visibleQoderCredits = useMemo<QoderCreditsResult | null>(
-    () => (qoderCredits ? { ...qoderCredits, accounts: filterByUid(qoderCredits.accounts) } : qoderCredits),
+    () =>
+      qoderCredits
+        ? { ...qoderCredits, accounts: filterByUid(qoderCredits.accounts) }
+        : qoderCredits,
     [qoderCredits, filterByUid],
   );
   // 消耗明细/Token 明细的账号级过滤（按明细携带的 user_id 过滤；无 uid 维度的
@@ -186,11 +222,17 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // 过滤后的 visible* 集合——否则勾选任一账号后其余候选立即从下拉消失，多选无法叠加。
   const accountCandidates = useMemo<{ id: string; name: string }[]>(() => {
     const base =
-      platform === 'trae'
+      platform === "trae"
         ? accounts.map((a) => ({ id: a.user_id, name: a.name }))
-        : platform === 'buddy'
-          ? (wbCredits?.accounts ?? []).map((a) => ({ id: a.user_id, name: a.name }))
-          : (qoderCredits?.accounts ?? []).map((a) => ({ id: a.user_id, name: a.name }));
+        : platform === "buddy"
+          ? (wbCredits?.accounts ?? []).map((a) => ({
+              id: a.user_id,
+              name: a.name,
+            }))
+          : (qoderCredits?.accounts ?? []).map((a) => ({
+              id: a.user_id,
+              name: a.name,
+            }));
     return base.filter((a) => a.id && (!groupUids || groupUids.has(a.id)));
   }, [platform, accounts, wbCredits, qoderCredits, groupUids]);
   // 会话明细账号下拉按平台切换（Trae=vault 账号；Buddy/Qoder=积分接口账号清单；
@@ -198,11 +240,20 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // 跟随顶部分组/账号筛选（shared-groups-tags 合并集成：平台视图内全局生效契约）。
   const sessionAccountOptions = useMemo(
     () =>
-      platform === 'buddy'
-        ? filterByUid(wbCredits?.accounts ?? []).map((a) => ({ user_id: a.user_id, name: a.name }))
-        : platform === 'qoder'
-          ? filterByUid(qoderCredits?.accounts ?? []).map((a) => ({ user_id: a.user_id, name: a.name }))
-          : filterByUid(accounts).map((a) => ({ user_id: a.user_id, name: a.name })),
+      platform === "buddy"
+        ? filterByUid(wbCredits?.accounts ?? []).map((a) => ({
+            user_id: a.user_id,
+            name: a.name,
+          }))
+        : platform === "qoder"
+          ? filterByUid(qoderCredits?.accounts ?? []).map((a) => ({
+              user_id: a.user_id,
+              name: a.name,
+            }))
+          : filterByUid(accounts).map((a) => ({
+              user_id: a.user_id,
+              name: a.name,
+            })),
     [platform, wbCredits, qoderCredits, accounts, filterByUid],
   );
   const filtersActive = groupFilter.length > 0 || accountFilter.length > 0;
@@ -212,7 +263,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
     [qoderWeb, visibleUids],
   );
   const qoderCollected = useMemo(() => {
-    const m = new Map<string, NonNullable<QoderWebUsage['accounts']>[number]>();
+    const m = new Map<string, NonNullable<QoderWebUsage["accounts"]>[number]>();
     for (const a of qoderWeb?.accounts ?? []) m.set(a.account_id, a);
     return m;
   }, [qoderWeb]);
@@ -229,7 +280,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
         setUsage(await api.accounts.usageHistory(fresh));
         return true;
       } catch (err) {
-        pushToast('error', `Trae 消耗明细查询失败：${String(err)}`);
+        pushToast("error", `Trae 消耗明细查询失败：${String(err)}`);
         return false;
       }
     },
@@ -243,7 +294,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       setExpiredEnts(await api.accounts.traeExpiredEnts());
       return true;
     } catch (err) {
-      pushToast('error', `Trae 逐包到期查询失败：${String(err)}`);
+      pushToast("error", `Trae 逐包到期查询失败：${String(err)}`);
       return false;
     }
   }, [pushToast]);
@@ -260,12 +311,12 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
             setWbCredits(r);
             if (fresh && r.stale) {
               ok = false;
-              pushToast('warn', 'Buddy 积分刷新失败，已回退展示历史缓存数据');
+              pushToast("warn", "Buddy 积分刷新失败，已回退展示历史缓存数据");
             }
           })
           .catch((err) => {
             ok = false;
-            pushToast('error', `Buddy 积分查询失败：${String(err)}`);
+            pushToast("error", `Buddy 积分查询失败：${String(err)}`);
           }),
         // 今日新增（§2.2 方案 A）+ 积分统计「区间总获得」：签到日志 reward 聚合（90 天）
         api.workbuddy
@@ -303,12 +354,12 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
           setQoderCredits(r);
           if (fresh && r.stale) {
             ok = false;
-            pushToast('warn', 'Qoder 积分刷新失败，已回退展示历史缓存数据');
+            pushToast("warn", "Qoder 积分刷新失败，已回退展示历史缓存数据");
           }
         })
         .catch((err) => {
           ok = false;
-          pushToast('error', `Qoder 积分查询失败：${String(err)}`);
+          pushToast("error", `Qoder 积分查询失败：${String(err)}`);
         });
       await Promise.allSettled([
         api.qoder
@@ -343,15 +394,18 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       api.apiServer.qoderUsageStats(90),
     ]);
     const empty: UsageDayView[] = [];
-    const trae = results[0].status === 'fulfilled' ? results[0].value : empty;
-    const buddy = results[1].status === 'fulfilled' ? results[1].value : empty;
-    const qoder = results[2].status === 'fulfilled' ? results[2].value : empty;
+    const trae = results[0].status === "fulfilled" ? results[0].value : empty;
+    const buddy = results[1].status === "fulfilled" ? results[1].value : empty;
+    const qoder = results[2].status === "fulfilled" ? results[2].value : empty;
     setGateway({ trae, buddy, qoder });
     // 仅存在真实查询失败时明示，不静默显示为「无数据」；正常空数据（零用量/
     // Qoder 上游未接入）不提示
-    const failed = results.filter((r) => r.status === 'rejected').length;
+    const failed = results.filter((r) => r.status === "rejected").length;
     if (failed > 0) {
-      pushToast('warn', `网关用量查询失败（${failed}/3 个数据源异常），对应来源将显示为空`);
+      pushToast(
+        "warn",
+        `网关用量查询失败（${failed}/3 个数据源异常），对应来源将显示为空`,
+      );
       return false;
     }
     return true;
@@ -359,7 +413,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
 
   // 懒加载（§3.4）：网关用量在 Token Tab 首次激活时拉取（SQLite 直查，轻）
   useEffect(() => {
-    if (tab === 'tokens' && !gatewayLoadedRef.current) {
+    if (tab === "tokens" && !gatewayLoadedRef.current) {
       gatewayLoadedRef.current = true;
       void loadGateway();
     }
@@ -377,7 +431,10 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
         // Qoder 官网静默同步（仅「刷新数据」触发；调度器静默同步不触发）：
         // 已保存登录态的账号用隐藏窗口重采，无需用户重新登录
         if (isQoder && fresh && (qoderWeb?.accounts?.length ?? 0) > 0) {
-          pushToast('info', `正在后台同步官网用量（${qoderWeb?.accounts?.length ?? 0} 个账号）…`);
+          pushToast(
+            "info",
+            `正在后台同步官网用量（${qoderWeb?.accounts?.length ?? 0} 个账号）…`,
+          );
           await syncOfficialRef.current();
         }
         // Trae fresh 时先串行刷新剩余积分：后端逐账号网络查询并落盘 credits_daily.json 快照
@@ -386,15 +443,23 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
         await Promise.all([
           // 按平台只加载本侧数据源
           isTrae ? refreshCreditsDaily() : Promise.resolve(),
-          isTrae ? refreshCreditsHistory().then((v) => void (ok = ok && v)) : Promise.resolve(),
-          isTrae ? loadUsage(fresh).then((v) => void (ok = ok && v)) : Promise.resolve(),
+          isTrae
+            ? refreshCreditsHistory().then((v) => void (ok = ok && v))
+            : Promise.resolve(),
+          isTrae
+            ? loadUsage(fresh).then((v) => void (ok = ok && v))
+            : Promise.resolve(),
           // 逐包到期实时查询（issue #82 T5.1）：仅「刷新数据」联动重拉；
           // 进入页面由独立 effect 拉取、调度器静默同步不触发（避免后台静默网络请求）
-          isTrae && fresh ? loadExpiredEnts().then((v) => void (ok = ok && v)) : Promise.resolve(),
-          (isTrae || isQoder
+          isTrae && fresh
+            ? loadExpiredEnts().then((v) => void (ok = ok && v))
+            : Promise.resolve(),
+          isTrae || isQoder
             ? Promise.resolve()
-            : loadBuddy(fresh).then((v) => void (ok = ok && v))),
-          isQoder ? loadQoder(fresh).then((v) => void (ok = ok && v)) : Promise.resolve(),
+            : loadBuddy(fresh).then((v) => void (ok = ok && v)),
+          isQoder
+            ? loadQoder(fresh).then((v) => void (ok = ok && v))
+            : Promise.resolve(),
           // 已加载过的 Token 网关数据随全局刷新联动（SQLite 直查）
           gatewayLoadedRef.current && fresh
             ? loadGateway().then((v) => void (ok = ok && v))
@@ -406,19 +471,33 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       };
       // Buddy 页「刷新数据」会强制重拉官网用量（全量 7 账号×31 天分页，20-53s），
       // 先给预期提示，避免用户误以为卡住（issue #188 感知同类）
-      if (fresh && !silent && platform === 'buddy') {
-        pushToast('info', '已用积分正从官网重拉（全量聚合需数十秒）…');
+      if (fresh && !silent && platform === "buddy") {
+        pushToast("info", "已用积分正从官网重拉（全量聚合需数十秒）…");
       }
       try {
         const allOk = silent ? await work() : await withMinDelay(work(), 600);
         if (fresh && allOk) {
-          pushToast('success', '看板数据已刷新');
+          pushToast("success", "看板数据已刷新");
         }
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [isTrae, isQoder, platform, qoderWeb, refreshRemainingCredits, refreshCreditsDaily, refreshCreditsHistory, loadUsage, loadExpiredEnts, loadBuddy, loadQoder, loadGateway, pushToast],
+    [
+      isTrae,
+      isQoder,
+      platform,
+      qoderWeb,
+      refreshRemainingCredits,
+      refreshCreditsDaily,
+      refreshCreditsHistory,
+      loadUsage,
+      loadExpiredEnts,
+      loadBuddy,
+      loadQoder,
+      loadGateway,
+      pushToast,
+    ],
   );
 
   // refresh 引用最新闭包（依赖链深，listen effect 只随 platform 注册一次，
@@ -454,13 +533,16 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       setWbOfficial((v) => (v?.refreshing ? { ...v, refreshing: false } : v));
       return;
     }
-    const timer = window.setTimeout(() => {
-      officialPollRef.current += 1;
-      api.workbuddy
-        .usageOfficialAll()
-        .then(setWbOfficial)
-        .catch(() => {});
-    }, 10_000 * (officialPollRef.current + 1));
+    const timer = window.setTimeout(
+      () => {
+        officialPollRef.current += 1;
+        api.workbuddy
+          .usageOfficialAll()
+          .then(setWbOfficial)
+          .catch(() => {});
+      },
+      10_000 * (officialPollRef.current + 1),
+    );
     return () => window.clearTimeout(timer);
   }, [wbOfficial]);
 
@@ -469,7 +551,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    listen<{ platform: string }>('board-data-synced', (e) => {
+    listen<{ platform: string }>("board-data-synced", (e) => {
       if (e.payload.platform === platform) void refreshRef.current(false, true);
     }).then((fn) => {
       if (cancelled) fn();
@@ -488,9 +570,12 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       setCollectOpen(false);
       try {
         await api.qoder.webCollect(accountId, false);
-        pushToast('info', '已打开采集窗口：请登录该账号（独立目录），登录后自动获取并关闭');
+        pushToast(
+          "info",
+          "已打开采集窗口：请登录该账号（独立目录），登录后自动获取并关闭",
+        );
       } catch (err) {
-        pushToast('error', `官网采集启动失败：${String(err)}`);
+        pushToast("error", `官网采集启动失败：${String(err)}`);
       } finally {
         setCollectingId(null);
       }
@@ -505,12 +590,12 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
     try {
       const r = await syncQoderWebAccounts(collected);
       if (r.ok > 0) {
-        pushToast('success', `官网用量已同步 ${r.ok}/${r.total} 个账号`);
+        pushToast("success", `官网用量已同步 ${r.ok}/${r.total} 个账号`);
       }
       if (r.failed.length > 0) {
         pushToast(
-          'warn',
-          `${r.failed.length} 个账号同步失败，请点「官网采集」重新登录：${r.failed.map((f) => f.name).join('、')}`,
+          "warn",
+          `${r.failed.length} 个账号同步失败，请点「官网采集」重新登录：${r.failed.map((f) => f.name).join("、")}`,
         );
       }
       return r.ok;
@@ -525,7 +610,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   const openCollect = useCallback(() => {
     const pool = qoderCredits?.accounts ?? [];
     if (pool.length === 0) {
-      pushToast('warn', 'Qoder 池暂无账号，请先在账号管理导入');
+      pushToast("warn", "Qoder 池暂无账号，请先在账号管理导入");
       return;
     }
     if (accountFilter.length === 1) {
@@ -541,23 +626,35 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    listen<{ ok: boolean; silent?: boolean; account_id?: string; account_name?: string; records_total?: number; message?: string }>(
-      'qoder-web-collect-done',
-      (e) => {
-        setCollectingId(null);
-        // 静默刷新由 syncOfficial 汇总提示，避免逐账号刷屏
-        if (!e.payload.silent) {
-          if (e.payload.ok) {
-            const who = e.payload.account_name ? `账号「${e.payload.account_name}」` : 'Qoder';
-            pushToast('success', `${who}官网用量已采集（${e.payload.records_total ?? 0} 条）`);
-          } else {
-            pushToast('warn', e.payload.message ?? 'Qoder 官网采集未完成');
-          }
+    listen<{
+      ok: boolean;
+      silent?: boolean;
+      account_id?: string;
+      account_name?: string;
+      records_total?: number;
+      message?: string;
+    }>("qoder-web-collect-done", (e) => {
+      setCollectingId(null);
+      // 静默刷新由 syncOfficial 汇总提示，避免逐账号刷屏
+      if (!e.payload.silent) {
+        if (e.payload.ok) {
+          const who = e.payload.account_name
+            ? `账号「${e.payload.account_name}」`
+            : "Qoder";
+          pushToast(
+            "success",
+            `${who}官网用量已采集（${e.payload.records_total ?? 0} 条）`,
+          );
+        } else {
+          pushToast("warn", e.payload.message ?? "Qoder 官网采集未完成");
         }
-        // 无论成败都重读聚合（失败时保留旧桶，仅刷新视图）
-        api.qoder.webUsageGet().then(setQoderWeb).catch(() => {});
-      },
-    ).then((fn) => {
+      }
+      // 无论成败都重读聚合（失败时保留旧桶，仅刷新视图）
+      api.qoder
+        .webUsageGet()
+        .then(setQoderWeb)
+        .catch(() => {});
+    }).then((fn) => {
       if (cancelled) fn();
       else unlisten = fn;
     });
@@ -573,7 +670,8 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // 明细被跳过的日数，仅历史迁移前行会命中，今日恒有明细）。提升为独立 memo 供
   // KPI 数值与 earnedHint 口径标注共用，避免为取标注重复推导
   const traeFilteredEarned = useMemo(
-    () => (visibleUids ? traeEarnedByDateFiltered(creditsDaily, visibleUids) : null),
+    () =>
+      visibleUids ? traeEarnedByDateFiltered(creditsDaily, visibleUids) : null,
     [creditsDaily, visibleUids],
   );
 
@@ -636,16 +734,34 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       todayConsumed,
       expiring7d: expiring,
     };
-  }, [visibleAccounts, creditsDaily, creditsHistory, visibleUsage, traeFilteredEarned, today, expiryDays]);
+  }, [
+    visibleAccounts,
+    creditsDaily,
+    creditsHistory,
+    visibleUsage,
+    traeFilteredEarned,
+    today,
+    expiryDays,
+  ]);
 
   // Trae「可用积分总数」卡细分（对齐原积分看板 totalHint）；账号无通用/Work 字段时回退通用文案
   const traeTotalHint = useMemo(() => {
     if (!isTrae) return undefined;
-    if (!visibleAccounts.some((a) => a.general_credits != null || a.work_credits != null)) {
-      return '总剩余可用积分';
+    if (
+      !visibleAccounts.some(
+        (a) => a.general_credits != null || a.work_credits != null,
+      )
+    ) {
+      return "总剩余可用积分";
     }
-    const generalTotal = visibleAccounts.reduce((s, a) => s + (a.general_credits ?? 0), 0);
-    const workTotal = visibleAccounts.reduce((s, a) => s + (a.work_credits ?? 0), 0);
+    const generalTotal = visibleAccounts.reduce(
+      (s, a) => s + (a.general_credits ?? 0),
+      0,
+    );
+    const workTotal = visibleAccounts.reduce(
+      (s, a) => s + (a.work_credits ?? 0),
+      0,
+    );
     return `通用 ${fmtCredits(generalTotal)} 积分 · Work ${fmtCredits(workTotal)} 积分`;
   }, [isTrae, visibleAccounts]);
 
@@ -663,7 +779,11 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
         // 包计数与到期日历对齐：remaining > 0 才计
         if (p.remaining <= 0) continue;
         packages += 1;
-        if (p.expire_ts != null && p.expire_ts > nowSec && p.expire_ts <= horizon) {
+        if (
+          p.expire_ts != null &&
+          p.expire_ts > nowSec &&
+          p.expire_ts <= horizon
+        ) {
           expiring += p.remaining;
         }
       }
@@ -671,7 +791,9 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
     // 今日新增（D3）：有筛选时改走按账号推导（wbEarnedByDateFiltered，快照全局
     // earned 无账号维度不可拆 → 前端逐账号差分），无筛选维持原口径
     const todayEarned = visibleUids
-      ? (wbEarnedByDateFiltered(wbSnapshots, wbCheckin, visibleUids).get(today) ?? 0)
+      ? (wbEarnedByDateFiltered(wbSnapshots, wbCheckin, visibleUids).get(
+          today,
+        ) ?? 0)
       : (() => {
           const snapEarned = wbSnapshots.find((s) => s.date === today)?.earned;
           const checkinEarned = wbCheckin
@@ -689,7 +811,15 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       todayConsumed,
       expiring7d: expiring,
     };
-  }, [visibleWbCredits, wbCheckin, wbSnapshots, wbOfficial, visibleUids, today, expiryDays]);
+  }, [
+    visibleWbCredits,
+    wbCheckin,
+    wbSnapshots,
+    wbOfficial,
+    visibleUids,
+    today,
+    expiryDays,
+  ]);
 
   // ---- Qoder KPI（官网采集消耗 + 快照/签到获得）----
   const qoderKpi = useMemo<PlatformKpi>(() => {
@@ -703,13 +833,14 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       totalCredits += a.total ?? 0;
       // 包明细已含 plan 订阅配额包（R-11 逐包口径）→ 独立 Plan 条目不重复计入；
       // 判定与到期日历同款（some 不过滤 amount）：plan 包已用完也视为「明细已含」
-      const hasPlanPkg = (a.packages ?? []).some((p) => p.source === 'plan');
+      const hasPlanPkg = (a.packages ?? []).some((p) => p.source === "plan");
       for (const p of a.packages ?? []) {
         // 包计数与到期日历对齐：剩余未知或 > 0 计入，已用完不计
         if (p.amount != null && p.amount <= 0) continue;
         packages += 1;
         const endTs = dateStrToEndTs(p.expire_at);
-        if (endTs != null && endTs > nowSec && endTs <= horizon) expiring += p.amount ?? 0;
+        if (endTs != null && endTs > nowSec && endTs <= horizon)
+          expiring += p.amount ?? 0;
       }
       // 7 天内到期含 Plan 订阅重置额度：订阅周期在窗口内到期，plan 剩余全额计入
       if (!hasPlanPkg) {
@@ -718,7 +849,8 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
           // 包计数与到期日历口径对齐：包明细缺 plan 包（明细接口失败/老缓存回退
           // 聚合口径）时，日历会补一条「Plan 订阅重置」独立条目 → 此处同步 +1
           packages += 1;
-          if (planEnd > nowSec && planEnd <= horizon) expiring += a.plan_credits ?? 0;
+          if (planEnd > nowSec && planEnd <= horizon)
+            expiring += a.plan_credits ?? 0;
         }
       }
     }
@@ -731,7 +863,9 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
           const checkinEarned = qoderCheckin
             .filter((r) => r.date === today)
             .reduce((s, r) => s + (r.reward ?? 0), 0);
-          return todaySnap?.earned != null ? Math.max(0, todaySnap.earned) : checkinEarned;
+          return todaySnap?.earned != null
+            ? Math.max(0, todaySnap.earned)
+            : checkinEarned;
         })();
     // 今日消耗：只取官网采集（官方接口，口径最准）。已按当前账号筛选重算
     // （无筛选 = 全池已采集账号汇总）；未采集/无值显示「—」，不回退网关或快照
@@ -744,19 +878,32 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       todayConsumed,
       expiring7d: expiring,
     };
-  }, [visibleQoderCredits, qoderSnapshots, qoderCheckin, qoderWebScoped, visibleUids, today, expiryDays]);
+  }, [
+    visibleQoderCredits,
+    qoderSnapshots,
+    qoderCheckin,
+    qoderWebScoped,
+    visibleUids,
+    today,
+    expiryDays,
+  ]);
 
   const kpi = isTrae ? traeKpi : isQoder ? qoderKpi : buddyKpi;
 
   // 可用积分总数卡 hint：Buddy/Qoder 缓存/stale 状态说明；无数据时不给失真提示
-  const creditsResult = platform === 'trae' ? null : platform === 'buddy' ? wbCredits : qoderCredits;
+  const creditsResult =
+    platform === "trae"
+      ? null
+      : platform === "buddy"
+        ? wbCredits
+        : qoderCredits;
   const creditsHint = !creditsResult
     ? undefined
     : creditsResult.stale
-      ? '历史缓存回退（本次查询失败）'
+      ? "历史缓存回退（本次查询失败）"
       : creditsResult.cached
-        ? '缓存数据（≥10 分钟）'
-        : '实时数据';
+        ? "缓存数据（≥10 分钟）"
+        : "实时数据";
   // 今日新增口径诚实标注（§8.4）：快照 earned 已统计 vs 回退签到口径；Trae 筛选态
   // 按账号明细推导，老快照日缺 accounts 明细被跳过时如实标注（adapters 契约：
   // skippedDates>0 时调用方必须说明，不静默少计）
@@ -764,46 +911,49 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   const qoderTodaySnap = qoderSnapshots.find((s) => s.date === today);
   const earnedHint = isTrae
     ? filtersActive && traeFilteredEarned && traeFilteredEarned.skippedDates > 0
-      ? '筛选口径 · 部分老快照日缺账号明细未计入推导'
+      ? "筛选口径 · 部分老快照日缺账号明细未计入推导"
       : undefined
     : isQoder
       ? qoderTodaySnap?.earned != null
-        ? '口径：当日签到奖励合计'
+        ? "口径：当日签到奖励合计"
         : qoderCheckin.length > 0
-          ? '仅含签到新增'
+          ? "仅含签到新增"
           : undefined
       : todaySnapEarned != null
-        ? '口径：余额差分+签到归并'
+        ? "口径：余额差分+签到归并"
         : wbCheckin.length > 0
-          ? '仅含签到新增'
+          ? "仅含签到新增"
           : undefined;
   // 今日消耗口径标注：只认官网源，官网失效时如实留空（不回退本地/网关）
   const consumedHint = isTrae
     ? undefined
     : isQoder
       ? qoderWebScoped == null
-        ? '官网未采集 · 消耗无数据'
+        ? "官网未采集 · 消耗无数据"
         : `官网采集 · 已采集 ${qoderWebScoped.accounts_total ?? 0}/${qoderCredits?.accounts.length ?? 0} 账号`
       : wbOfficial == null
-        ? '官网用量未加载'
+        ? "官网用量未加载"
         : wbOfficial.stale
-          ? 'Buddy 官网缓存 · 本次拉取失败'
+          ? "Buddy 官网缓存 · 本次拉取失败"
           : undefined;
 
   // D3：consumed 为聚合口径无法按账号拆分时有筛选需诚实标注（数值-徽标一致性）。
   // Trae 取按 uid 过滤的官网明细、Qoder 官网采集已按筛选重算，均无需该标注；仅 Buddy 官网页为聚合口径
   const consumedHintShown =
-    filtersActive && platform === 'buddy'
+    filtersActive && platform === "buddy"
       ? consumedHint
         ? `${consumedHint} · 聚合口径，未按账号筛选`
-        : '聚合口径，未按账号筛选'
+        : "聚合口径，未按账号筛选"
       : consumedHint;
 
   const scope: PlatformScope = platform;
 
   return (
     <div className="animate-fade-in">
-      <PageHeader title={PAGE_META[platform].title} desc={PAGE_META[platform].desc} />
+      <PageHeader
+        title={PAGE_META[platform].title}
+        desc={PAGE_META[platform].desc}
+      />
 
       {/* KPI 统计面板（7 卡，§2；单平台口径） */}
       <div className="mb-5">
@@ -830,15 +980,23 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
           <MultiSelectDropdown
             label="分组"
             onOpen={reloadPoolGroups}
-            options={poolGroups.map((g) => ({ id: g.id, name: `${g.name} (${g.count})`, color: g.color }))}
+            options={poolGroups.map((g) => ({
+              id: g.id,
+              name: `${g.name} (${g.count})`,
+              color: g.color,
+            }))}
             selected={groupFilter}
             onChange={(ids) => {
               setGroupFilter(ids);
               // 分组变化后账号候选联动收窄；已选账号若不在新候选内则清空账号筛选
-              setAccountFilter((prev) => prev.filter((id) => {
-                if (ids.length === 0) return true;
-                return poolGroups.some((g) => ids.includes(g.id) && g.uids.includes(id));
-              }));
+              setAccountFilter((prev) =>
+                prev.filter((id) => {
+                  if (ids.length === 0) return true;
+                  return poolGroups.some(
+                    (g) => ids.includes(g.id) && g.uids.includes(id),
+                  );
+                }),
+              );
             }}
           />
           <MultiSelectDropdown
@@ -848,19 +1006,19 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
             onChange={setAccountFilter}
           />
           {filtersActive &&
-            tab !== 'expiry' &&
-            tab !== 'sessions' &&
-            (tab === 'credits' ? platform === 'buddy' : true) && (
-            <Badge
-              tone="amber"
-              title="当前数据源为聚合口径（无账号维度），筛选仅作用于 KPI 与到期日历；消耗/Token 明细不做静默截断"
-            >
-              该数据源不支持账号级筛选
-            </Badge>
-          )}
+            tab !== "expiry" &&
+            tab !== "sessions" &&
+            (tab === "credits" ? platform === "buddy" : true) && (
+              <Badge
+                tone="amber"
+                title="当前数据源为聚合口径（无账号维度），筛选仅作用于 KPI 与到期日历；消耗/Token 明细不做静默截断"
+              >
+                该数据源不支持账号级筛选
+              </Badge>
+            )}
           {/* 会话明细 Tab：顶部筛选仅收窄账号候选下拉、不进查询参数（后端 user_id 单值）——
               此前徽标豁免会话 Tab，用户误以为已按组过滤。明示语义断层（2026-10-12 审查） */}
-          {filtersActive && tab === 'sessions' && (
+          {filtersActive && tab === "sessions" && (
             <Badge
               tone="amber"
               title="顶部分组/账号筛选仅收窄会话页的账号候选下拉，不直接过滤查询结果；请使用会话页内的筛选行（时间/账号/模型）过滤"
@@ -868,28 +1026,53 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
               顶部筛选仅收窄账号候选，会话结果按页内筛选过滤
             </Badge>
           )}
-          {platform === 'buddy' && wbOfficial?.refreshing && (
-            <Badge tone="blue" title="后端缓存已过期，正在后台重拉官网用量（全量聚合需数十秒），完成后自动更新">
+          {platform === "buddy" && wbOfficial?.refreshing && (
+            <Badge
+              tone="blue"
+              title="后端缓存已过期，正在后台重拉官网用量（全量聚合需数十秒），完成后自动更新"
+            >
               <Spinner className="mr-1 h-3 w-3" /> 已用积分刷新中
             </Badge>
           )}
           {isQoder && (
-            <button className="btn-outline" onClick={openCollect} disabled={collectingId != null}>
-              <Globe size={15} className={collectingId ? 'animate-pulse' : ''} />{' '}
-              {collectingId ? '等待登录/采集…' : '官网采集'}
+            <button
+              className="btn-outline"
+              onClick={openCollect}
+              disabled={collectingId != null}
+            >
+              <Globe
+                size={15}
+                className={collectingId ? "animate-pulse" : ""}
+              />{" "}
+              {collectingId ? "等待登录/采集…" : "官网采集"}
             </button>
           )}
-          <button className="btn-outline" onClick={() => void refresh(true)} disabled={loading}>
-            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> 刷新数据
+          <button
+            className="btn-outline"
+            onClick={() => void refresh(true)}
+            disabled={loading}
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />{" "}
+            刷新数据
           </button>
         </div>
       </div>
 
-      {tab === 'expiry' ? (
-        <ExpiryTab scope={scope} accounts={visibleAccounts} wbCredits={visibleWbCredits} qoderCredits={visibleQoderCredits} expiredEnts={expiredEnts} />
-      ) : tab === 'sessions' ? (
-        <SessionsTab scope={scope} accountOptions={sessionAccountOptions} refreshKey={sessionsRefreshKey} />
-      ) : tab === 'credits' ? (
+      {tab === "expiry" ? (
+        <ExpiryTab
+          scope={scope}
+          accounts={visibleAccounts}
+          wbCredits={visibleWbCredits}
+          qoderCredits={visibleQoderCredits}
+          expiredEnts={expiredEnts}
+        />
+      ) : tab === "sessions" ? (
+        <SessionsTab
+          scope={scope}
+          accountOptions={sessionAccountOptions}
+          refreshKey={sessionsRefreshKey}
+        />
+      ) : tab === "credits" ? (
         <CreditsTab
           scope={scope}
           usage={visibleUsage}
@@ -903,17 +1086,16 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
           uidSet={visibleUids}
         />
       ) : (
-        <TokensTab
-          scope={scope}
-          usage={visibleUsage}
-          gateway={gateway}
-        />
+        <TokensTab scope={scope} usage={visibleUsage} gateway={gateway} />
       )}
 
       {/* 多账号采集账号选择（每个账号独立 Webview 数据目录） */}
       <QoderWebCollectDialog
         open={collectOpen}
-        targets={(qoderCredits?.accounts ?? []).map((a) => ({ id: a.user_id, name: a.name || a.user_id }))}
+        targets={(qoderCredits?.accounts ?? []).map((a) => ({
+          id: a.user_id,
+          name: a.name || a.user_id,
+        }))}
         collected={qoderCollected}
         collectingId={collectingId}
         onClose={() => setCollectOpen(false)}

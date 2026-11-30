@@ -1092,12 +1092,6 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 pub const TASK_NAME: &str = "AIWorkAssistant_DailyCheckin";
 /// 旧版计划任务名（品牌迁移前），启动时自动迁移到新任务名
 pub const LEGACY_TASK_NAME: &str = "TraeWorkAssistant_DailyCheckin";
-/// 豆包会话续期每日计划任务名（P3）
-pub const DOUBAO_TASK_NAME: &str = "AIWorkAssistant_DoubaoRenew";
-/// 豆包额度巡检每日计划任务名（批量查额度 + 回写缓存/历史 + 用完记录）
-pub const DOUBAO_QUOTA_TASK_NAME: &str = "AIWorkAssistant_DoubaoQuotaCheck";
-/// 豆包每日签到计划任务名（detail 查未签 → landing/checkin 提交 → 按日落库）
-pub const DOUBAO_CHECKIN_TASK_NAME: &str = "AIWorkAssistant_DoubaoCheckin";
 
 // 运行 schtasks 并正确解码输出。
 // 关键：默认控制台代码页是 GBK（中文 Windows），schtasks 的中文报错(如"系统找不到指定的文件")
@@ -1502,9 +1496,6 @@ fn is_legacy_tr_command(command: &str) -> bool {
 fn task_cli_arg(name: &str) -> Option<&'static str> {
     match name {
         TASK_NAME => Some("checkin"),
-        DOUBAO_TASK_NAME => Some("doubao-keepalive"),
-        DOUBAO_QUOTA_TASK_NAME => Some("doubao-quota"),
-        DOUBAO_CHECKIN_TASK_NAME => Some("doubao-checkin"),
         crate::commands::workbuddy::checkin::WB_RENEW_TASK_NAME => Some("wb-renew"),
         n if n.starts_with(crate::commands::workbuddy::checkin::WB_CHECKIN_TASK_PREFIX) => {
             Some("wb-checkin")
@@ -1542,9 +1533,6 @@ pub fn try_migrate_cmd_wrapped_tasks(data_dir: &std::path::Path) -> Option<Strin
         .into_iter()
         .filter(|n| {
             n == TASK_NAME
-                || n == DOUBAO_TASK_NAME
-                || n == DOUBAO_QUOTA_TASK_NAME
-                || n == DOUBAO_CHECKIN_TASK_NAME
                 || n == crate::commands::workbuddy::checkin::WB_RENEW_TASK_NAME
                 || n.starts_with(&prefix_wb)
                 || n.starts_with(&prefix_qoder)
@@ -1616,7 +1604,7 @@ pub fn try_migrate_cmd_wrapped_tasks(data_dir: &std::path::Path) -> Option<Strin
         return None;
     }
     if failed == 0 {
-        // 全部成功：清掉豆包遗留 .cmd 启动器（其 schtasks 条目已改为直调），
+        // 全部成功：清掉已下线平台遗留 .cmd 启动器（其 schtasks 条目已改为直调），
         // 置一次性完成标记；标记落库失败仅影响下次启动多扫一轮，不重试
         for f in ["task_doubao_renew.cmd", "task_doubao_quota.cmd"] {
             let _ = std::fs::remove_file(data_dir.join(f));
@@ -2164,10 +2152,8 @@ mod tests {
     }
 
     #[test]
-    fn task_cli_arg_覆盖六族任务名() {
+    fn task_cli_arg_覆盖四族任务名() {
         assert_eq!(task_cli_arg(TASK_NAME), Some("checkin"));
-        assert_eq!(task_cli_arg(DOUBAO_TASK_NAME), Some("doubao-keepalive"));
-        assert_eq!(task_cli_arg(DOUBAO_QUOTA_TASK_NAME), Some("doubao-quota"));
         assert_eq!(
             task_cli_arg(crate::commands::workbuddy::checkin::WB_RENEW_TASK_NAME),
             Some("wb-renew")

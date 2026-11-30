@@ -206,44 +206,35 @@ fn mask_phone(p: &str) -> String {
     }
 }
 
-/// OAuth 入池落库后端（§3.1 不交织：CN 走 wb 池现状不动，Intl 走 buddy-ai 独立池）
+/// OAuth 入池落库后端（国内 wb 池）
 pub(super) enum PoolSink {
     /// 国内 wb 池（wb_accounts / wb_tokens 表 + vault ns "wb"）
     Cn,
-    /// 国际 buddy-ai 独立池（buddy_ai_accounts / buddy_ai_tokens 表 + vault ns "buddy-ai"）
-    BuddyAi,
 }
 
 impl PoolSink {
-    /// 事件前缀（wb-oauth-* / buddy-ai-oauth-*，UI 分区原则不混流）
+    /// 事件前缀（wb-oauth-*）
     pub(super) fn event_prefix(&self) -> &'static str {
         match self {
             Self::Cn => "wb",
-            Self::BuddyAi => "buddy-ai",
         }
     }
 
     fn lock<'a>(&self, state: &'a AppState) -> std::sync::MutexGuard<'a, ()> {
         match self {
             Self::Cn => state.wb_pool_lock.lock().unwrap_or_else(|e| e.into_inner()),
-            Self::BuddyAi => state
-                .buddy_ai_pool_lock
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()),
         }
     }
 
     fn load(&self, state: &AppState) -> WbPool {
         match self {
             Self::Cn => load_pool(state),
-            Self::BuddyAi => super::buddy_ai::load_buddy_pool(state),
         }
     }
 
     fn save(&self, state: &AppState, pool: &WbPool) -> Result<(), String> {
         match self {
             Self::Cn => save_pool(state, pool),
-            Self::BuddyAi => super::buddy_ai::save_buddy_pool(state, pool),
         }
     }
 
@@ -255,21 +246,13 @@ impl PoolSink {
     ) -> Result<(), String> {
         match self {
             Self::Cn => upsert_token_store(state, id, creds),
-            Self::BuddyAi => {
-                crate::tasks::wb_common::buddy_ai_token_store_upsert(&state.data_dir, id, creds)
-            }
         }
     }
 
-    /// 既有凭证 rec（重扫码合并写回用；BuddyAi = buddy_ai_tokens 表）
+    /// 既有凭证 rec（重扫码合并写回用）
     fn load_token(&self, state: &AppState, id: &str) -> serde_json::Value {
         match self {
             Self::Cn => crate::tasks::wb_common::load_token_store(state)
-                .get("tokens")
-                .and_then(|t| t.get(id))
-                .cloned()
-                .unwrap_or_default(),
-            Self::BuddyAi => crate::tasks::wb_common::buddy_ai_token_store_load(&state.data_dir)
                 .get("tokens")
                 .and_then(|t| t.get(id))
                 .cloned()
@@ -503,7 +486,7 @@ pub(super) fn oauth_flow(
     // 重扫码合并写回（BuddyAi sink）：upsert 是整行 REPLACE，从零构造会抹掉
     // last_daily_chat（当日打卡幂等失效→重复跑六步链）/uid/domain 等既有键——
     // 与导入路径 BL-2 同类缺陷。新键优先，旧键缺省补齐；新码未回发 rt 时保留旧 rt
-    if matches!(sink, PoolSink::BuddyAi) {
+    if false {
         // 审查修复（M14）：凭证读-合并-写全程持每账号刷新锁（对齐导入路径
         // buddy_ai_account_import_creds 同款锁域）——与网关 401 自愈轮换并发时，
         // 锁外读旧 rec 再整行 upsert 会覆盖刚轮换落库的新 rt（账号被迫重登）
@@ -564,13 +547,8 @@ pub(super) fn oauth_flow(
 
     // issue #220 P2：扫码重登自动补签——重登多因 token 失效/上游限制，当日签到
     // 大概率失败或未跑；开关开启且当日未成功时后台补跑（轮次锁幂等互斥，撞锁/
-    // 关闭/已成功均静默跳过）。CN=单号补签；Intl=整轮打卡（已完成账号靠
-    // last_daily_chat 本地幂等早返回，秒级空过）
-    if matches!(sink, PoolSink::BuddyAi) {
-        super::buddy_ai::spawn_oauth_checkin_catchup_buddy_ai(app, state, &target_id);
-    } else {
-        super::checkin::spawn_oauth_checkin_catchup(app, state, &target_id, &label);
-    }
+    // 关闭/已成功均静默跳过）。
+    super::checkin::spawn_oauth_checkin_catchup(app, state, &target_id, &label);
 
     emit(
         "success",

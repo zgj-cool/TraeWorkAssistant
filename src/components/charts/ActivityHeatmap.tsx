@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
-import { useChartTheme } from '../../lib/chartTheme';
-import { addDays, fmtDate } from '../../hooks/useDateRange';
+import { useMemo } from "react";
+import { useChartTheme } from "../../lib/chartTheme";
+import { addDays, fmtDate } from "../../hooks/useDateRange";
 
 /**
  * 公共年度活动热力图（credits-dashboard-plan.md §4.2）：
@@ -25,7 +25,7 @@ export default function ActivityHeatmap({
   emptyHint?: string;
 }) {
   const chart = useChartTheme();
-  const fmt = fmtValue ?? ((n: number) => n.toLocaleString('zh-CN'));
+  const fmt = fmtValue ?? ((n: number) => n.toLocaleString("zh-CN"));
 
   const { weeks, monthLabels, max } = useMemo(() => {
     const end = new Date();
@@ -83,7 +83,7 @@ export default function ActivityHeatmap({
               key={i}
               className="flex-1 truncate text-[10px] leading-none text-slate-400 dark:text-zinc-500"
             >
-              {monthLabels[i] ?? ''}
+              {monthLabels[i] ?? ""}
             </span>
           ))}
         </div>
@@ -114,7 +114,11 @@ export default function ActivityHeatmap({
         <div className="mt-1.5 flex items-center justify-end gap-1 text-[10px] text-slate-400 dark:text-zinc-500">
           少
           {[colors.empty, ...colors.levels].map((c) => (
-            <span key={c} className="h-[10px] w-[10px] rounded-[2px]" style={{ background: c }} />
+            <span
+              key={c}
+              className="h-[10px] w-[10px] rounded-[2px]"
+              style={{ background: c }}
+            />
           ))}
           多
         </div>

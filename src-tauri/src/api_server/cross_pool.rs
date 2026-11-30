@@ -5,9 +5,9 @@
 //! 移交给下一池。guard 按值移交：下一池取号成功时 bind_account 自动解绑旧绑
 //! 新（wb_route 先例），全部耗尽时 Drop 兜底释放。
 //!
-//! 第一期范围：Buddy/BuddyAi ↔ Qoder 双向 + Trae 耗尽 → Buddy/Qoder；
+//! 第一期范围：Buddy ↔ Qoder 双向 + Trae 耗尽 → Buddy/Qoder；
 //! Trae 作为移交目标（wb→trae / qoder→trae）待 Trae 流核心抽出后接入
-//! （见 backlog F-81 第一期范围说明），Custom 池组内已有多上游冗余不参与移交。
+//! （见 backlog F-81 第一期范围说明）。
 //!
 //! 审查 A-5/H-1：`encoded` 工具名集合（Responses 协议 wb 侧 namespace 编码名）
 //! 随执行链全链透传（wb_stream_chat/run_wb_stream → continue_stream_on_next_pool
@@ -52,9 +52,9 @@ fn prepare_wb_body(
 }
 
 /// 把剩余流生命周期移交给下一候选池。`from` 为移交发起方池标签（日志用）。
-/// 返回 false = 剩余候选中无第一期支持的池（Trae/Custom 目标被跳过后无可用候选），
+/// 返回 false = 剩余候选中无第一期支持的池（Trae 目标被跳过后无可用候选），
 /// 调用方继续原错误帧收尾。
-/// 审查 P1 修复：Trae/Custom 目标候选被跳过后继续尝试链上其余候选
+/// 审查 P1 修复：Trae 目标候选被跳过后继续尝试链上其余候选
 ///（原实现直接 return false 会吞掉后续 wb/qoder 候选，如链=[trae, qoder]）。
 #[allow(clippy::too_many_arguments)]
 pub fn continue_stream_on_next_pool(
@@ -73,11 +73,10 @@ pub fn continue_stream_on_next_pool(
     for (i, cand) in next.iter().enumerate() {
         let rest = &next[i + 1..];
         match cand.pool {
-            TargetPool::Buddy | TargetPool::BuddyAi => {
+            TargetPool::Buddy => {
                 log_cross_pool(shared, from, cand);
                 let body = prepare_wb_body(shared, cand, body_vec);
-                let view =
-                    super::wb_route::WbView::new(shared.clone(), cand.pool == TargetPool::BuddyAi);
+                let view = super::wb_route::WbView::new(shared.clone());
                 super::wb_route::run_wb_stream(
                     &view,
                     &body,
@@ -110,8 +109,8 @@ pub fn continue_stream_on_next_pool(
                 );
                 return true;
             }
-            // 第一期暂不支持（Trae 流核心未抽出 / Custom 组内自冗余）：跳过该候选
-            TargetPool::Trae | TargetPool::Custom => {}
+            // 第一期暂不支持（Trae 流核心未抽出）：跳过该候选
+            TargetPool::Trae => {}
         }
     }
     false

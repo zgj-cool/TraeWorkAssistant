@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Badge } from '../../components/ui';
-import { api } from '../../lib/tauri';
-import { fmtCredits } from '../../lib/format';
-import type { AccountView, CreditDetail } from '../../types';
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Badge } from "../../components/ui";
+import { api } from "../../lib/tauri";
+import { fmtCredits } from "../../lib/format";
+import type { AccountView, CreditDetail } from "../../types";
 
 /** 可用积分单元格：鼠标悬停展示积分明细（仅剩余 > 0 且未过期的积分包，按到期时间升序） */
 export function CreditCell({ account }: { account: AccountView }) {
@@ -45,9 +45,12 @@ export function CreditCell({ account }: { account: AccountView }) {
   }, [account.remaining_credits]);
 
   // 卸载后不再回填
-  useEffect(() => () => {
-    reqSeqRef.current++;
-  }, []);
+  useEffect(
+    () => () => {
+      reqSeqRef.current++;
+    },
+    [],
+  );
 
   const enter = (e: React.MouseEvent<HTMLElement>) => {
     if (account.remaining_credits == null) return;
@@ -68,7 +71,7 @@ export function CreditCell({ account }: { account: AccountView }) {
         onMouseLeave={() => setPos(null)}
         title="悬停查看积分明细"
       >
-        {value != null ? fmtCredits(value) : '-'}
+        {value != null ? fmtCredits(value) : "-"}
       </div>
       {pos &&
         createPortal(
@@ -90,31 +93,54 @@ export function CreditCell({ account }: { account: AccountView }) {
                 <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs">
                   <div className="rounded bg-slate-50 px-2 py-1 dark:bg-zinc-900">
                     <span className="text-slate-400">通用积分</span>
-                    <div className="font-semibold tabular-nums">{fmtCredits(detail.general)}</div>
+                    <div className="font-semibold tabular-nums">
+                      {fmtCredits(detail.general)}
+                    </div>
                   </div>
                   <div className="rounded bg-slate-50 px-2 py-1 dark:bg-zinc-900">
                     <span className="text-slate-400">Work 积分</span>
-                    <div className="font-semibold tabular-nums">{fmtCredits(detail.work)}</div>
+                    <div className="font-semibold tabular-nums">
+                      {fmtCredits(detail.work)}
+                    </div>
                   </div>
                 </div>
                 {detail.packs.length > 0 && (
                   <div className="max-h-44 space-y-1 overflow-auto">
                     {detail.packs.map((p, i) => {
                       const noExpire = p.expire_time >= 4102444800; // 长期有效哨兵（2100-01-01）
-                      const days = Math.max(0, Math.floor((p.expire_time - Date.now() / 1000) / 86400));
-                      const hours = Math.max(0, Math.floor(((p.expire_time - Date.now() / 1000) % 86400) / 3600));
+                      const days = Math.max(
+                        0,
+                        Math.floor((p.expire_time - Date.now() / 1000) / 86400),
+                      );
+                      const hours = Math.max(
+                        0,
+                        Math.floor(
+                          ((p.expire_time - Date.now() / 1000) % 86400) / 3600,
+                        ),
+                      );
                       return (
-                        <div key={i} className="flex items-center justify-between gap-2 text-xs">
+                        <div
+                          key={i}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
                           <div className="flex min-w-0 items-center gap-1.5">
-                            <Badge tone={p.kind === 'Work' ? 'violet' : 'blue'}>
-                              {p.kind === 'Work' ? 'Work' : '通用'}
+                            <Badge tone={p.kind === "Work" ? "violet" : "blue"}>
+                              {p.kind === "Work" ? "Work" : "通用"}
                             </Badge>
-                            <span className="truncate text-slate-500">{p.source}</span>
+                            <span className="truncate text-slate-500">
+                              {p.source}
+                            </span>
                           </div>
                           <div className="shrink-0 text-right tabular-nums">
-                            <span className="font-medium">{fmtCredits(p.remaining)}</span>
+                            <span className="font-medium">
+                              {fmtCredits(p.remaining)}
+                            </span>
                             <span className="ml-1 text-slate-400">
-                              {noExpire ? '长期有效' : days > 0 ? `${days}天后过期` : `${hours}小时后过期`}
+                              {noExpire
+                                ? "长期有效"
+                                : days > 0
+                                  ? `${days}天后过期`
+                                  : `${hours}小时后过期`}
                             </span>
                           </div>
                         </div>

@@ -11,7 +11,6 @@ use axum::{Extension, Json};
 use serde_json::{json, Value};
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::custom_route;
 use super::dispatch::{self, DispatchError, TargetPool};
 use super::efforts;
 use super::retry::{retry_plan, RetryAction};
@@ -118,7 +117,7 @@ fn safe_lock<'a, T>(m: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
 /// keep-alive 退出信号（P1 修复）：主任务（spawn_blocking）结束时 Drop 触发
 /// watch 通知，ticker 收到后退出 → sender 全部关闭 → 流可正常终结。
 /// Drop 兜底覆盖 panic 展开与提前 return 路径。
-/// pub(super)：WB / Custom 流式路径（wb_route.rs / custom_route.rs）复用同一方案
+/// pub(super)：WB 流式路径（wb_route.rs）复用同一方案
 pub(super) struct DoneSignal(pub(super) tokio::sync::watch::Sender<bool>);
 
 impl Drop for DoneSignal {
@@ -519,11 +518,7 @@ pub(crate) fn no_healthy_detail_with_model(
     let pool_ref = match pool {
         TargetPool::Trae => &state.pool,
         TargetPool::Buddy => &state.wb_pool,
-        TargetPool::BuddyAi => &state.buddy_ai_pool,
         TargetPool::Qoder => &state.qoder_pool,
-        // custom 池无账号列表，无 healthier 账号枚举——直接按错误矩阵基准文案返回
-        // （v3：组内全熔断 → NoHealthy(Custom) 走此处；前缀锁池即 503 单池语义）
-        TargetPool::Custom => return "no healthy account available".to_string(),
     };
     let (healthy_total, _) = pool_ref.selectable_stats_in(None, false);
     // issue #156：积分耗尽（硬冷却到次日 04:00）账号数 >0 时在诊断消息中携带
@@ -547,12 +542,7 @@ pub(crate) fn no_healthy_detail_with_model(
         match pool {
             TargetPool::Trae => " hint=Trae 池内 0 账号：请在「资源池管理」的 Trae 池设置中勾选账号入池（若账号总数>池内账号数，也可能被标签筛选拦截）",
             TargetPool::Buddy => " hint=Buddy 池内 0 账号：请在「资源池管理」的 WB 上游池设置中勾选账号入池",
-            TargetPool::BuddyAi => " hint=Buddy 国际池内 0 账号：请在「资源池管理」的国际版池设置中勾选账号入池",
             TargetPool::Qoder => " hint=Qoder 池内 0 账号：请检查 Qoder 池的分组/标签筛选与账号入池设置",
-            // 防御性注释：Custom 池在本函数入口的 match 已 early-return（见上方
-            // 「custom 池无账号列表」分支），此臂不可达；Rust match 穷尽匹配要求
-            // 必须保留该臂，勿删
-            TargetPool::Custom => "",
         }
     } else {
         ""
@@ -668,7 +658,7 @@ fn skipped_pool_note(state: &ApiSharedState, failed: TargetPool, model: &str) ->
                 if state.wb_enabled.load(std::sync::atomic::Ordering::Relaxed) {
                     cooldown_keys
                         .iter()
-                        .filter_map(|k| wb_route::model_cooldown_remaining_on(state, false, k))
+                        .filter_map(|k| wb_route::model_cooldown_remaining_on(state, k))
                         .max()
                 } else {
                     None
@@ -684,19 +674,6 @@ fn skipped_pool_note(state: &ApiSharedState, failed: TargetPool, model: &str) ->
                         .filter_map(|k| {
                             super::qoder_route::model_cooling_remaining_secs(k).map(|s| s as i64)
                         })
-                        .max()
-                } else {
-                    None
-                }
-            }
-            TargetPool::BuddyAi => {
-                if state
-                    .buddy_ai_enabled
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    cooldown_keys
-                        .iter()
-                        .filter_map(|k| wb_route::model_cooldown_remaining_on(state, true, k))
                         .max()
                 } else {
                     None
@@ -877,12 +854,7 @@ pub async fn healthz(State(state): State<Arc<ApiSharedState>>) -> Response {
         .qoder_enabled
         .load(std::sync::atomic::Ordering::Relaxed);
     let qoder_ok = qoder_enabled && state.qoder_pool.has_selectable();
-    // buddy-ai 独立池（§3.4 隔离清单）：healthz 四池化——仅部署 Intl 账号时探活同样正常
-    let buddy_ai_enabled = state
-        .buddy_ai_enabled
-        .load(std::sync::atomic::Ordering::Relaxed);
-    let buddy_ai_ok = buddy_ai_enabled && state.buddy_ai_pool.has_selectable();
-    if solo_ok || wb_ok || qoder_ok || buddy_ai_ok {
+    if solo_ok || wb_ok || qoder_ok {
         (
             StatusCode::OK,
             axum::Json(json!({
@@ -890,7 +862,6 @@ pub async fn healthz(State(state): State<Arc<ApiSharedState>>) -> Response {
                 "solo_available": solo_ok,
                 "wb_available": wb_ok,
                 "qoder_available": qoder_ok,
-                "buddy_ai_available": buddy_ai_ok,
             })),
         )
             .into_response()
@@ -966,8 +937,7 @@ pub async fn status(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
             })
         })
         .collect();
-    // F-77：per-account 并发列表（活跃账号 [{uid, name, inflight}]）——
-    // 见下方 buddy-ai 画像块（三池合并后统一构造）
+    // F-77：per-account 并发列表（活跃账号 [{uid, name, inflight}]）
     let model_cooldowns: Vec<Value> = {
         let map = safe_lock(&state.model_cooldowns);
         map.iter()
@@ -980,38 +950,10 @@ pub async fn status(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
             .collect()
     };
 
-    // buddy-ai 独立池画像（阶段 2，§3.1 失败域隔离：与 wb 画面完全独立）
-    let buddy_ai_pool_status = state.buddy_ai_pool.status_list();
-    let buddy_ai_enabled = state
-        .buddy_ai_enabled
-        .load(std::sync::atomic::Ordering::Relaxed);
-    let buddy_ai_accounts: Vec<Value> = buddy_ai_pool_status
-        .iter()
-        .map(|p| {
-            json!({
-                "uid": p.uid, "name": p.name, "credits": p.credits,
-                "cooling": p.cooling, "cooldown_until": p.cooldown_until,
-                "cooldown_reason": p.cooldown_reason, "disabled": p.disabled,
-                "err_count": p.err_count, "state": p.state, "inflight": p.inflight,
-            })
-        })
-        .collect();
-    let buddy_ai_model_cooldowns: Vec<Value> = {
-        let map = safe_lock(&state.buddy_ai_model_cooldowns);
-        map.iter()
-            .filter(|(_, (until, _))| *until > now)
-            .map(|(m, (until, fails))| {
-                json!({
-                    "model": m, "until": until, "remaining_s": until - now, "fails": fails,
-                })
-            })
-            .collect()
-    };
-    // buddy-ai 活跃账号并入 busy 画像（同一网关出口，并发可视性对齐三池）
+    // 三池活跃账号并入 busy 画像（同一网关出口，并发可视性对齐）
     let active_accounts: Vec<Value> = pool
         .iter()
         .chain(wb_pool.iter())
-        .chain(buddy_ai_pool_status.iter())
         .filter(|p| p.inflight > 0)
         .map(|p| json!({ "uid": p.uid, "name": p.name, "inflight": p.inflight }))
         .collect();
@@ -1043,17 +985,6 @@ pub async fn status(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
             "probe_ok": state.wb_probe_ok.load(std::sync::atomic::Ordering::Relaxed),
             "probe_ts_ms": state.wb_probe_ts_ms.load(std::sync::atomic::Ordering::Relaxed),
         },
-        "buddy_ai": {
-            "enabled": buddy_ai_enabled,
-            "total_accounts": buddy_ai_pool_status.len(),
-            "accounts": buddy_ai_accounts,
-            "model_cooldowns": buddy_ai_model_cooldowns,
-            "sticky_sessions": state.buddy_ai_sticky.len(),
-            // 上游健康探针（G8 审查修复）：与 wb 块同口径对齐，前端/监控可按
-            // 池区分上游可达性；-1 未探测 / 0 不可达 / 1 在线
-            "probe_ok": state.buddy_ai_probe_ok.load(std::sync::atomic::Ordering::Relaxed),
-            "probe_ts_ms": state.buddy_ai_probe_ts_ms.load(std::sync::atomic::Ordering::Relaxed),
-        },
     }))
 }
 
@@ -1065,17 +996,8 @@ pub async fn status(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
 ///    产生幽灵条目（目录列出但任何请求都 400 wb_upstream_disabled）；
 /// ② issue #145：全部源被 L1 显式禁用的条目不对外发布（管理端 api_unified_models
 ///    不受此限，仍可见以便重新启用）
-fn models_entry_visible(
-    m: &unified_catalog::UnifiedModel,
-    wb_enabled: bool,
-    buddy_ai_enabled: bool,
-) -> bool {
-    (wb_enabled
-        || buddy_ai_enabled
-        || !m
-            .sources
-            .iter()
-            .all(|s| s.pool == "buddy" || s.pool == "buddy-ai" || s.disabled))
+fn models_entry_visible(m: &unified_catalog::UnifiedModel, wb_enabled: bool) -> bool {
+    (wb_enabled || !m.sources.iter().all(|s| s.pool == "buddy" || s.disabled))
         && !m.sources.iter().all(|s| s.disabled)
 }
 
@@ -1096,12 +1018,6 @@ pub async fn models(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
         .qoder_enabled
         .load(std::sync::atomic::Ordering::Relaxed);
     let qoder_ok = state.qoder_pool.has_selectable();
-    // buddy-ai 源旗标（阶段 2 审查修复）：Intl 静态目录入统一目录（Intl 专属 id
-    // 可被发现/加入白名单），徽章 = 开关 && 池健康
-    let buddy_ai_enabled = state
-        .buddy_ai_enabled
-        .load(std::sync::atomic::Ordering::Relaxed);
-    let buddy_ai_ok = state.buddy_ai_pool.has_selectable();
     // Qwen3.8-Flash 免费活动覆盖（issue #111）：目录展示与取号/排序同口径
     let qoder_flash_free = state
         .qoder_flash_free_rate
@@ -1119,19 +1035,16 @@ pub async fn models(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
             trae_ok,
             buddy_ok,
             Some((qoder_enabled, qoder_ok)),
-            Some((buddy_ai_enabled, buddy_ai_ok)),
             qoder_flash_free,
         )
     })
     .await
     .unwrap_or_default();
-    // wb_enabled=false：仅 WB 系源（buddy / buddy-ai）的模型过滤，多源模型保留
-    //（仍可由 Trae 源服务 §3.4；buddy-ai 开启时 CN 目录模型经 buddy-ai 池仍可路由，
-    // 不得在准入目录层被滤掉——与 dispatch available 门控同口径）
+    // wb_enabled=false：仅 WB 系源（buddy）的模型过滤，多源模型保留
+    //（仍可由 Trae 源服务 §3.4）
     // issue #145：全部源被 L1 显式禁用的条目不对外发布（管理端 api_unified_models
     // 不受此限，仍可见以便重新启用）
-    let entry_visible =
-        |m: &unified_catalog::UnifiedModel| models_entry_visible(m, wb_enabled, buddy_ai_enabled);
+    let entry_visible = |m: &unified_catalog::UnifiedModel| models_entry_visible(m, wb_enabled);
     let mut data: Vec<Value> = list
         .iter()
         .filter(|m| entry_visible(m))
@@ -1168,7 +1081,6 @@ pub async fn models(State(state): State<Arc<ApiSharedState>>) -> impl IntoRespon
             .iter()
             .filter(|m| entry_visible(m) && m.sources.len() >= 2)
         {
-            // v3：custom 入别名列表（custom/xxx 前缀锁池直达与其他池同语义）
             for s in m.sources.iter().filter(|s| !s.disabled) {
                 data.push(json!({
                     "id": format!("{}/{}", s.pool, m.id),
@@ -1279,10 +1191,8 @@ pub async fn chat_completions(
             start_ts.elapsed().as_millis() as u64,
         ),
         Ok(r) => match r.pool {
-            // buddy-ai（阶段 2）：与 Buddy 档共用执行内核，视图按池分流
-            // Intl 专属模型（buddy_intl_only）经 dispatch available 门控只会命中
-            // buddy-ai 池；/v1/responses 现已走同一 dispatch，分流口径与本节一致。
-            TargetPool::Buddy | TargetPool::BuddyAi => {
+            // Buddy 档执行：共用执行内核
+            TargetPool::Buddy => {
                 // T5.3 默认深度思考：客户端未带 reasoning_effort 时注入 high
                 let explicit = peek
                     .get("reasoning_effort")
@@ -1290,13 +1200,11 @@ pub async fn chat_completions(
                     .is_some();
                 let hint = effective_effort_hint(&state, r.effort_hint, explicit);
                 let body_vec = apply_effort_hint(body_vec, hint);
-                let buddy_ai = r.pool == TargetPool::BuddyAi;
                 // issue #213 S6 伪流式分流：开关开时走聚合内核合成 SSE（断流/空完成
                 // 全可无损换号重试），耗尽走跨池兜底移交
-                if stream && state.pseudo_stream_on(buddy_ai) {
+                if stream && state.pseudo_stream_on() {
                     return wb_route::wb_pseudo_stream(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -1310,7 +1218,6 @@ pub async fn chat_completions(
                 if stream {
                     return wb_route::wb_stream_chat(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -1323,7 +1230,6 @@ pub async fn chat_completions(
                 }
                 return wb_route::wb_aggregate_chat(
                     state_clone,
-                    buddy_ai,
                     body_vec,
                     r.model,
                     stream,
@@ -1410,44 +1316,6 @@ pub async fn chat_completions(
                     .await
                 }
             }
-            TargetPool::Custom => {
-                // 自定义上游组执行（P2）：同名多条 = 上游组，组内加权轮询+轮换；
-                // 条目可能热更新，执行时重读全量 enabled 组，缺失（已被删）按 404 报错
-                let group = super::custom_models::find_enabled_all(&state.data_dir, &model);
-                if group.is_empty() {
-                    openai_error(
-                        StatusCode::NOT_FOUND,
-                        "model_not_found",
-                        &format!("自定义模型 {} 已被删除", model),
-                    )
-                } else if stream {
-                    custom_route::custom_stream_chat(
-                        state_clone,
-                        body_vec,
-                        r.model,
-                        group,
-                        start_ts,
-                        Protocol::OpenAi,
-                        key_str,
-                        guard,
-                        std::collections::HashSet::new(),
-                    )
-                } else {
-                    custom_route::custom_aggregate_chat(
-                        state_clone,
-                        body_vec,
-                        r.model,
-                        group,
-                        stream,
-                        start_ts,
-                        Protocol::OpenAi,
-                        key_str,
-                        guard,
-                        std::collections::HashSet::new(),
-                    )
-                    .await
-                }
-            }
         },
     }
 }
@@ -1460,7 +1328,7 @@ pub async fn chat_completions(
 /// - Buddy / BuddyAI：复用 WB Responses 专用管线（流式 / 伪流式 / 聚合）；
 /// - Qoder：agent 信封执行，流式与聚合并按 Responses 投影；
 /// - Trae：SOLO 管线，Responses 输出由 `sse::stream_convert_responses_lines` 投影；
-/// - Custom：上游组轮换，流式/聚合同样按 Responses 投影。
+/// - 多池：按命中池分发执行（流式/聚合同样按 Responses 投影）。
 /// 脱敏沿用全局 `wb_sanitize` 开关，审核命中按既有分级重试表退回重试。
 pub async fn responses_api(
     State(state): State<Arc<ApiSharedState>>,
@@ -1553,9 +1421,8 @@ pub async fn responses_api(
             start_ts.elapsed().as_millis() as u64,
         ),
         Ok(r) => match r.pool {
-            // Buddy（CN）/ BuddyAI（Intl）：沿用既有 WB Responses 管线
-            TargetPool::Buddy | TargetPool::BuddyAi => {
-                let buddy_ai = r.pool == TargetPool::BuddyAi;
+            // Buddy（CN）：沿用既有 WB Responses 管线
+            TargetPool::Buddy => {
                 // T5.5/F-64 工具代执行：客户端声明 web_search 类工具且开关开启
                 // → 代理侧代执行编排（仅 WB 池具备该内核）
                 if state
@@ -1565,7 +1432,6 @@ pub async fn responses_api(
                 {
                     return wb_route::wb_tool_exec_chat(
                         state_clone,
-                        buddy_ai,
                         chat_body,
                         r.model,
                         stream,
@@ -1581,10 +1447,9 @@ pub async fn responses_api(
                     apply_effort_hint(serde_json::to_vec(&chat_body).unwrap_or_default(), hint);
                 // issue #213 S6 伪流式分流：开关开时走聚合内核合成 SSE
                 //（断流/空完成可无损换号；encoded 集合随投影还原 namespace 工具名）
-                if stream && state.pseudo_stream_on(buddy_ai) {
+                if stream && state.pseudo_stream_on() {
                     return wb_route::wb_pseudo_stream(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -1598,7 +1463,6 @@ pub async fn responses_api(
                 if stream {
                     return wb_route::wb_stream_chat(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -1611,7 +1475,6 @@ pub async fn responses_api(
                 }
                 return wb_route::wb_aggregate_chat(
                     state_clone,
-                    buddy_ai,
                     body_vec,
                     r.model,
                     stream,
@@ -1698,46 +1561,6 @@ pub async fn responses_api(
                     .await
                 }
             }
-            // 自定义模型上游组：同名多条 = 组内负载均衡/熔断切换
-            TargetPool::Custom => {
-                let group = super::custom_models::find_enabled_all(&state.data_dir, &r.model);
-                if group.is_empty() {
-                    openai_error(
-                        StatusCode::NOT_FOUND,
-                        "model_not_found",
-                        &format!("自定义模型 {} 已被删除", model),
-                    )
-                } else {
-                    let body_vec = serde_json::to_vec(&chat_body).unwrap_or_default();
-                    if stream {
-                        custom_route::custom_stream_chat(
-                            state_clone,
-                            body_vec,
-                            r.model,
-                            group,
-                            start_ts,
-                            Protocol::Responses,
-                            key_str,
-                            guard,
-                            encoded_tools,
-                        )
-                    } else {
-                        custom_route::custom_aggregate_chat(
-                            state_clone,
-                            body_vec,
-                            r.model,
-                            group,
-                            stream,
-                            start_ts,
-                            Protocol::Responses,
-                            key_str,
-                            guard,
-                            encoded_tools,
-                        )
-                        .await
-                    }
-                }
-            }
         },
     }
 }
@@ -1762,8 +1585,7 @@ fn strip_bracket_1m(name: &str) -> Option<&str> {
     }
 }
 
-/// 可路由判定（Anthropic 入口兜底专用）：Custom 直达命中 /
-/// WB 路由解析命中目录且上游启用 / buddy-ai Intl 目录命中且国际档启用 /
+/// 可路由判定（Anthropic 入口兜底专用）：WB 路由解析命中目录且上游启用 /
 /// Trae 模型列表 canonical 命中
 fn anthropic_model_servable(state: &ApiSharedState, model: &str) -> bool {
     // 模型同义组（model_alias）：对外 id/任一成员 id 可服务 → 整体可路由。
@@ -1781,9 +1603,6 @@ fn anthropic_model_servable(state: &ApiSharedState, model: &str) -> bool {
 
 /// 可路由原始判定（不解析同义组，供 [`anthropic_model_servable`] 复用）
 fn model_servable_raw(state: &ApiSharedState, model: &str) -> bool {
-    if super::custom_models::find_enabled(&state.data_dir, model).is_some() {
-        return true;
-    }
     let cfg = wb_model_route::load_config(&state.data_dir);
     let catalog = wb_catalog::load(&state.data_dir);
     let r = wb_model_route::resolve(&cfg, &catalog, model);
@@ -1791,22 +1610,6 @@ fn model_servable_raw(state: &ApiSharedState, model: &str) -> bool {
         && wb_catalog::find(&catalog, &r.model).is_some()
     {
         return true;
-    }
-    // G6 审查修复：buddy-ai 国际档对称判定——/v1/messages 经 dispatch 已可路由
-    // Intl 目录模型（TargetPool::BuddyAi），本判定原先只认 CN 目录，纯国际档
-    // 用户（wb 关、intl 开）被误判不可路由，分类器名一律回落默认模型。仅按
-    // 请求原名直查 Intl 目录：Intl 专属 id（如 deepseek-v4.1-flash）不经 CN
-    // 四段路由映射，原名即 dispatch 路由名。不可用 r.model（L1043 CN 目录
-    // resolve 结果，claude-* 系会被映射成 CN 模型名）查 Intl 目录——映射名
-    // 恰在 Intl 目录时会产生假阳性，分类器名被误判「可路由」而跳过回落
-    if state
-        .buddy_ai_enabled
-        .load(std::sync::atomic::Ordering::Relaxed)
-    {
-        let intl_catalog = wb_catalog::buddy_ai_load(&state.data_dir);
-        if wb_catalog::find(&intl_catalog, model).is_some() {
-            return true;
-        }
     }
     super::models_sync::load_models(&state.data_dir)
         .iter()
@@ -1835,11 +1638,11 @@ fn anthropic_model_fallback(state: &ApiSharedState, model: &str) -> Option<Strin
     if !is_claude && !has_1m {
         return None;
     }
-    // ① 原名可路由（含 Custom 命中、WB 系列映射命中且启用）→ 原样保留
+    // ① 原名可路由（含 WB 系列映射命中且启用）→ 原样保留
     if anthropic_model_servable(state, m) {
         return None;
     }
-    // ② 剥 [1m] 后基名可路由（如用户以基名配置了 Custom claude 条目）→ 用基名
+    // ② 剥 [1m] 后基名可路由（如用户以基名配置了目录条目）→ 用基名
     if let Some(base) = strip_bracket_1m(m) {
         if anthropic_model_servable(state, base) {
             return Some(base.to_string());
@@ -1956,19 +1759,17 @@ pub async fn messages(
             start_ts.elapsed().as_millis() as u64,
         ),
         Ok(r) => match r.pool {
-            // buddy-ai（阶段 2）：与 Buddy 档共用执行内核，视图按池分流
-            TargetPool::Buddy | TargetPool::BuddyAi => {
+            // Buddy（CN）：共用执行内核
+            TargetPool::Buddy => {
                 // T5.3 默认深度思考：Anthropic 侧 thinking 参数视为显式请求
                 let explicit = peek.get("thinking").map_or(false, |t| !t.is_null());
                 let hint = effective_effort_hint(&state, r.effort_hint, explicit);
                 let body_vec = apply_effort_hint(body_vec, hint);
-                let buddy_ai = r.pool == TargetPool::BuddyAi;
                 // issue #213 S6 伪流式分流：开关开时走聚合内核合成 SSE（断流/空完成
                 // 全可无损换号重试），耗尽走跨池兜底移交
-                if stream && state.pseudo_stream_on(buddy_ai) {
+                if stream && state.pseudo_stream_on() {
                     return wb_route::wb_pseudo_stream(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -1982,7 +1783,6 @@ pub async fn messages(
                 if stream {
                     return wb_route::wb_stream_chat(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -1995,7 +1795,6 @@ pub async fn messages(
                 }
                 return wb_route::wb_aggregate_chat(
                     state_clone,
-                    buddy_ai,
                     body_vec,
                     r.model,
                     stream,
@@ -2081,43 +1880,6 @@ pub async fn messages(
                         state_clone,
                         body_vec,
                         r.model,
-                        stream,
-                        start_ts,
-                        Protocol::Anthropic,
-                        key_str,
-                        guard,
-                        std::collections::HashSet::new(),
-                    )
-                    .await
-                }
-            }
-            TargetPool::Custom => {
-                // 自定义上游组执行（P2）：同名多条 = 上游组（注释同 /v1/chat/completions 分支）
-                let group = super::custom_models::find_enabled_all(&state.data_dir, &model);
-                if group.is_empty() {
-                    anthropic_error(
-                        StatusCode::NOT_FOUND,
-                        "model_not_found",
-                        &format!("自定义模型 {} 已被删除", model),
-                    )
-                } else if stream {
-                    custom_route::custom_stream_chat(
-                        state_clone,
-                        body_vec,
-                        r.model,
-                        group,
-                        start_ts,
-                        Protocol::Anthropic,
-                        key_str,
-                        guard,
-                        std::collections::HashSet::new(),
-                    )
-                } else {
-                    custom_route::custom_aggregate_chat(
-                        state_clone,
-                        body_vec,
-                        r.model,
-                        group,
                         stream,
                         start_ts,
                         Protocol::Anthropic,
@@ -2239,18 +2001,16 @@ pub async fn completions(
             start_ts.elapsed().as_millis() as u64,
         ),
         Ok(r) => match r.pool {
-            // buddy-ai（阶段 2）：与 Buddy 档共用执行内核，视图按池分流
-            TargetPool::Buddy | TargetPool::BuddyAi => {
+            // Buddy（CN）：共用执行内核
+            TargetPool::Buddy => {
                 // T5.3 默认深度思考（text completions 无 effort 字段 → 默认思考直接生效）
                 let hint = effective_effort_hint(&state, r.effort_hint, false);
                 let body_vec = apply_effort_hint(body_vec, hint);
-                let buddy_ai = r.pool == TargetPool::BuddyAi;
                 // issue #213 S6 伪流式分流：开关开时走聚合内核合成 SSE（断流/空完成
                 // 全可无损换号重试），耗尽走跨池兜底移交
-                if stream && state.pseudo_stream_on(buddy_ai) {
+                if stream && state.pseudo_stream_on() {
                     return wb_route::wb_pseudo_stream(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -2264,7 +2024,6 @@ pub async fn completions(
                 if stream {
                     return wb_route::wb_stream_chat(
                         state_clone,
-                        buddy_ai,
                         body_vec,
                         r.model,
                         start_ts,
@@ -2277,7 +2036,6 @@ pub async fn completions(
                 }
                 return wb_route::wb_aggregate_chat(
                     state_clone,
-                    buddy_ai,
                     body_vec,
                     r.model,
                     stream,
@@ -2348,43 +2106,6 @@ pub async fn completions(
                         state_clone,
                         body_vec,
                         r.model,
-                        stream,
-                        start_ts,
-                        Protocol::OpenAiText,
-                        key_str,
-                        guard,
-                        std::collections::HashSet::new(),
-                    )
-                    .await
-                }
-            }
-            TargetPool::Custom => {
-                // 自定义上游组执行（P2）：同名多条 = 上游组（注释同 /v1/chat/completions 分支）
-                let group = super::custom_models::find_enabled_all(&state.data_dir, &model);
-                if group.is_empty() {
-                    openai_error(
-                        StatusCode::NOT_FOUND,
-                        "model_not_found",
-                        &format!("自定义模型 {} 已被删除", model),
-                    )
-                } else if stream {
-                    custom_route::custom_stream_chat(
-                        state_clone,
-                        body_vec,
-                        r.model,
-                        group,
-                        start_ts,
-                        Protocol::OpenAiText,
-                        key_str,
-                        guard,
-                        std::collections::HashSet::new(),
-                    )
-                } else {
-                    custom_route::custom_aggregate_chat(
-                        state_clone,
-                        body_vec,
-                        r.model,
-                        group,
                         stream,
                         start_ts,
                         Protocol::OpenAiText,
@@ -2542,7 +2263,6 @@ async fn images_entry(
         token: picked.jwt.clone(),
         domain: picked.domain.clone(),
         enterprise_id: picked.enterprise_id.clone(),
-        global_region: picked.global_region,
     };
 
     let result = tokio::task::spawn_blocking(move || super::wb_images::generate(&creds, &peek))
@@ -4635,27 +4355,27 @@ mod tests {
 
     #[test]
     fn models_entry_visible_filters_ghost_and_all_disabled() {
-        // 幽灵条目（issue #145 审查修复）：WB 关 + buddy-ai 关 + 多源模型仅剩的
+        // 幽灵条目（issue #145 审查修复）：WB 关 + 多源模型仅剩的
         // Trae 源被 L1 禁用 → buddy 源不可路由、trae 源被禁，条目不得对外发布
         //（旧行为两子句均放行，发布后任何请求都 400 wb_upstream_disabled）
         let ghost = um("m1", vec![src("buddy", false), src("trae", true)]);
-        assert!(!models_entry_visible(&ghost, false, false));
+        assert!(!models_entry_visible(&ghost, false));
         // 同条目 WB 开启 → buddy 源可路由，正常发布
-        assert!(models_entry_visible(&ghost, true, false));
+        assert!(models_entry_visible(&ghost, true));
         // 对照：trae 未禁时 WB 关仍保留条目（由 Trae 源服务，§3.4 既有口径）
         let multi = um("m2", vec![src("buddy", false), src("trae", false)]);
-        assert!(models_entry_visible(&multi, false, false));
+        assert!(models_entry_visible(&multi, false));
         // 唯一 Trae 源被 L1 全禁 → 不发布（无论 WB 开关，全禁条款 ②）
         let trae_only = um("m3", vec![src("trae", true)]);
-        assert!(!models_entry_visible(&trae_only, false, false));
-        assert!(!models_entry_visible(&trae_only, true, false));
+        assert!(!models_entry_visible(&trae_only, false));
+        assert!(!models_entry_visible(&trae_only, true));
         // 仅 WB 系源 + WB 关 → 准入口径过滤（既有行为不回退）
         let buddy_only = um("m4", vec![src("buddy", false)]);
-        assert!(!models_entry_visible(&buddy_only, false, false));
-        assert!(models_entry_visible(&buddy_only, true, false));
+        assert!(!models_entry_visible(&buddy_only, false));
+        assert!(models_entry_visible(&buddy_only, true));
         // 纯 Trae 源未禁 + WB 关 → 保留（trae 不受 WB 准入约束）
         let trae_ok = um("m5", vec![src("trae", false)]);
-        assert!(models_entry_visible(&trae_ok, false, false));
+        assert!(models_entry_visible(&trae_ok, false));
     }
 
     // ==================== P2 修复6：safe_slice 字符边界截断 ====================
@@ -4818,11 +4538,7 @@ mod tests {
             qoder_flash_free_rate: std::sync::atomic::AtomicBool::new(true),
             wb_sticky: super::super::wb_sticky::StickyStore::default(),
             model_cooldowns: std::sync::Mutex::new(std::collections::HashMap::new()),
-            buddy_ai_model_cooldowns: std::sync::Mutex::new(std::collections::HashMap::new()),
             wb_account_model_cooldowns: std::sync::Mutex::new(std::collections::HashMap::new()),
-            buddy_ai_account_model_cooldowns: std::sync::Mutex::new(
-                std::collections::HashMap::new(),
-            ),
             default_model: "deepseek-v4-flash".into(),
             data_dir: dir.clone(),
             total_requests: std::sync::atomic::AtomicU64::new(0),
@@ -4836,8 +4552,6 @@ mod tests {
             usage_dirty: std::sync::Mutex::new(Vec::new()),
             wb_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
             wb_probe_ok: std::sync::atomic::AtomicI64::new(-1),
-            buddy_ai_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
-            buddy_ai_probe_ok: std::sync::atomic::AtomicI64::new(-1),
             trae_jwt_refresh: None,
             trae_enabled: std::sync::atomic::AtomicBool::new(true),
             qoder_pool: super::super::pool::ApiPool::new(),
@@ -4848,20 +4562,10 @@ mod tests {
             qoder_sanitize: std::sync::atomic::AtomicBool::new(true),
             qoder_sticky: super::super::wb_sticky::StickyStore::default(),
             trae_sticky: super::super::wb_sticky::StickyStore::default(),
-            buddy_ai_sticky: super::super::wb_sticky::StickyStore::default(),
-            buddy_ai_hedge_threshold_ms: std::sync::atomic::AtomicU64::new(0),
-            buddy_ai_pool: super::super::pool::ApiPool::new(),
-            buddy_ai_enabled: std::sync::atomic::AtomicBool::new(false),
-            buddy_ai_sticky_enabled: std::sync::atomic::AtomicBool::new(false),
-            buddy_ai_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(300),
             wb_pseudo_stream: std::sync::atomic::AtomicBool::new(false),
-            buddy_ai_pseudo_stream: std::sync::atomic::AtomicBool::new(false),
             wb_retry_budget: std::sync::atomic::AtomicU32::new(0),
-            buddy_ai_retry_budget: std::sync::atomic::AtomicU32::new(0),
             pseudo_keepalive_secs: std::sync::atomic::AtomicU64::new(5),
             listen_host: std::sync::Mutex::new("127.0.0.1".to_string()),
-            custom_upstream_sticky: std::sync::Mutex::new(std::collections::HashMap::new()),
-            custom_lb_counters: std::sync::Mutex::new(std::collections::HashMap::new()),
         });
         WlFixture { dir, state }
     }
@@ -5000,26 +4704,6 @@ mod tests {
     async fn fallback_keeps_claude_when_wb_routes_it() {
         let f = wl_fixture("claude_wb"); // fixture 默认 wb_enabled=true，builtin 目录含 glm-5.3
         assert!(anthropic_model_fallback(&f.state, "claude-sonnet-5[1m]").is_none());
-    }
-
-    /// G6 审查修复：纯 buddy-ai 用户（wb 关、intl 开）——Intl 目录模型可路由，
-    /// 原样保留（原先 servable 只认 CN 目录被误判，Intl 专属 id 被迫回落默认模型）
-    #[tokio::test]
-    async fn servable_includes_buddy_ai_intl_catalog() {
-        let f = wl_fixture("claude_intl");
-        f.state
-            .wb_enabled
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-        f.state
-            .buddy_ai_enabled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        // Intl 专属 id（内置静态表兜底）：原名直查 Intl 目录命中
-        assert!(anthropic_model_servable(&f.state, "deepseek-v4.1-flash"));
-        // claude 系分类器名 Intl 目录无映射 → 仍回落默认模型（行为不变）
-        assert_eq!(
-            anthropic_model_fallback(&f.state, "claude-sonnet-5[1m]").as_deref(),
-            Some("deepseek-v4-flash")
-        );
     }
 
     /// 基名在目录（原名带 [1m] 不在）→ 剥标记用基名

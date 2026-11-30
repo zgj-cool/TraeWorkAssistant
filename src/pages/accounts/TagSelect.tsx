@@ -1,4 +1,4 @@
-import type { TagView } from '../../types';
+import type { TagView } from "../../types";
 
 /** 行内标签 chips（最多显示 max 个 + 「+N」溢出；点击打开编辑弹框） */
 export function TagChips({
@@ -35,7 +35,7 @@ export function TagChips({
       type="button"
       onClick={onEdit}
       className="flex max-w-[220px] flex-wrap items-center gap-1 text-left"
-      title={defs.map((t) => t.name).join('、')}
+      title={defs.map((t) => t.name).join("、")}
     >
       {shown.map((t) => (
         <span

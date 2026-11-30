@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, RefreshCw, Save, Coins, ToggleLeft, Activity, Gauge } from 'lucide-react';
-import PageHeader from '../../components/PageHeader';
-import { Badge, Spinner, StatCard } from '../../components/ui';
-import { PoolHealthBadges } from '../../components/api/PoolHealthBadges';
-import PoolModelMetaModal from '../../components/api/PoolModelMetaModal';
-import { api } from '../../lib/tauri';
-import { useAppStore } from '../../store';
-import { withMinDelay } from '../../lib/delay';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Pencil,
+  RefreshCw,
+  Save,
+  Coins,
+  ToggleLeft,
+  Activity,
+  Gauge,
+} from "lucide-react";
+import PageHeader from "../../components/PageHeader";
+import { Badge, Spinner, StatCard } from "../../components/ui";
+import { PoolHealthBadges } from "../../components/api/PoolHealthBadges";
+import PoolModelMetaModal from "../../components/api/PoolModelMetaModal";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../store";
+import { withMinDelay } from "../../lib/delay";
 import type {
   ApiServiceStatus,
   ApiPoolFile,
@@ -17,7 +25,7 @@ import type {
   WbModelInfo,
   WorkBuddyAccountView,
   GroupView,
-} from '../../types';
+} from "../../types";
 
 /**
  * Buddy · 资源调度（unified-api-gateway-design §6.2，Phase 3）
@@ -29,31 +37,40 @@ import type {
  */
 
 // Buddy 资源开关字段（wb_enabled 上游总开关 / 默认深度思考 / 工具执行 / 后台任务降级 / 长上下文降档）
-const WB_FLAG_FIELDS: { key: 'wbEnabled' | 'wbDefaultThinking' | 'wbToolExec' | 'wbBgDowngrade' | 'wbLongctxDowngrade'; label: string; desc: string }[] = [
+const WB_FLAG_FIELDS: {
+  key:
+    | "wbEnabled"
+    | "wbDefaultThinking"
+    | "wbToolExec"
+    | "wbBgDowngrade"
+    | "wbLongctxDowngrade";
+  label: string;
+  desc: string;
+}[] = [
   {
-    key: 'wbEnabled',
-    label: '启用 WB 上游',
-    desc: 'Buddy 目录模型路由到 WB 账号池，消耗 Buddy 积分（关闭后仅 Buddy 源模型显式报错）',
+    key: "wbEnabled",
+    label: "启用 WB 上游",
+    desc: "Buddy 目录模型路由到 WB 账号池，消耗 Buddy 积分（关闭后仅 Buddy 源模型显式报错）",
   },
   {
-    key: 'wbDefaultThinking',
-    label: '默认深度思考',
-    desc: '客户端未显式请求 reasoning_effort 时默认注入 high',
+    key: "wbDefaultThinking",
+    label: "默认深度思考",
+    desc: "客户端未显式请求 reasoning_effort 时默认注入 high",
   },
   {
-    key: 'wbToolExec',
-    label: '网关工具代执行',
-    desc: '/v1/responses 声明 web_search 时由代理侧执行搜索并回喂（最多 3 轮）',
+    key: "wbToolExec",
+    label: "网关工具代执行",
+    desc: "/v1/responses 声明 web_search 时由代理侧执行搜索并回喂（最多 3 轮）",
   },
   {
-    key: 'wbBgDowngrade',
-    label: '后台任务降级',
-    desc: '标题/摘要类短请求（≤128 token 且 ≤512 字符）路由到最低倍率模型',
+    key: "wbBgDowngrade",
+    label: "后台任务降级",
+    desc: "标题/摘要类短请求（≤128 token 且 ≤512 字符）路由到最低倍率模型",
   },
   {
-    key: 'wbLongctxDowngrade',
-    label: '长上下文降档',
-    desc: '输入粗估 ≥100k token 的请求自动换 flash 档低倍率模型',
+    key: "wbLongctxDowngrade",
+    label: "长上下文降档",
+    desc: "输入粗估 ≥100k token 的请求自动换 flash 档低倍率模型",
   },
 ];
 
@@ -61,10 +78,10 @@ const WB_FLAG_FIELDS: { key: 'wbEnabled' | 'wbDefaultThinking' | 'wbToolExec' | 
  * per-pool 拆分后 Buddy 池读写 wb_ 专属字段，与 Trae/Qoder 池互不共享 */
 const WB_PARAM_FIELDS: {
   key:
-    | 'wbHedgeThresholdMs'
-    | 'wbAccountConcurrencyLimit'
-    | 'wbPoolStickyTtlSecs'
-    | 'wbStickyTtlSecs';
+    | "wbHedgeThresholdMs"
+    | "wbAccountConcurrencyLimit"
+    | "wbPoolStickyTtlSecs"
+    | "wbStickyTtlSecs";
   label: string;
   desc: string;
   min: number;
@@ -73,40 +90,40 @@ const WB_PARAM_FIELDS: {
   unit: string;
 }[] = [
   {
-    key: 'wbAccountConcurrencyLimit',
-    label: '账号并发上限',
-    desc: '单账号在途请求数达到上限即让位其他账号（全部 busy 时取负载最小者）；0 = 不限',
+    key: "wbAccountConcurrencyLimit",
+    label: "账号并发上限",
+    desc: "单账号在途请求数达到上限即让位其他账号（全部 busy 时取负载最小者）；0 = 不限",
     min: 0,
     max: 32,
     step: 1,
-    unit: '并发',
+    unit: "并发",
   },
   {
-    key: 'wbPoolStickyTtlSecs',
-    label: '池粘性 TTL',
-    desc: 'TTL 内同会话落同一账号（上游 KV cache 复用）',
+    key: "wbPoolStickyTtlSecs",
+    label: "池粘性 TTL",
+    desc: "TTL 内同会话落同一账号（上游 KV cache 复用）",
     min: 0,
     max: 3600,
     step: 30,
-    unit: '秒',
+    unit: "秒",
   },
   {
-    key: 'wbStickyTtlSecs',
-    label: '会话粘性 TTL',
-    desc: '显式 conversationId 绑定账号的有效期',
+    key: "wbStickyTtlSecs",
+    label: "会话粘性 TTL",
+    desc: "显式 conversationId 绑定账号的有效期",
     min: 0,
     max: 86_400,
     step: 60,
-    unit: '秒',
+    unit: "秒",
   },
   {
-    key: 'wbHedgeThresholdMs',
-    label: '竞速对冲阈值',
-    desc: '流式首字节超过该时长即向第二账号发对冲请求，先出首字者胜；0 = 关闭（上限 8s，更长的阈值等不到对冲；小于 1s 会频繁双发、增加积分消耗）',
+    key: "wbHedgeThresholdMs",
+    label: "竞速对冲阈值",
+    desc: "流式首字节超过该时长即向第二账号发对冲请求，先出首字者胜；0 = 关闭（上限 8s，更长的阈值等不到对冲；小于 1s 会频繁双发、增加积分消耗）",
     min: 0,
     max: 8_000,
     step: 500,
-    unit: 'ms',
+    unit: "ms",
   },
 ];
 
@@ -128,9 +145,6 @@ export default function BuddyApiService() {
     wbToolExec: false,
     wbBgDowngrade: false,
     wbLongctxDowngrade: false,
-    // buddy-ai（国际版独立池，阶段 2）：显式开启制，默认关
-    buddyAiEnabled: false,
-    buddyAiStickyEnabled: false,
   });
   const [wbParams, setWbParams] = useState({ ...WB_PARAM_DEFAULTS });
   // Buddy 池入池白名单（wb-<hash> 账号 id = a.id，与网关池键/PoolStatus.uid 同域；
@@ -153,7 +167,9 @@ export default function BuddyApiService() {
   const [vendorMap, setVendorMap] = useState<Map<string, string>>(new Map());
   // Buddy 源统一目录条目（键 = 小写模型 id）：池级人工覆盖生效后的倍率/窗口/
   // 禁用/人工标记展示数据源（目录表本身为上游同步原值，覆盖值经统一目录回读）
-  const [buddyUnified, setBuddyUnified] = useState<Map<string, UnifiedModel>>(new Map());
+  const [buddyUnified, setBuddyUnified] = useState<Map<string, UnifiedModel>>(
+    new Map(),
+  );
   // 池级人工覆盖编辑弹框（null = 关闭）
   const [metaEditing, setMetaEditing] = useState<WbModelInfo | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -173,12 +189,15 @@ export default function BuddyApiService() {
   // 伪流式数值参数最近落库值（审查修复：onBlur 与「最近落库值」比较而非 state——
   // 清空输入（Number("")=0）或改后回退原值时 state 已等于 clamped，按 state 判断会
   // 漏保存导致前后端分叉；保存成功才记入 ref，与 BuddyAiApiService savedParamsRef 同范式）
-  const savedPseudoRef = useRef<{ budget: number | null; keepalive: number | null }>({
+  const savedPseudoRef = useRef<{
+    budget: number | null;
+    keepalive: number | null;
+  }>({
     budget: null,
     keepalive: null,
   });
   // 模型目录定时同步配置（wb_catalog_sync_enabled/hhmm 存 app Settings，独立部分保存）
-  const [catSync, setCatSync] = useState({ enabled: true, hhmm: '05:45' });
+  const [catSync, setCatSync] = useState({ enabled: true, hhmm: "05:45" });
   const [savingCatSync, setSavingCatSync] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -187,7 +206,9 @@ export default function BuddyApiService() {
       const [st, pf, accs, cat, wbp, wbg, unified, tags] = await Promise.all([
         api.apiServer.status().catch(() => null),
         api.apiServer.poolList().catch(() => null),
-        api.workbuddy.accountsList().catch(() => null as WorkBuddyAccountView[] | null),
+        api.workbuddy
+          .accountsList()
+          .catch(() => null as WorkBuddyAccountView[] | null),
         api.apiServer.wbCatalogList().catch(() => [] as WbModelInfo[]),
         api.apiServer.wbPoolStatus().catch(() => [] as PoolStatus[]),
         api.workbuddy.groups.list().catch(() => [] as GroupView[]),
@@ -200,7 +221,7 @@ export default function BuddyApiService() {
       if (accs === null) {
         // F1：失败哨兵——置错误态并提示重试，不清空既有列表（fail-closed 方向）
         setAccountsError(true);
-        pushToast('error', '账号列表读取失败：请点击刷新重试');
+        pushToast("error", "账号列表读取失败：请点击刷新重试");
       } else {
         setAccountsError(false);
         setAccounts(accs);
@@ -208,12 +229,14 @@ export default function BuddyApiService() {
       setCatalog(cat);
       setWbPool(wbp);
       setWbGroups(wbg);
-      setVendorMap(new Map(unified.filter((m) => m.vendor).map((m) => [m.id, m.vendor])));
+      setVendorMap(
+        new Map(unified.filter((m) => m.vendor).map((m) => [m.id, m.vendor])),
+      );
       // Buddy 源条目快照：池级人工覆盖生效后的倍率/窗口/禁用/人工标记展示源
       setBuddyUnified(
         new Map(
           unified
-            .filter((m) => m.sources.some((s) => s.pool === 'buddy'))
+            .filter((m) => m.sources.some((s) => s.pool === "buddy"))
             .map((m) => [m.id.trim().toLowerCase(), m] as const),
         ),
       );
@@ -224,15 +247,17 @@ export default function BuddyApiService() {
           wbToolExec: pf.wb_tool_exec ?? false,
           wbBgDowngrade: pf.wb_bg_downgrade ?? false,
           wbLongctxDowngrade: pf.wb_longctx_downgrade ?? false,
-          buddyAiEnabled: pf.buddy_ai_enabled ?? false,
-          buddyAiStickyEnabled: pf.buddy_ai_sticky_enabled ?? false,
         });
         setWbParams({
-          wbHedgeThresholdMs: pf.wb_hedge_threshold_ms ?? WB_PARAM_DEFAULTS.wbHedgeThresholdMs,
+          wbHedgeThresholdMs:
+            pf.wb_hedge_threshold_ms ?? WB_PARAM_DEFAULTS.wbHedgeThresholdMs,
           wbAccountConcurrencyLimit:
-            pf.wb_account_concurrency_limit ?? WB_PARAM_DEFAULTS.wbAccountConcurrencyLimit,
-          wbPoolStickyTtlSecs: pf.wb_pool_sticky_ttl_secs ?? WB_PARAM_DEFAULTS.wbPoolStickyTtlSecs,
-          wbStickyTtlSecs: pf.wb_sticky_ttl_secs ?? WB_PARAM_DEFAULTS.wbStickyTtlSecs,
+            pf.wb_account_concurrency_limit ??
+            WB_PARAM_DEFAULTS.wbAccountConcurrencyLimit,
+          wbPoolStickyTtlSecs:
+            pf.wb_pool_sticky_ttl_secs ?? WB_PARAM_DEFAULTS.wbPoolStickyTtlSecs,
+          wbStickyTtlSecs:
+            pf.wb_sticky_ttl_secs ?? WB_PARAM_DEFAULTS.wbStickyTtlSecs,
         });
         // 空数组 = fail-open（全部自动入池）→ 视为未自定义，显示为全选
         setWbUids(pf.wb_enabled_uids?.length ? pf.wb_enabled_uids : null);
@@ -242,7 +267,7 @@ export default function BuddyApiService() {
         setWbPoolTags(new Set(pf.wb_tag_ids ?? []));
       }
     } catch (err) {
-      pushToast('error', `读取资源状态失败：${String(err)}`);
+      pushToast("error", `读取资源状态失败：${String(err)}`);
     } finally {
       setRefreshing(false);
     }
@@ -295,33 +320,42 @@ export default function BuddyApiService() {
     const prev = pseudoEnabled;
     setPseudoEnabled(enabled);
     try {
-      await api.apiServer.pseudoStreamSwitchSet('wb', enabled);
+      await api.apiServer.pseudoStreamSwitchSet("wb", enabled);
       pushToast(
-        'success',
-        `已${enabled ? '开启' : '关闭'}WB 池伪流式，下一条请求即生效`,
+        "success",
+        `已${enabled ? "开启" : "关闭"}WB 池伪流式，下一条请求即生效`,
       );
     } catch (err) {
       // 条件回滚（审查修复：快速连点+失败时陈旧 prev 会覆盖新状态——仅当 state
       // 仍等于本次乐观值才回滚，其后已成功的切换不被乱序旧失败覆盖）
       setPseudoEnabled((cur) => (cur === enabled ? prev : cur));
-      pushToast('error', `切换伪流式开关失败：${String(err)}`);
+      pushToast("error", `切换伪流式开关失败：${String(err)}`);
     }
   };
 
   /** 伪流式数值参数（重试预算 / keep-alive 秒）保存：后端 clamp 归一，以热切换即生效 */
-  const savePseudoParam = async (kind: 'budget' | 'keepalive', value: number) => {
+  const savePseudoParam = async (
+    kind: "budget" | "keepalive",
+    value: number,
+  ) => {
     try {
-      if (kind === 'budget') {
-        await api.apiServer.retryBudgetSet('wb', value);
+      if (kind === "budget") {
+        await api.apiServer.retryBudgetSet("wb", value);
         savedPseudoRef.current.budget = value;
-        pushToast('success', `已保存 WB 池重试预算（${value}，下一条请求即生效）`);
+        pushToast(
+          "success",
+          `已保存 WB 池重试预算（${value}，下一条请求即生效）`,
+        );
       } else {
         await api.apiServer.pseudoKeepaliveSet(value);
         savedPseudoRef.current.keepalive = value;
-        pushToast('success', `已保存伪流式 keep-alive 间隔（${value} 秒，下一条请求即生效）`);
+        pushToast(
+          "success",
+          `已保存伪流式 keep-alive 间隔（${value} 秒，下一条请求即生效）`,
+        );
       }
     } catch (err) {
-      pushToast('error', `保存失败：${String(err)}`);
+      pushToast("error", `保存失败：${String(err)}`);
       void loadPseudo();
     }
   };
@@ -330,7 +364,12 @@ export default function BuddyApiService() {
   useEffect(() => {
     api.misc
       .settingsGet()
-      .then((s) => setCatSync({ enabled: s.wb_catalog_sync_enabled ?? true, hhmm: s.wb_catalog_sync_hhmm || '05:45' }))
+      .then((s) =>
+        setCatSync({
+          enabled: s.wb_catalog_sync_enabled ?? true,
+          hhmm: s.wb_catalog_sync_hhmm || "05:45",
+        }),
+      )
       .catch(() => {});
   }, []);
 
@@ -341,16 +380,18 @@ export default function BuddyApiService() {
       await withMinDelay(
         api.misc.settingsSet({
           wb_catalog_sync_enabled: catSync.enabled,
-          wb_catalog_sync_hhmm: catSync.hhmm.trim() || '05:45',
+          wb_catalog_sync_hhmm: catSync.hhmm.trim() || "05:45",
         }),
         400,
       );
       pushToast(
-        'success',
-        catSync.enabled ? `已保存：每天 ${catSync.hhmm || '05:45'} 自动同步官网模型` : '已关闭定时同步（仅手动同步）',
+        "success",
+        catSync.enabled
+          ? `已保存：每天 ${catSync.hhmm || "05:45"} 自动同步官网模型`
+          : "已关闭定时同步（仅手动同步）",
       );
     } catch (err) {
-      pushToast('error', `保存失败：${String(err)}`);
+      pushToast("error", `保存失败：${String(err)}`);
     } finally {
       setSavingCatSync(false);
     }
@@ -364,25 +405,33 @@ export default function BuddyApiService() {
     // 池配置未加载时禁止保存：uids/strategy/groups 原样回传依赖 pool 快照，
     // pool=null 时保存会把 Trae 池 enabled_uids 清空（与 Qoder 页同款防护）
     if (!pool) {
-      pushToast('error', '池配置未加载，无法保存（请先刷新重试）');
+      pushToast("error", "池配置未加载，无法保存（请先刷新重试）");
       return;
     }
     setSaving(true);
     try {
       await withMinDelay(
-        api.apiServer.poolSet(pool.enabled_uids, pool.strategy, pool.group_ids, {
-          ...wbFlags,
-          wbUids,
-          wbGroupIds: [...wbPoolGroups],
-          wbTagIds: [...wbPoolTags],
-          wbHedgeThresholdMs: wbParams.wbHedgeThresholdMs,
-          wbAccountConcurrencyLimit: wbParams.wbAccountConcurrencyLimit,
-          wbPoolStickyTtlSecs: wbParams.wbPoolStickyTtlSecs,
-          wbStickyTtlSecs: wbParams.wbStickyTtlSecs,
-        }),
+        api.apiServer.poolSet(
+          pool.enabled_uids,
+          pool.strategy,
+          pool.group_ids,
+          {
+            ...wbFlags,
+            wbUids,
+            wbGroupIds: [...wbPoolGroups],
+            wbTagIds: [...wbPoolTags],
+            wbHedgeThresholdMs: wbParams.wbHedgeThresholdMs,
+            wbAccountConcurrencyLimit: wbParams.wbAccountConcurrencyLimit,
+            wbPoolStickyTtlSecs: wbParams.wbPoolStickyTtlSecs,
+            wbStickyTtlSecs: wbParams.wbStickyTtlSecs,
+          },
+        ),
         600,
       );
-      pushToast('success', '账号池选择、资源开关与调度参数已保存（服务运行中即时生效）');
+      pushToast(
+        "success",
+        "账号池选择、资源开关与调度参数已保存（服务运行中即时生效）",
+      );
       // 保存后重新拉取池快照（审查残留项修复）：本页保存原样回传加载时的
       // enabled_uids/strategy/groups，页面停留期间若他端（全局 API 管理弹窗等）
       // 改动了池配置，旧快照回传会覆盖回去——保存成功后立即同步最新快照收窄窗口
@@ -392,7 +441,7 @@ export default function BuddyApiService() {
         /* 快照同步失败不阻塞保存结果，下次刷新自愈 */
       }
     } catch (err) {
-      pushToast('error', `保存失败：${String(err)}`);
+      pushToast("error", `保存失败：${String(err)}`);
     } finally {
       setSaving(false);
     }
@@ -403,20 +452,28 @@ export default function BuddyApiService() {
     setSyncing(true);
     try {
       const n = await withMinDelay(api.apiServer.wbCatalogSync(), 800);
-      pushToast('success', `Buddy 模型目录已更新（${n} 个模型），/v1/models 与路由即时生效`);
+      pushToast(
+        "success",
+        `Buddy 模型目录已更新（${n} 个模型），/v1/models 与路由即时生效`,
+      );
       setCatalog(await api.apiServer.wbCatalogList());
       // 新增模型需重取统一目录关联 vendor（否则新行厂商列恒 —）
       const unified = await api.apiServer.unifiedModels();
-      setVendorMap(new Map(unified.filter((m) => m.vendor).map((m) => [m.id, m.vendor])));
+      setVendorMap(
+        new Map(unified.filter((m) => m.vendor).map((m) => [m.id, m.vendor])),
+      );
       setBuddyUnified(
         new Map(
           unified
-            .filter((m) => m.sources.some((s) => s.pool === 'buddy'))
+            .filter((m) => m.sources.some((s) => s.pool === "buddy"))
             .map((m) => [m.id.trim().toLowerCase(), m] as const),
         ),
       );
     } catch (err) {
-      pushToast('error', `Buddy 模型目录同步失败：${String(err).slice(0, 120)}`);
+      pushToast(
+        "error",
+        `Buddy 模型目录同步失败：${String(err).slice(0, 120)}`,
+      );
     } finally {
       setSyncing(false);
     }
@@ -445,7 +502,8 @@ export default function BuddyApiService() {
   const inWbPoolFilter = (id: string) =>
     (wbPoolGroups.size === 0 ||
       wbGroupUidSets.some((g) => wbPoolGroups.has(g.id) && g.uids.has(id))) &&
-    (wbPoolTags.size === 0 || tagUidSets.some((t) => wbPoolTags.has(t.id) && t.uids.has(id)));
+    (wbPoolTags.size === 0 ||
+      tagUidSets.some((t) => wbPoolTags.has(t.id) && t.uids.has(id)));
   const wbPoolPreview = (() => {
     // 生效池 = (分组 ∩ 标签筛选) ∩ 白名单勾选（与后端 apply_pool_snapshot 装配语义
     // 一致，对齐 Qoder 页口径）；excluded 仅统计筛选外账号（未勾选由 checkbox
@@ -460,10 +518,12 @@ export default function BuddyApiService() {
   })();
 
   // 池指标（§6.2 Buddy 口径）：健康 = 含凭证且无需重新登录；今日使用 = 当日被调度使用；池内 = 含凭证账号总数
-  const todayKey = new Date().toLocaleDateString('sv-SE');
+  const todayKey = new Date().toLocaleDateString("sv-SE");
   const healthyCount = credAccounts.filter((a) => !a.needs_relogin).length;
   const activeToday =
-    usage.find((d) => d.date === todayKey)?.accounts.filter((a) => a.requests > 0).length ?? 0;
+    usage
+      .find((d) => d.date === todayKey)
+      ?.accounts.filter((a) => a.requests > 0).length ?? 0;
   const totalBuddyCredits = useMemo(
     () => credAccounts.reduce((s, a) => s + (a.credits_balance ?? 0), 0),
     [credAccounts],
@@ -475,8 +535,13 @@ export default function BuddyApiService() {
         title="Buddy · 资源调度"
         desc="服务资源池管理 · 上游开关与模型目录 · 资源提供给API网关使用"
         actions={
-          <button className="btn-outline" onClick={() => void refresh()} disabled={refreshing}>
-            <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} /> 刷新
+          <button
+            className="btn-outline"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+          >
+            <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />{" "}
+            刷新
           </button>
         }
       />
@@ -484,20 +549,27 @@ export default function BuddyApiService() {
       {/* 积分体系说明（资源级） */}
       <div className="rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 dark:border-amber-700/40 dark:bg-amber-900/10">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-amber-800 dark:text-amber-200">积分体系说明</span>
-          <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-700/50 dark:text-amber-100">本服务消耗 Buddy 积分</span>
+          <span className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+            积分体系说明
+          </span>
+          <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-700/50 dark:text-amber-100">
+            本服务消耗 Buddy 积分
+          </span>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-zinc-400">
           <span>
-            Buddy 积分：签到 / 成长中心获取，各模型按倍率消耗；Buddy 目录模型的请求由 WB 账号池服务，
-            轮换消耗各账号积分（粘性会话 / 模型级冷却同现有实现）。
+            Buddy 积分：签到 / 成长中心获取，各模型按倍率消耗；Buddy
+            目录模型的请求由 WB 账号池服务， 轮换消耗各账号积分（粘性会话 /
+            模型级冷却同现有实现）。
           </span>
           <span className="ml-auto">
             含凭证账号 Buddy 积分总余额：
             <span className="font-bold tabular-nums text-amber-700 dark:text-amber-300">
               {credAccounts.some((a) => a.credits_balance != null)
-                ? totalBuddyCredits.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
-                : '未知'}
+                ? totalBuddyCredits.toLocaleString("zh-CN", {
+                    maximumFractionDigits: 2,
+                  })
+                : "未知"}
             </span>
           </span>
         </div>
@@ -536,7 +608,8 @@ export default function BuddyApiService() {
                 <Activity size={16} className="text-brand-500" />
                 <span className="text-sm font-medium">账号池选择</span>
                 <span className="text-xs text-slate-400">
-                  {credAccounts.length > 0 && `已选 ${wbSelected.length}/${credAccounts.length}`}
+                  {credAccounts.length > 0 &&
+                    `已选 ${wbSelected.length}/${credAccounts.length}`}
                 </span>
               </div>
               <div className="flex items-center gap-1">
@@ -548,19 +621,26 @@ export default function BuddyApiService() {
                     >
                       全选
                     </button>
-                    <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setWbUids([])}>
+                    <button
+                      className="btn-ghost px-2 py-0.5 text-xs"
+                      onClick={() => setWbUids([])}
+                    >
                       清空
                     </button>
                   </>
                 )}
-                <button className="btn-outline" onClick={() => void saveFlags()} disabled={saving || !pool}>
+                <button
+                  className="btn-outline"
+                  onClick={() => void saveFlags()}
+                  disabled={saving || !pool}
+                >
                   {saving ? <Spinner /> : <Save size={15} />} 保存
                 </button>
               </div>
             </div>
             <p className="mb-2 text-xs text-slate-400">
               {credAccounts.length === 0
-                ? '暂无含凭证账号'
+                ? "暂无含凭证账号"
                 : `勾选账号参与 WB 上游调度（清空 = 全部含凭证账号自动入池）；保存后即时生效`}
             </p>
             {/* 分组筛选（对齐 Trae T10，保存后热重载即时生效）；分组在「账号管理 → 分组管理」维护 */}
@@ -579,8 +659,8 @@ export default function BuddyApiService() {
                           type="button"
                           className={`rounded-full border px-2 py-0.5 text-xs transition ${
                             active
-                              ? 'border-brand-400 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-500/15 dark:text-brand-300'
-                              : 'border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600'
+                              ? "border-brand-400 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-500/15 dark:text-brand-300"
+                              : "border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600"
                           }`}
                           onClick={() =>
                             setWbPoolGroups((prev) => {
@@ -612,12 +692,15 @@ export default function BuddyApiService() {
                   </div>
                 </div>
                 <p className="text-xs text-slate-400 dark:text-zinc-500">
-                  分组筛选作用于 WB 池取号范围，保存后即时生效；不选分组 = 全部参与（分组在「账号管理 → 分组管理」维护）。
+                  分组筛选作用于 WB 池取号范围，保存后即时生效；不选分组 =
+                  全部参与（分组在「账号管理 → 分组管理」维护）。
                 </p>
                 {/* 标签筛选（P2 需求④）：与分组合取交集（D5）；标签在「账号管理 → 标签管理」维护 */}
                 {(tagDefs.length > 0 || wbPoolTags.size > 0) && (
                   <div className="flex items-start gap-2">
-                    <label className="shrink-0 pt-1 text-xs text-slate-500 dark:text-zinc-400">标签筛选</label>
+                    <label className="shrink-0 pt-1 text-xs text-slate-500 dark:text-zinc-400">
+                      标签筛选
+                    </label>
                     <div className="flex flex-1 flex-wrap gap-1">
                       {tagDefs.map((t) => {
                         const active = wbPoolTags.has(t.id);
@@ -627,8 +710,8 @@ export default function BuddyApiService() {
                             type="button"
                             className={`rounded-full border px-2 py-0.5 text-xs transition ${
                               active
-                                ? 'border-teal-400 bg-teal-50 text-teal-700 dark:border-teal-500 dark:bg-teal-500/15 dark:text-teal-300'
-                                : 'border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600'
+                                ? "border-teal-400 bg-teal-50 text-teal-700 dark:border-teal-500 dark:bg-teal-500/15 dark:text-teal-300"
+                                : "border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600"
                             }`}
                             onClick={() =>
                               setWbPoolTags((prev) => {
@@ -659,7 +742,8 @@ export default function BuddyApiService() {
               </p>
             ) : credAccounts.length === 0 ? (
               <p className="py-4 text-center text-xs text-slate-400">
-                暂无含凭证账号：请先在「账号管理」扫描本机账号或 OAuth 登录入池（凭证写入本地 token store）。
+                暂无含凭证账号：请先在「账号管理」扫描本机账号或 OAuth
+                登录入池（凭证写入本地 token store）。
               </p>
             ) : (
               <div className="space-y-1">
@@ -673,7 +757,7 @@ export default function BuddyApiService() {
                     <div
                       key={a.id}
                       className={`flex items-center gap-3 rounded-lg border border-slate-100 px-3 py-2 text-sm dark:border-zinc-800 ${
-                        filteredOut ? 'opacity-50' : ''
+                        filteredOut ? "opacity-50" : ""
                       }`}
                     >
                       <input
@@ -681,10 +765,14 @@ export default function BuddyApiService() {
                         checked={wbSelected.includes(a.id)}
                         onChange={() => toggleWbUid(a.id)}
                       />
-                      <div className="min-w-0 flex-1 truncate font-medium">{a.nickname || a.id}</div>
+                      <div className="min-w-0 flex-1 truncate font-medium">
+                        {a.nickname || a.id}
+                      </div>
                       {filteredOut && <Badge tone="slate">筛选外</Badge>}
                       {a.is_current && <Badge tone="green">在线</Badge>}
-                      {a.needs_relogin && <Badge tone="amber">需重新登录</Badge>}
+                      {a.needs_relogin && (
+                        <Badge tone="amber">需重新登录</Badge>
+                      )}
                       {/* 运行时健康徽标：禁用/积分耗尽/冷却原因/零积分/在途·就绪（三池共用） */}
                       <PoolHealthBadges
                         s={poolItem}
@@ -692,7 +780,9 @@ export default function BuddyApiService() {
                         tokenInvalid={a.needs_relogin}
                       />
                       <span className="shrink-0 text-right tabular-nums text-xs text-slate-500">
-                        {a.credits_balance != null ? `${a.credits_balance.toFixed(2)} 积分` : '余额未知'}
+                        {a.credits_balance != null
+                          ? `${a.credits_balance.toFixed(2)} 积分`
+                          : "余额未知"}
                       </span>
                     </div>
                   );
@@ -710,7 +800,9 @@ export default function BuddyApiService() {
                 {wbFlags.wbEnabled ? (
                   <Badge tone="green">上游已启用</Badge>
                 ) : (
-                  <Badge tone="amber">上游未启用 — Buddy 源模型将显式报错</Badge>
+                  <Badge tone="amber">
+                    上游未启用 — Buddy 源模型将显式报错
+                  </Badge>
                 )}
               </div>
               <div className="space-y-1.5">
@@ -723,17 +815,23 @@ export default function BuddyApiService() {
                       type="checkbox"
                       className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
                       checked={wbFlags[item.key]}
-                      onChange={() => setWbFlags((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
+                      onChange={() =>
+                        setWbFlags((prev) => ({
+                          ...prev,
+                          [item.key]: !prev[item.key],
+                        }))
+                      }
                     />
                     <span className="min-w-0">
-                      <span className="block text-xs text-slate-700 dark:text-zinc-200">{item.label}</span>
-                      <span className="block text-[11px] leading-4 text-slate-400 dark:text-zinc-500">{item.desc}</span>
+                      <span className="block text-xs text-slate-700 dark:text-zinc-200">
+                        {item.label}
+                      </span>
+                      <span className="block text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
+                        {item.desc}
+                      </span>
                     </span>
                   </label>
                 ))}
-
-                {/* 国际版（buddy-ai）开关已迁至 BuddyAI · 资源调度页（资源开关与调度参数节），
-                    此处不再重复；wbFlags 仍加载/回传 buddyAi* 键，保存国内开关不会清掉国际档配置 */}
               </div>
 
               {/* 伪流式灰度（issue #213）：仅内存热切换，重启复位默认关；开关样式对齐
@@ -741,7 +839,9 @@ export default function BuddyApiService() {
               <div className="mt-4">
                 <div className="mb-2 flex items-center gap-2">
                   <ToggleLeft size={16} className="text-brand-500" />
-                  <span className="text-sm font-medium">伪流式灰度（issue #213）</span>
+                  <span className="text-sm font-medium">
+                    伪流式灰度（issue #213）
+                  </span>
                   <span className="text-xs text-slate-400">
                     仅内存热切换 · 重启网关复位为关闭
                   </span>
@@ -754,11 +854,12 @@ export default function BuddyApiService() {
                 </div>
                 {pseudoEnabled === null && (
                   <p className="mb-1 text-[11px] leading-4 text-amber-600 dark:text-amber-400">
-                    网关未运行或配置读取失败：已按默认（关闭）展示并置灰，启动 API 服务后点「刷新」即可操作
+                    网关未运行或配置读取失败：已按默认（关闭）展示并置灰，启动
+                    API 服务后点「刷新」即可操作
                   </p>
                 )}
                 <label
-                  className={`flex items-start gap-2.5 rounded-md px-1.5 py-1 transition hover:bg-slate-100/60 dark:hover:bg-zinc-800/60 ${pseudoEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                  className={`flex items-start gap-2.5 rounded-md px-1.5 py-1 transition hover:bg-slate-100/60 dark:hover:bg-zinc-800/60 ${pseudoEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}
                 >
                   <input
                     type="checkbox"
@@ -772,14 +873,17 @@ export default function BuddyApiService() {
                       启用伪流式（WB 池）
                     </span>
                     <span className="block text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
-                      开启后客户端流式请求内部走聚合管线，成功后合成 SSE 下发；上游断流可无损换号重试（issue #213）
+                      开启后客户端流式请求内部走聚合管线，成功后合成 SSE
+                      下发；上游断流可无损换号重试（issue #213）
                     </span>
                   </span>
                 </label>
                 <div className="mt-1.5 space-y-1">
                   <div className="rounded-md px-1.5 py-1">
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-slate-700 dark:text-zinc-200">换号重试预算</span>
+                      <span className="text-xs text-slate-700 dark:text-zinc-200">
+                        换号重试预算
+                      </span>
                       <div className="flex items-center gap-2">
                         <input
                           type="number"
@@ -791,24 +895,34 @@ export default function BuddyApiService() {
                           disabled={pseudoBudget === null}
                           onChange={(e) => {
                             const v = Number(e.target.value);
-                            if (Number.isFinite(v)) setPseudoBudget(Math.min(16, Math.max(0, v)));
+                            if (Number.isFinite(v))
+                              setPseudoBudget(Math.min(16, Math.max(0, v)));
                           }}
                           onBlur={() => {
-                            const clamped = Math.min(Math.max(Math.round(pseudoBudget ?? 0), 0), 16);
+                            const clamped = Math.min(
+                              Math.max(Math.round(pseudoBudget ?? 0), 0),
+                              16,
+                            );
                             setPseudoBudget(clamped);
-                            if (clamped !== savedPseudoRef.current.budget) void savePseudoParam('budget', clamped);
+                            if (clamped !== savedPseudoRef.current.budget)
+                              void savePseudoParam("budget", clamped);
                           }}
                         />
-                        <span className="w-8 shrink-0 text-[11px] text-slate-400">次</span>
+                        <span className="w-8 shrink-0 text-[11px] text-slate-400">
+                          次
+                        </span>
                       </div>
                     </div>
                     <p className="mt-1 text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
-                      单请求换号重试次数上限；0 = 旧行为（重试机会 = 池内账号数）；失焦保存，下一条请求即生效
+                      单请求换号重试次数上限；0 = 旧行为（重试机会 =
+                      池内账号数）；失焦保存，下一条请求即生效
                     </p>
                   </div>
                   <div className="rounded-md px-1.5 py-1">
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-slate-700 dark:text-zinc-200">keep-alive 间隔</span>
+                      <span className="text-xs text-slate-700 dark:text-zinc-200">
+                        keep-alive 间隔
+                      </span>
                       <div className="flex items-center gap-2">
                         <input
                           type="number"
@@ -820,19 +934,27 @@ export default function BuddyApiService() {
                           disabled={pseudoKeepalive === null}
                           onChange={(e) => {
                             const v = Number(e.target.value);
-                            if (Number.isFinite(v)) setPseudoKeepalive(Math.min(60, Math.max(0, v)));
+                            if (Number.isFinite(v))
+                              setPseudoKeepalive(Math.min(60, Math.max(0, v)));
                           }}
                           onBlur={() => {
-                            const clamped = Math.min(Math.max(Math.round(pseudoKeepalive ?? 0), 0), 60);
+                            const clamped = Math.min(
+                              Math.max(Math.round(pseudoKeepalive ?? 0), 0),
+                              60,
+                            );
                             setPseudoKeepalive(clamped);
-                            if (clamped !== savedPseudoRef.current.keepalive) void savePseudoParam('keepalive', clamped);
+                            if (clamped !== savedPseudoRef.current.keepalive)
+                              void savePseudoParam("keepalive", clamped);
                           }}
                         />
-                        <span className="w-8 shrink-0 text-[11px] text-slate-400">秒</span>
+                        <span className="w-8 shrink-0 text-[11px] text-slate-400">
+                          秒
+                        </span>
                       </div>
                     </div>
                     <p className="mt-1 text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
-                      伪流式聚合等待期向客户端发 SSE 注释帧的间隔（两档共用）；0 = 关闭；失焦保存，下一条请求即生效
+                      伪流式聚合等待期向客户端发 SSE 注释帧的间隔（两档共用）；0
+                      = 关闭；失焦保存，下一条请求即生效
                     </p>
                   </div>
                 </div>
@@ -843,13 +965,17 @@ export default function BuddyApiService() {
                 <div className="mb-2 flex items-center gap-2">
                   <Gauge size={15} className="text-brand-500" />
                   <span className="text-sm font-medium">调度参数</span>
-                  <span className="text-xs text-slate-400">保存即热生效 · 0 表示关闭/不限</span>
+                  <span className="text-xs text-slate-400">
+                    保存即热生效 · 0 表示关闭/不限
+                  </span>
                 </div>
                 <div className="space-y-3">
                   {WB_PARAM_FIELDS.map((item) => (
                     <div key={item.key} className="rounded-md px-1.5 py-1.5">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="text-xs text-slate-700 dark:text-zinc-200">{item.label}</span>
+                        <span className="text-xs text-slate-700 dark:text-zinc-200">
+                          {item.label}
+                        </span>
                         <div className="flex items-center gap-2">
                           <input
                             type="number"
@@ -868,7 +994,9 @@ export default function BuddyApiService() {
                               }));
                             }}
                           />
-                          <span className="w-8 shrink-0 text-[11px] text-slate-400">{item.unit}</span>
+                          <span className="w-8 shrink-0 text-[11px] text-slate-400">
+                            {item.unit}
+                          </span>
                         </div>
                       </div>
                       <p className="mt-1 text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
@@ -881,7 +1009,8 @@ export default function BuddyApiService() {
             </div>
 
             <p className="mt-3 text-xs text-slate-400 dark:text-zinc-500">
-              保存后即时生效；Trae 池的成员/分组与调度策略在 Trae「资源调度」页或全局 API 管理配置，本页不改动。
+              保存后即时生效；Trae 池的成员/分组与调度策略在
+              Trae「资源调度」页或全局 API 管理配置，本页不改动。
             </p>
           </div>
         </div>
@@ -893,16 +1022,28 @@ export default function BuddyApiService() {
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Coins size={16} className="text-amber-500" />
-                <span className="text-sm font-medium">同步官网模型（Buddy）</span>
-                <span className="text-xs text-slate-400">{catalog.length} 个模型</span>
+                <span className="text-sm font-medium">
+                  同步官网模型（Buddy）
+                </span>
+                <span className="text-xs text-slate-400">
+                  {catalog.length} 个模型
+                </span>
               </div>
-              <button className="btn-outline" onClick={() => void syncCatalog()} disabled={syncing}>
-                <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
-                {syncing ? '同步中…' : '同步官网模型'}
+              <button
+                className="btn-outline"
+                onClick={() => void syncCatalog()}
+                disabled={syncing}
+              >
+                <RefreshCw
+                  size={14}
+                  className={syncing ? "animate-spin" : ""}
+                />
+                {syncing ? "同步中…" : "同步官网模型"}
               </button>
             </div>
             <p className="mb-4 text-[12.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-              从 Buddy 上游模型目录接口拉取并替换 wb_model_catalog.json（倍率/思考档位/图片模态以服务端为准）；
+              从 Buddy 上游模型目录接口拉取并替换
+              wb_model_catalog.json（倍率/思考档位/图片模态以服务端为准）；
               网关启动时也会自动同步一次。
             </p>
             {/* 定时同步（app Settings）：应用内置调度器每日到点自动执行，无账号时静默跳过 */}
@@ -911,28 +1052,39 @@ export default function BuddyApiService() {
                 <input
                   type="checkbox"
                   checked={catSync.enabled}
-                  onChange={(e) => setCatSync((f) => ({ ...f, enabled: e.target.checked }))}
+                  onChange={(e) =>
+                    setCatSync((f) => ({ ...f, enabled: e.target.checked }))
+                  }
                 />
                 每日定时同步
               </label>
               <input
                 type="time"
                 value={catSync.hhmm}
-                onChange={(e) => setCatSync((f) => ({ ...f, hhmm: e.target.value || '05:45' }))}
+                onChange={(e) =>
+                  setCatSync((f) => ({ ...f, hhmm: e.target.value || "05:45" }))
+                }
                 disabled={!catSync.enabled}
                 className="input h-8 !w-28 text-xs"
               />
-              <button className="btn-outline !px-2 !py-1" disabled={savingCatSync} onClick={() => void saveCatSync()}>
+              <button
+                className="btn-outline !px-2 !py-1"
+                disabled={savingCatSync}
+                onClick={() => void saveCatSync()}
+              >
                 {savingCatSync ? <Spinner /> : <Save size={13} />} 保存
               </button>
               <span className="text-slate-400 dark:text-zinc-500">
                 {catSync.enabled
-                  ? `应用运行期间每天 ${catSync.hhmm || '05:45'} 自动同步（无账号时静默跳过）`
-                  : '已关闭定时同步，仅手动同步'}
+                  ? `应用运行期间每天 ${catSync.hhmm || "05:45"} 自动同步（无账号时静默跳过）`
+                  : "已关闭定时同步，仅手动同步"}
               </span>
             </div>
             {catalog.length === 0 ? (
-              <p className="py-4 text-center text-xs text-slate-400">暂无目录数据：点击「同步目录」拉取（需至少一个含凭证的 WB 账号）。</p>
+              <p className="py-4 text-center text-xs text-slate-400">
+                暂无目录数据：点击「同步目录」拉取（需至少一个含凭证的 WB
+                账号）。
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-sm">
@@ -952,82 +1104,90 @@ export default function BuddyApiService() {
                     {catalog.map((m) => {
                       // 池级人工覆盖生效值（统一目录 buddy 源侧；目录表原值为上游同步值）
                       const um = buddyUnified.get(m.id.trim().toLowerCase());
-                      const bsrc = um?.sources.find((s) => s.pool === 'buddy');
+                      const bsrc = um?.sources.find((s) => s.pool === "buddy");
                       const effRate = bsrc?.rate ?? m.rate;
                       // 闲时折扣只看 Buddy 源自身（顶层字段是调度命中侧口径，多源同名时会串池）
-                      const inDiscount = bsrc?.rate_window != null && bsrc?.rate_base != null;
+                      const inDiscount =
+                        bsrc?.rate_window != null && bsrc?.rate_base != null;
                       const disabled = bsrc?.disabled === true;
                       return (
-                      <tr key={m.id} className="row-hover border-t border-slate-200/70 dark:border-zinc-800">
-                        <td className="px-3 py-2 font-mono text-xs">
-                          {m.id}
-                          {disabled && (
-                            <sup
-                              className="ml-0.5 font-sans text-[9px] font-bold leading-none text-slate-400 dark:text-zinc-500"
-                              title="池级人工禁用：请求不再路由 Buddy 源（可在编辑弹框重新启用）"
+                        <tr
+                          key={m.id}
+                          className="row-hover border-t border-slate-200/70 dark:border-zinc-800"
+                        >
+                          <td className="px-3 py-2 font-mono text-xs">
+                            {m.id}
+                            {disabled && (
+                              <sup
+                                className="ml-0.5 font-sans text-[9px] font-bold leading-none text-slate-400 dark:text-zinc-500"
+                                title="池级人工禁用：请求不再路由 Buddy 源（可在编辑弹框重新启用）"
+                              >
+                                已禁
+                              </sup>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            {m.display || "—"}
+                            {um?.manual && (
+                              <span
+                                className="ml-0.5 font-bold text-amber-500"
+                                title="已人工覆盖（池级覆盖层）"
+                              >
+                                *
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-slate-500">
+                            {vendorMap.get(m.id) || "—"}
+                          </td>
+                          {/* 倍率：池级人工覆盖生效值优先；窗口内标注「闲时」并划除回显基准 */}
+                          <td className="px-3 py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
+                            {effRate != null ? effRate.toFixed(2) : "—"}
+                            {inDiscount && (
+                              <span
+                                className="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                                title={`闲时折扣生效中（${bsrc?.rate_window}）：当前按 ${effRate?.toFixed(2)}x 调度，窗口外为 ${bsrc?.rate_base?.toFixed(2)}x`}
+                              >
+                                闲时
+                              </span>
+                            )}
+                            {inDiscount && (
+                              <span className="ml-1 text-[10px] text-slate-400 line-through dark:text-zinc-500">
+                                {bsrc?.rate_base?.toFixed(2)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-slate-500">
+                            {m.effort_override
+                              ? `${m.effort_override}（修正）`
+                              : m.supported_efforts.length > 0
+                                ? m.supported_efforts.join(" / ")
+                                : "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-xs text-slate-500">
+                            {(m.context_length / 1000).toFixed(0)}k
+                          </td>
+                          <td className="px-3 py-2 text-center text-xs">
+                            {m.supports_image ? (
+                              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                ✓
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 dark:text-zinc-500">
+                                ✗
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <button
+                              className="btn-ghost !p-2"
+                              title="编辑人工覆盖（展示名 / 倍率 / 时段规则 / 启用；目录同步不覆盖）"
+                              onClick={() => setMetaEditing(m)}
                             >
-                              已禁
-                            </sup>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {m.display || '—'}
-                          {um?.manual && (
-                            <span
-                              className="ml-0.5 font-bold text-amber-500"
-                              title="已人工覆盖（池级覆盖层）"
-                            >
-                              *
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-xs text-slate-500">
-                          {vendorMap.get(m.id) || '—'}
-                        </td>
-                        {/* 倍率：池级人工覆盖生效值优先；窗口内标注「闲时」并划除回显基准 */}
-                        <td className="px-3 py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
-                          {effRate != null ? effRate.toFixed(2) : '—'}
-                          {inDiscount && (
-                            <span
-                              className="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
-                              title={`闲时折扣生效中（${bsrc?.rate_window}）：当前按 ${effRate?.toFixed(2)}x 调度，窗口外为 ${bsrc?.rate_base?.toFixed(2)}x`}
-                            >
-                              闲时
-                            </span>
-                          )}
-                          {inDiscount && (
-                            <span className="ml-1 text-[10px] text-slate-400 line-through dark:text-zinc-500">
-                              {bsrc?.rate_base?.toFixed(2)}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-xs text-slate-500">
-                          {m.effort_override
-                            ? `${m.effort_override}（修正）`
-                            : m.supported_efforts.length > 0
-                              ? m.supported_efforts.join(' / ')
-                              : '—'}
-                        </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-xs text-slate-500">
-                          {(m.context_length / 1000).toFixed(0)}k
-                        </td>
-                        <td className="px-3 py-2 text-center text-xs">
-                          {m.supports_image ? (
-                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">✓</span>
-                          ) : (
-                            <span className="text-slate-400 dark:text-zinc-500">✗</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <button
-                            className="btn-ghost !p-2"
-                            title="编辑人工覆盖（展示名 / 倍率 / 时段规则 / 启用；目录同步不覆盖）"
-                            onClick={() => setMetaEditing(m)}
-                          >
-                            <Pencil size={14} />
-                          </button>
-                        </td>
-                      </tr>
+                              <Pencil size={14} />
+                            </button>
+                          </td>
+                        </tr>
                       );
                     })}
                   </tbody>

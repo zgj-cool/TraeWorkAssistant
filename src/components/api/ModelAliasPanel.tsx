@@ -10,35 +10,38 @@
  *   客户端需手动填写该名字；未列成员的池按请求名命中自身同名模型。
  * 整表覆盖保存，后端校验后落库即时生效。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Plus, Save } from 'lucide-react';
-import { Badge, Spinner } from '../ui';
-import { api } from '../../lib/tauri';
-import { useAppStore } from '../../store';
-import type { ModelAliasGroup, ModelAliasMember, UnifiedModel } from '../../types';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Layers, Plus, Save } from "lucide-react";
+import { Badge, Spinner } from "../ui";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../store";
+import type {
+  ModelAliasGroup,
+  ModelAliasMember,
+  UnifiedModel,
+} from "../../types";
 
 /** 可选池（与后端 model_alias::POOLS 一致） */
 const POOLS: { value: string; label: string }[] = [
-  { value: 'trae', label: 'Trae' },
-  { value: 'buddy', label: 'Buddy' },
-  { value: 'buddy-ai', label: 'BuddyAi' },
-  { value: 'qoder', label: 'Qoder' },
-  { value: 'custom', label: '自定义' },
+  { value: "trae", label: "Trae" },
+  { value: "buddy", label: "Buddy" },
+  { value: "qoder", label: "Qoder" },
 ];
 
-const poolLabel = (pool: string) => POOLS.find((p) => p.value === pool)?.label ?? pool;
+const poolLabel = (pool: string) =>
+  POOLS.find((p) => p.value === pool)?.label ?? pool;
 
 /** 组行（稳定 key 包装：新增/删除中间行时受控输入不串焦点） */
 type GroupRow = { key: number; group: ModelAliasGroup };
 
 /** 空成员行 */
-const emptyMember = (pool = 'trae'): ModelAliasMember => ({ pool, model: '' });
+const emptyMember = (pool = "trae"): ModelAliasMember => ({ pool, model: "" });
 
 /** 空组 */
 const emptyGroup = (): ModelAliasGroup => ({
-  id: '',
+  id: "",
   members: [emptyMember()],
-  note: '',
+  note: "",
   enabled: true,
 });
 
@@ -62,7 +65,7 @@ export default function ModelAliasPanel() {
       setSavedGroups(file.groups);
       setModels(list);
     } catch (e) {
-      toast('error', `加载模型同义组失败：${e}`);
+      toast("error", `加载模型同义组失败：${e}`);
     } finally {
       setLoading(false);
     }
@@ -74,7 +77,8 @@ export default function ModelAliasPanel() {
   }, []);
 
   const dirty = useMemo(
-    () => JSON.stringify(rows.map((r) => r.group)) !== JSON.stringify(savedGroups),
+    () =>
+      JSON.stringify(rows.map((r) => r.group)) !== JSON.stringify(savedGroups),
     [rows, savedGroups],
   );
 
@@ -83,24 +87,35 @@ export default function ModelAliasPanel() {
     (pool: string) => {
       const set = new Set<string>();
       for (const m of models) {
-        if (m.sources.some((s) => s.pool === pool && !s.disabled)) set.add(m.id);
+        if (m.sources.some((s) => s.pool === pool && !s.disabled))
+          set.add(m.id);
       }
-      return [...set].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+      return [...set].sort((a, b) =>
+        a.toLowerCase().localeCompare(b.toLowerCase()),
+      );
     },
     [models],
   );
 
   const patchGroup = (i: number, patch: Partial<ModelAliasGroup>) => {
     setRows((rs) =>
-      rs.map((row, k) => (k === i ? { ...row, group: { ...row.group, ...patch } } : row)),
+      rs.map((row, k) =>
+        k === i ? { ...row, group: { ...row.group, ...patch } } : row,
+      ),
     );
   };
 
-  const patchMember = (i: number, j: number, patch: Partial<ModelAliasMember>) => {
+  const patchMember = (
+    i: number,
+    j: number,
+    patch: Partial<ModelAliasMember>,
+  ) => {
     setRows((rs) =>
       rs.map((row, k) => {
         if (k !== i) return row;
-        const members = row.group.members.map((m, x) => (x === j ? { ...m, ...patch } : m));
+        const members = row.group.members.map((m, x) =>
+          x === j ? { ...m, ...patch } : m,
+        );
         return { ...row, group: { ...row.group, members } };
       }),
     );
@@ -120,8 +135,10 @@ export default function ModelAliasPanel() {
       for (const m of g.members) {
         const model = m.model.trim();
         if (!m.pool) return `${g.id.trim()}：成员缺少资源池`;
-        if (!model) return `${g.id.trim()}：${poolLabel(m.pool)} 池成员模型名不能为空`;
-        if (pools.has(m.pool)) return `${g.id.trim()}：${poolLabel(m.pool)} 池重复配置`;
+        if (!model)
+          return `${g.id.trim()}：${poolLabel(m.pool)} 池成员模型名不能为空`;
+        if (pools.has(m.pool))
+          return `${g.id.trim()}：${poolLabel(m.pool)} 池重复配置`;
         pools.add(m.pool);
       }
     }
@@ -131,7 +148,7 @@ export default function ModelAliasPanel() {
   const save = async () => {
     const err = validate();
     if (err) {
-      toast('warn', err);
+      toast("warn", err);
       return;
     }
     setSaving(true);
@@ -140,14 +157,17 @@ export default function ModelAliasPanel() {
         ...r.group,
         id: r.group.id.trim(),
         note: r.group.note.trim(),
-        members: r.group.members.map((m) => ({ pool: m.pool, model: m.model.trim() })),
+        members: r.group.members.map((m) => ({
+          pool: m.pool,
+          model: m.model.trim(),
+        })),
       }));
       const file = await api.apiServer.modelAliasSet(groups);
       setRows(file.groups.map((group) => ({ key: ++seq.current, group })));
       setSavedGroups(file.groups);
-      toast('success', '模型同义组已保存，下一条请求即生效');
+      toast("success", "模型同义组已保存，下一条请求即生效");
     } catch (e) {
-      toast('error', `保存失败：${e}`);
+      toast("error", `保存失败：${e}`);
     } finally {
       setSaving(false);
     }
@@ -168,15 +188,18 @@ export default function ModelAliasPanel() {
         <Layers size={16} className="mt-0.5 shrink-0" />
         <div>
           <p>
-            同一模型在各池上游 id 不同（如 Trae 的 <code>DeepSeek-V4-Pro-Official</code> 与
-            Buddy 的 <code>deepseek-v4-pro</code>）时，可在此绑定为一个「对外模型名」：
+            同一模型在各池上游 id 不同（如 Trae 的{" "}
+            <code>DeepSeek-V4-Pro-Official</code> 与 Buddy 的{" "}
+            <code>deepseek-v4-pro</code>）时，可在此绑定为一个「对外模型名」：
             只有请求这个对外名时，网关才按调度命中池改用该池真实 id。
           </p>
           <p className="mt-1 opacity-80">
-            同义组只是请求入口的前置判断，<span className="font-medium">不影响模型目录</span>：
-            /v1/models 与各资源页的模型目录完全不变，对外名不会出现在目录里（客户端需手动
-            填写）；成员 id 自身请求也保持原路由。未列成员的池按请求名命中其自身同名模型
-            （如 Buddy/Qoder 本身就叫 deepseek-v4-pro，无需重复列入成员）。
+            同义组只是请求入口的前置判断，
+            <span className="font-medium">不影响模型目录</span>： /v1/models
+            与各资源页的模型目录完全不变，对外名不会出现在目录里（客户端需手动
+            填写）；成员 id
+            自身请求也保持原路由。未列成员的池按请求名命中其自身同名模型 （如
+            Buddy/Qoder 本身就叫 deepseek-v4-pro，无需重复列入成员）。
           </p>
         </div>
       </div>
@@ -187,7 +210,12 @@ export default function ModelAliasPanel() {
         <span className="text-xs text-slate-400">{rows.length} 组</span>
         <div className="ml-auto flex items-center gap-2">
           <button
-            onClick={() => setRows((rs) => [...rs, { key: ++seq.current, group: emptyGroup() }])}
+            onClick={() =>
+              setRows((rs) => [
+                ...rs,
+                { key: ++seq.current, group: emptyGroup() },
+              ])
+            }
             className="flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             <Plus size={13} />
@@ -215,7 +243,7 @@ export default function ModelAliasPanel() {
         {rows.map(({ key, group: g }, i) => (
           <div
             key={key}
-            className={`rounded-lg border border-slate-200 p-3 dark:border-zinc-700 ${g.enabled ? '' : 'opacity-60'}`}
+            className={`rounded-lg border border-slate-200 p-3 dark:border-zinc-700 ${g.enabled ? "" : "opacity-60"}`}
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-400">
@@ -228,7 +256,9 @@ export default function ModelAliasPanel() {
                 spellCheck={false}
                 className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs text-slate-700 outline-none focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
               />
-              <Badge tone={g.enabled ? 'green' : 'slate'}>{g.enabled ? '启用' : '停用'}</Badge>
+              <Badge tone={g.enabled ? "green" : "slate"}>
+                {g.enabled ? "启用" : "停用"}
+              </Badge>
               <label className="flex shrink-0 cursor-pointer select-none items-center gap-1 text-xs text-slate-500 dark:text-zinc-400">
                 <input
                   type="checkbox"
@@ -255,7 +285,9 @@ export default function ModelAliasPanel() {
                   <div key={`${key}-${j}`} className="flex items-center gap-2">
                     <select
                       value={m.pool}
-                      onChange={(e) => patchMember(i, j, { pool: e.target.value })}
+                      onChange={(e) =>
+                        patchMember(i, j, { pool: e.target.value })
+                      }
                       className="w-28 shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-1.5 text-xs text-slate-700 outline-none focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
                     >
                       {POOLS.map((p) => (
@@ -266,7 +298,9 @@ export default function ModelAliasPanel() {
                     </select>
                     <input
                       value={m.model}
-                      onChange={(e) => patchMember(i, j, { model: e.target.value })}
+                      onChange={(e) =>
+                        patchMember(i, j, { model: e.target.value })
+                      }
                       list={listId}
                       placeholder={`${poolLabel(m.pool)} 池真实模型 id（可下拉选择或手填）`}
                       spellCheck={false}
@@ -286,7 +320,9 @@ export default function ModelAliasPanel() {
                                   ...row,
                                   group: {
                                     ...row.group,
-                                    members: row.group.members.filter((_, x) => x !== j),
+                                    members: row.group.members.filter(
+                                      (_, x) => x !== j,
+                                    ),
                                   },
                                 }
                               : row,
@@ -305,7 +341,13 @@ export default function ModelAliasPanel() {
                   setRows((rs) =>
                     rs.map((row, k) =>
                       k === i
-                        ? { ...row, group: { ...row.group, members: [...row.group.members, emptyMember()] } }
+                        ? {
+                            ...row,
+                            group: {
+                              ...row.group,
+                              members: [...row.group.members, emptyMember()],
+                            },
+                          }
                         : row,
                     ),
                   )

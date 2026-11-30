@@ -334,7 +334,7 @@ fn stream_convert_src(
                 "token_usage" => {
                     pending_usage = Some(normalize_openai_usage(
                         &ev.usage.clone().unwrap_or(json!({})),
-                        ));
+                    ));
                 }
                 "done" | "turn_completion" => {
                     // 审查 Low 修复：上游偶发双完成事件（done + turn_completion），
@@ -541,7 +541,7 @@ fn stream_convert_text_src(
                 "token_usage" => {
                     pending_usage = Some(normalize_openai_usage(
                         &ev.usage.clone().unwrap_or(json!({})),
-                        ));
+                    ));
                 }
                 "done" | "turn_completion" => {
                     // 审查 Low 修复：上游偶发双完成事件（done + turn_completion），

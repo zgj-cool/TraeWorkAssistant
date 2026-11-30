@@ -1,8 +1,14 @@
-import { create } from 'zustand';
-import { APP_NAME } from './lib/about';
-import { sendNotification } from '@tauri-apps/plugin-notification';
-import { api, setupListeners, type CheckinProgressEvent, type ProfileDoneEvent, type SaveLoginDoneEvent } from './lib/tauri';
-import { withMinDelay } from './lib/delay';
+import { create } from "zustand";
+import { APP_NAME } from "./lib/about";
+import { sendNotification } from "@tauri-apps/plugin-notification";
+import {
+  api,
+  setupListeners,
+  type CheckinProgressEvent,
+  type ProfileDoneEvent,
+  type SaveLoginDoneEvent,
+} from "./lib/tauri";
+import { withMinDelay } from "./lib/delay";
 import type {
   AccountView,
   ApiServiceStatus,
@@ -22,11 +28,11 @@ import type {
   Settings,
   ViewKey,
   AppKey,
-} from './types';
-import { resolveAppSwitchView } from './lib/appNav';
-import { normalizeCreditsExpiryDays } from './lib/creditsExpiry';
+} from "./types";
+import { resolveAppSwitchView } from "./lib/appNav";
+import { normalizeCreditsExpiryDays } from "./lib/creditsExpiry";
 
-export type ToastKind = 'info' | 'success' | 'error' | 'warn';
+export type ToastKind = "info" | "success" | "error" | "warn";
 export interface Toast {
   id: number;
   kind: ToastKind;
@@ -70,10 +76,10 @@ export interface LogQuery {
 }
 
 /** 积分看板内部 Tab（与 Dashboard TABS 一致；跨页面跳转参数契约） */
-export type BoardTab = 'credits' | 'tokens' | 'expiry' | 'sessions';
+export type BoardTab = "credits" | "tokens" | "expiry" | "sessions";
 
 /** 数据源口径（与 ChartFilterBar BoardSource 同构，避免 store 依赖组件层） */
-export type BoardSourceKey = 'local' | 'gateway' | 'official';
+export type BoardSourceKey = "local" | "gateway" | "official";
 
 /** 跳转积分看板的预选参数（Tab + 数据源）：总览页按指标口径直达对应视图 */
 export interface BoardNavIntent {
@@ -85,7 +91,7 @@ export interface BoardNavIntent {
 interface AppState {
   ready: boolean;
   view: ViewKey;
-  /** 侧边栏应用切换（trae = 现有菜单；buddy = 后期扩展置灰；doubao = 豆包页） */
+  /** 侧边栏应用切换（trae = 现有菜单；buddy / qoder 独立菜单） */
   activeApp: AppKey;
   env: EnvStatus | null;
   certInstalled: boolean;
@@ -132,7 +138,11 @@ interface AppState {
   /** 切换侧边栏应用 Tab，并跳到该应用默认首页 */
   setActiveApp: (app: AppKey) => void;
   /** 从总览页直达指定平台的指定页面（可指定积分看板 Tab/数据源）：一次性写入，避免 setActiveApp 把 view 重置为首页 */
-  openPlatformView: (app: AppKey, view: ViewKey, boardNav?: BoardNavIntent | null) => void;
+  openPlatformView: (
+    app: AppKey,
+    view: ViewKey,
+    boardNav?: BoardNavIntent | null,
+  ) => void;
   /** 取走并清空 pendingBoardNav（目标页挂载时调用） */
   consumePendingBoardNav: () => BoardNavIntent | null;
   applyCheckinEvent: (e: CheckinProgressEvent) => void;
@@ -172,15 +182,19 @@ interface AppState {
   removeGroup: (id: string) => Promise<void>;
   moveAccount: (userId: string, groupId: string | null) => Promise<void>;
   resetDevice: (userId: string) => Promise<void>;
-  switchTo: (userId: string, targetApp?: 'Trae' | 'Doubao' | 'WorkBuddy' | 'CodeBuddy' | 'Qoder' | 'QoderWork') => Promise<void>;
+  switchTo: (
+    userId: string,
+    targetApp?: "Trae" | "WorkBuddy" | "CodeBuddy" | "Qoder" | "QoderWork",
+  ) => Promise<void>;
   /** issue #44：看门狗超时后清空切换/保存进行中状态——解除 spinner/「切换中…」永挂；
       迟到的 done 事件仍会正常提示结果（onSwitchDone 对 null 幂等） */
   clearSwitchLocks: () => void;
-  /** C1：一键以账号 X 打开豆包（恢复快照后拉起客户端；代理运行中时注入代理） */
-  openDoubaoAs: (userId: string, proxyPort?: number) => Promise<void>;
-  saveCurrentLogin: (userId: string, targetApp?: 'Trae' | 'Doubao' | 'WorkBuddy' | 'CodeBuddy' | 'Qoder' | 'QoderWork') => Promise<void>;
+  saveCurrentLogin: (
+    userId: string,
+    targetApp?: "Trae" | "WorkBuddy" | "CodeBuddy" | "Qoder" | "QoderWork",
+  ) => Promise<void>;
   renewJwt: (userId: string) => Promise<void>;
-  resetDeviceIds: (targetApp?: 'Trae') => Promise<void>;
+  resetDeviceIds: (targetApp?: "Trae") => Promise<void>;
   startCheckin: (opts: {
     scope: string;
     user_ids?: string[];
@@ -215,7 +229,7 @@ let initStarted = false;
 function defaultSettings(): Settings {
   return {
     proxy_port: 8899,
-    theme: 'system',
+    theme: "system",
     launch_minimized: false,
     silent_checkin: false,
     /** issue #82 T6.1：会话明细概述显示开关（默认开） */
@@ -225,68 +239,52 @@ function defaultSettings(): Settings {
     auto_start_proxy: true,
     auto_start_api: false,
     tray: true,
-    language: 'zh-CN',
+    language: "zh-CN",
     checkin_skip_checked: true,
     checkin_skip_expired: true,
     retry: 1,
-    notify: 'toast',
+    notify: "toast",
     trae_cn_path: null,
-    doubao_path: null,
-    doubao_renew_url: 'https://www.doubao.com/info/v2/',
-    doubao_quota_url: 'https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/',
-    doubao_snapshot_include_idb: false,
-    // issue #147：豆包应用内调度开关默认开
-    doubao_keepalive_enabled: true,
-    doubao_quota_enabled: true,
-    // 豆包每日签到（landing/checkin）：调度开关默认开、默认 09:15 错峰 quota 09:30
-    doubao_checkin_enabled: true,
-    doubao_checkin_hhmm: '09:15',
-    // 豆包 probe 自动保活（方案 A，默认开）：签到前 probe 缺失/过期自动抓包对齐
-    doubao_probe_auto_keepalive: true,
-    // 保活单账号等待抓包秒数（null = 默认 75；后端读取侧 clamp 1..=600）
-    doubao_probe_keepalive_wait_secs: null,
-    doubao_sync_mode: 'every_hours',
-    doubao_sync_hours: '2',
-    doubao_sync_hhmm: '23:50',
     workbuddy_path: null,
     codebuddy_path: null,
     wb_auth_file_path: null,
     data_dir: null,
     log_retention_days: 30,
-    proxy_domains: 'trae.cn,trae.com.cn,mchost.guru,zijieapi.com,bytedance.com,volcengine.com,volces.com,treecode.com,doubao.com,qoder.com.cn',
+    proxy_domains:
+      "trae.cn,trae.com.cn,mchost.guru,zijieapi.com,bytedance.com,volcengine.com,volces.com,treecode.com,qoder.com.cn",
     proxy_log_path: null,
     api_port: 7864,
-    api_default_model: 'deepseek-v4-flash',
+    api_default_model: "deepseek-v4-flash",
     // F-74：切换时自动迁移会话——默认关（旧行为保持"只切登录态，不写会话"）
     buddy_switch_migrate_chats: false,
     // Trae 每日签到调度时刻（环境配置页可改，默认 09:00；schtasks 注册时间复用该值）
-    trae_checkin_hhmm: '09:00',
+    trae_checkin_hhmm: "09:00",
     // 签到多账号间隔秒（默认 3s，防上游频控；0=关闭；Trae/Buddy/Qoder 各自环境配置页可改，Buddy 签到与成长共用）
     trae_checkin_gap_secs: 3,
     wb_checkin_gap_secs: 3,
     qoder_checkin_gap_secs: 3,
     // Trae JWT 定时续期（issue #27）：默认开，每日 09:00 惰性续期临期账号
     jwt_renew_enabled: true,
-    jwt_renew_hhmm: '09:00',
+    jwt_renew_hhmm: "09:00",
     // WorkBuddy 每日成长（任务配置页）：默认开，每日 09:00 执行成长轮
     wb_growth_enabled: true,
-    wb_growth_hhmm: '09:00',
+    wb_growth_hhmm: "09:00",
     // WorkBuddy 每日签到调度时刻（任务配置页可改，默认 09:10）
-    wb_checkin_hhmm: '09:10',
+    wb_checkin_hhmm: "09:10",
     // 积分/Token 同步：Buddy 与 Trae 默认每 2 小时（issue #82 会话明细定时落盘），
     // 间隔可在环境配置页手工设置；daily 模式时刻 23:30 / 23:40；模型同步默认开（05:45 / 05:40）
-    wb_credits_sync_mode: 'every_hours',
-    wb_credits_sync_hhmm: '23:30',
-    wb_credits_sync_hours: '2',
-    trae_credits_sync_mode: 'every_hours',
-    trae_credits_sync_hhmm: '23:40',
-    trae_credits_sync_hours: '2',
+    wb_credits_sync_mode: "every_hours",
+    wb_credits_sync_hhmm: "23:30",
+    wb_credits_sync_hours: "2",
+    trae_credits_sync_mode: "every_hours",
+    trae_credits_sync_hhmm: "23:40",
+    trae_credits_sync_hours: "2",
     wb_catalog_sync_enabled: true,
-    wb_catalog_sync_hhmm: '05:45',
+    wb_catalog_sync_hhmm: "05:45",
     qoder_catalog_sync_enabled: true,
-    qoder_catalog_sync_hhmm: '05:50',
+    qoder_catalog_sync_hhmm: "05:50",
     trae_models_sync_enabled: true,
-    trae_models_sync_hhmm: '05:40',
+    trae_models_sync_hhmm: "05:40",
     // 通知渠道（F-19，Trae/Buddy 全平台共用）：总开关与事件通知默认开，渠道留空 = 关闭
     notify_enabled: true,
     notify_on_checkin: true,
@@ -299,40 +297,21 @@ function defaultSettings(): Settings {
     notify_pushplus_token: null,
     notify_pushplus_template: null,
     notify_pushplus_topic: null,
-    // 侧边栏应用显示：默认固定 Trae，其余应用全部显示；
-    // BuddyAI（buddy-ai 国际版）默认不展示（独立 opt-in 开关，见应用显示面板）
-    pinned_app: 'trae',
+    // 侧边栏应用显示：默认固定 Trae，其余应用全部显示
+    pinned_app: "trae",
     hidden_apps: [],
     app_icons: {},
     // 侧边栏应用显示顺序：空 = 内置默认顺序（APP_TABS 声明序），拖拽排序后写入
     app_order: [],
-    buddy_ai_visible: false,
-    // buddy-ai 每日活跃打卡（阶段 3b）：调度开关默认关（显式开启制）、时刻 09:20、间隔 3s
-    buddy_ai_checkin_enabled: false,
-    buddy_ai_checkin_hhmm: '09:20',
-    buddy_ai_checkin_gap_secs: 3,
-    // buddy-ai 定时同步/续期（2026-10-16 六页对齐批 3）：默认开，时刻错峰
-    buddy_ai_renew_enabled: true,
-    buddy_ai_renew_hhmm: '10:35',
-    buddy_ai_credits_sync_enabled: true,
-    buddy_ai_credits_sync_hhmm: '23:45',
-    buddy_ai_credits_sync_mode: 'daily',
-    buddy_ai_credits_sync_hours: '2',
-    buddy_ai_credits_sync_days: '1',
-    buddy_ai_catalog_sync_enabled: true,
-    buddy_ai_catalog_sync_hhmm: '05:55',
-    // BuddyAI 国际客户端手动路径（环境配置页；null = 自动检测）
-    workbuddy_ai_path: null,
-    codebuddy_ai_path: null,
     // Qoder（F-80）：客户端路径与调度时刻/开关（默认 10:15 签到）；
     // 积分数据同步与 Buddy/Trae 同款四模式（默认 every_hours 每2小时，daily 时刻 23:40）
     qoder_ide_path: null,
     qoderwork_path: null,
-    qoder_checkin_hhmm: '10:15',
-    qoder_credits_sync_hhmm: '23:40',
+    qoder_checkin_hhmm: "10:15",
+    qoder_credits_sync_hhmm: "23:40",
     qoder_credits_sync_enabled: true,
-    qoder_credits_sync_mode: 'every_hours',
-    qoder_credits_sync_hours: '2',
+    qoder_credits_sync_mode: "every_hours",
+    qoder_credits_sync_hours: "2",
     qoder_token_renew_enabled: true,
   };
 }
@@ -365,18 +344,20 @@ function armCheckinWatchdog() {
     const s = useAppStore.getState();
     if (!s.checkin.active) return;
     s.pushToast(
-      'warn',
-      '签到超过 15 分钟未收到任何进度事件（事件通道可能异常），已自动解除「签到进行中」状态；结果请以账号列表与签到记录为准',
+      "warn",
+      "签到超过 15 分钟未收到任何进度事件（事件通道可能异常），已自动解除「签到进行中」状态；结果请以账号列表与签到记录为准",
     );
-    useAppStore.setState((st) => ({ checkin: { ...st.checkin, active: false, retry: null } }));
+    useAppStore.setState((st) => ({
+      checkin: { ...st.checkin, active: false, retry: null },
+    }));
   }, CHECKIN_WATCHDOG_MS);
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
   // 首屏默认进入全平台总览（平台无关视图），应用 Tab 仍保留上次平台上下文
-  view: 'overview',
-  activeApp: 'trae',
+  view: "overview",
+  activeApp: "trae",
   pendingBoardNav: null,
   env: null,
   certInstalled: false,
@@ -397,7 +378,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   savingLogin: null,
   deviceResetProgress: [],
   deviceResetActive: false,
-  checkin: { active: false, total: 0, index: 0, results: [], done: null, retry: null },
+  checkin: {
+    active: false,
+    total: 0,
+    index: 0,
+    results: [],
+    done: null,
+    retry: null,
+  },
   qoderCheckin: { running: false, lines: [], done: null, doneRev: 0 },
   toasts: [],
   profiles: [],
@@ -421,27 +409,31 @@ export const useAppStore = create<AppState>((set, get) => ({
       onAccountCaptured: (uid) => {
         // 事件驱动累加捕获数（后端 Arc<AtomicI64> 的实时镜像，避免轮询）
         set((s) => ({ proxy: { ...s.proxy, captured: s.proxy.captured + 1 } }));
-        get().pushToast('success', `已捕获账号 ${uid}`);
+        get().pushToast("success", `已捕获账号 ${uid}`);
         void get().refreshAccounts();
       },
       onCheckinProgress: (e) => get().applyCheckinEvent(e),
       onQoderCheckinProgress: (line) => get().applyQoderCheckinLine(line),
       onSwitchProgress: (line) =>
-        set((s) => ({ switchProgress: [...s.switchProgress.slice(-49), line] })),
+        set((s) => ({
+          switchProgress: [...s.switchProgress.slice(-49), line],
+        })),
       // D2：订阅后端 switch-done，给用户明确的切换完成/失败信号
       onSwitchDone: (e) => {
         // 提取脚本 [fatal] 行的原文（如「目标账号 xxx 无快照，请先登录该账号并点击保存当前登录态」）
         // raw 兜底空串：后端偶发缺 payload 时避免 TypeError 把 switchingTo 永久锁死
-        const raw = e.raw ?? '';
-        const reason = e.success ? null : (raw.match(/\[fatal\]\s*(.+)$/)?.[1]?.trim() ?? null);
+        const raw = e.raw ?? "";
+        const reason = e.success
+          ? null
+          : (raw.match(/\[fatal\]\s*(.+)$/)?.[1]?.trim() ?? null);
         // verify 超时（authfile 布局）：切换动作完成但登录身份未确认 → warn 而非 success，
         // 避免「切换成功」toast 掩盖客户端未登录的事实（switcher.log 实测 4/4 超时）
         const warnUnconfirmed = e.success && /未确认登录身份/.test(raw);
         const doneLine = warnUnconfirmed
-          ? '[警告] 已切换，但 30 秒内未确认登录身份，请打开客户端核实'
+          ? "[警告] 已切换，但 30 秒内未确认登录身份，请打开客户端核实"
           : e.success
-            ? '[完成] 登录态切换成功'
-            : `[失败] ${reason ?? '登录态切换未完成，请查看日志'}`;
+            ? "[完成] 登录态切换成功"
+            : `[失败] ${reason ?? "登录态切换未完成，请查看日志"}`;
         // issue #126：续期流程（renewPending 命中本次切换）以 JWT 有效期对比结论
         // 替换通用成功 toast——捕获空手时诚实说明原因与出路，不再静默「没效果」；
         // 失败/身份未确认仍走通用提示
@@ -462,31 +454,39 @@ export const useAppStore = create<AppState>((set, get) => ({
             const before = renewing.expBefore;
             // 新 JWT 寿命约 13 天（~312h）：剩余有效期较切换前显著增长才算捕获成功
             const renewed =
-              expAfter != null && (before == null ? expAfter > 24 : expAfter > before + 24);
+              expAfter != null &&
+              (before == null ? expAfter > 24 : expAfter > before + 24);
             if (renewed) {
               const line = `[完成] 续期成功：新 JWT 剩余 ${expAfter.toFixed(0)} 小时`;
-              set((s) => ({ switchProgress: [...s.switchProgress.slice(-49), line] }));
-              get().pushToast('success', `续期成功：新 JWT 剩余 ${expAfter.toFixed(0)} 小时`);
+              set((s) => ({
+                switchProgress: [...s.switchProgress.slice(-49), line],
+              }));
+              get().pushToast(
+                "success",
+                `续期成功：新 JWT 剩余 ${expAfter.toFixed(0)} 小时`,
+              );
             } else {
               const guide = after?.has_refresh_token
-                ? '本账号有 refresh_token：请使用「刷新 JWT」按钮直接换发新凭证'
-                : '本账号无 refresh_token：请保持代理开启与 TRAE 运行，JWT 过期后 TRAE 会自动重新登录并自动捕获；或重新 OAuth 登录';
+                ? "本账号有 refresh_token：请使用「刷新 JWT」按钮直接换发新凭证"
+                : "本账号无 refresh_token：请保持代理开启与 TRAE 运行，JWT 过期后 TRAE 会自动重新登录并自动捕获；或重新 OAuth 登录";
               const line = `[警告] 未捕获到新 JWT（有效期未变化）。${guide}`;
-              set((s) => ({ switchProgress: [...s.switchProgress.slice(-49), line] }));
+              set((s) => ({
+                switchProgress: [...s.switchProgress.slice(-49), line],
+              }));
               get().pushToast(
-                'info',
+                "info",
                 `切换完成，但未捕获到新 JWT——TRAE 凭证仍有效时不会重新鉴权。${guide}`,
               );
             }
           })();
         } else {
           get().pushToast(
-            warnUnconfirmed ? 'warn' : e.success ? 'success' : 'error',
+            warnUnconfirmed ? "warn" : e.success ? "success" : "error",
             warnUnconfirmed
-              ? '已执行切换，但 30 秒内未确认登录身份——请打开客户端核实；若未登录，请重新登录后「保存当前登录态」'
+              ? "已执行切换，但 30 秒内未确认登录身份——请打开客户端核实；若未登录，请重新登录后「保存当前登录态」"
               : e.success
-                ? '登录态切换完成'
-                : `切换失败：${reason ?? '请查看系统日志'}`,
+                ? "登录态切换完成"
+                : `切换失败：${reason ?? "请查看系统日志"}`,
           );
           void get().refreshAccounts();
         }
@@ -497,53 +497,69 @@ export const useAppStore = create<AppState>((set, get) => ({
         setTimeout(() => void get().refreshLocalEntitlement(), 8000);
       },
       onSaveLoginProgress: (line) =>
-        set((s) => ({ saveLoginProgress: [...s.saveLoginProgress.slice(-49), line] })),
+        set((s) => ({
+          saveLoginProgress: [...s.saveLoginProgress.slice(-49), line],
+        })),
       onSaveLoginDone: (e: SaveLoginDoneEvent) => {
         // 同上：raw 缺失时兜底空串，避免 savingLogin 被锁死
-        const reason = e.success ? null : ((e.raw ?? '').match(/\[fatal\]\s*(.+)$/)?.[1]?.trim() ?? null);
+        const reason = e.success
+          ? null
+          : ((e.raw ?? "").match(/\[fatal\]\s*(.+)$/)?.[1]?.trim() ?? null);
         set((s) => ({
           savingLogin: null,
           saveLoginProgress: [
             ...s.saveLoginProgress.slice(-49),
-            e.success ? '[完成] 登录态保存成功' : `[失败] ${reason ?? '登录态保存失败，请查看日志'}`,
+            e.success
+              ? "[完成] 登录态保存成功"
+              : `[失败] ${reason ?? "登录态保存失败，请查看日志"}`,
           ],
         }));
         get().pushToast(
-          e.success ? 'success' : 'error',
-          e.success ? '登录态已保存，可随时切换回此账号' : `保存失败：${reason ?? '请查看系统日志'}`,
+          e.success ? "success" : "error",
+          e.success
+            ? "登录态已保存，可随时切换回此账号"
+            : `保存失败：${reason ?? "请查看系统日志"}`,
         );
         void get().refreshProfiles();
       },
       onDeviceResetProgress: (line) =>
-        set((s) => ({ deviceResetProgress: [...s.deviceResetProgress.slice(-99), line] })),
+        set((s) => ({
+          deviceResetProgress: [...s.deviceResetProgress.slice(-99), line],
+        })),
       onDeviceResetDone: (e) => {
         set((s) => ({
           deviceResetActive: false,
           deviceResetProgress: [
             ...s.deviceResetProgress.slice(-99),
-            e.success ? '[完成] 6 层设备标识重置成功' : '[失败] 设备标识重置未完成，请查看日志',
+            e.success
+              ? "[完成] 6 层设备标识重置成功"
+              : "[失败] 设备标识重置未完成，请查看日志",
           ],
         }));
         get().pushToast(
-          e.success ? 'success' : 'error',
-          e.success ? '6 层设备标识重置完成' : '设备标识重置失败，请查看日志',
+          e.success ? "success" : "error",
+          e.success ? "6 层设备标识重置完成" : "设备标识重置失败，请查看日志",
         );
       },
       onProfileProgress: (line) =>
-        set((s) => ({ profileProgress: [...s.profileProgress.slice(-49), line] })),
+        set((s) => ({
+          profileProgress: [...s.profileProgress.slice(-49), line],
+        })),
       onProfileDone: (e: ProfileDoneEvent) => {
         set((s) => ({
           profileActive: false,
           profileProgress: [
             ...s.profileProgress.slice(-49),
-            e.success ? `[完成] ${e.action === 'backup' ? '备份' : '恢复'}成功` : `[失败] ${e.action === 'backup' ? '备份' : '恢复'}失败`,
+            e.success
+              ? `[完成] ${e.action === "backup" ? "备份" : "恢复"}成功`
+              : `[失败] ${e.action === "backup" ? "备份" : "恢复"}失败`,
           ],
         }));
         get().pushToast(
-          e.success ? 'success' : 'error',
+          e.success ? "success" : "error",
           e.success
-            ? `登录态${e.action === 'backup' ? '备份' : '恢复'}完成`
-            : `登录态${e.action === 'backup' ? '备份' : '恢复'}失败`,
+            ? `登录态${e.action === "backup" ? "备份" : "恢复"}完成`
+            : `登录态${e.action === "backup" ? "备份" : "恢复"}失败`,
         );
         void get().refreshProfiles();
       },
@@ -582,7 +598,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // 拉取即清不会重复弹出；失败静默（通知不阻塞启动）
     try {
       const notice = await api.misc.startupNoticeTake();
-      if (notice) get().pushToast('info', notice);
+      if (notice) get().pushToast("info", notice);
     } catch {
       /* 静默失败 */
     }
@@ -599,7 +615,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setView: (v) => set({ view: v, pendingBoardNav: null }),
   // 切换应用保持当前功能页（积分看板 ⇄ 积分看板、账号 ⇄ 账号…）；无对应页才回落首页
   setActiveApp: (app) =>
-    set({ activeApp: app, view: resolveAppSwitchView(get().view, app), pendingBoardNav: null }),
+    set({
+      activeApp: app,
+      view: resolveAppSwitchView(get().view, app),
+      pendingBoardNav: null,
+    }),
   openPlatformView: (app, view, boardNav = null) =>
     set({ activeApp: app, view, pendingBoardNav: boardNav ?? null }),
   consumePendingBoardNav: () => {
@@ -614,16 +634,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await api.misc.traeworkMigrationGuideDismiss();
     } catch (e) {
-      get().pushToast('error', `保存升级引导关闭标记失败，下次启动可能再次弹出: ${String(e)}`);
+      get().pushToast(
+        "error",
+        `保存升级引导关闭标记失败，下次启动可能再次弹出: ${String(e)}`,
+      );
     }
   },
 
   applyCheckinEvent: (e) => {
     // F5：done 解除看门狗，其余事件（start/retry/account）到达即续期
-    if (e.type === 'done') disarmCheckinWatchdog();
+    if (e.type === "done") disarmCheckinWatchdog();
     else armCheckinWatchdog();
     set((s) => {
-      if (e.type === 'start') {
+      if (e.type === "start") {
         // Rust 侧 start 带 scope 内全集清单（候选 pending / 跳过带原因 / 重试轮沿用上轮状态），
         // 重建列表使被跳过的账号也可见；Python 转发的 start（无 accounts）仅同步候选总数
         if (e.accounts) {
@@ -645,18 +668,31 @@ export const useAppStore = create<AppState>((set, get) => ({
           };
         }
         // Python 转发的 start（无 accounts）同样重置进度与旧结果，避免上一轮残留干扰本轮展示
-        return { checkin: { ...s.checkin, active: true, total: e.total, index: 0, results: [], done: null } };
-      }
-      if (e.type === 'retry') {
         return {
           checkin: {
             ...s.checkin,
             active: true,
-            retry: { round: e.round, total: e.total, until: Date.now() + e.delay * 1000 },
+            total: e.total,
+            index: 0,
+            results: [],
+            done: null,
           },
         };
       }
-      if (e.type === 'account') {
+      if (e.type === "retry") {
+        return {
+          checkin: {
+            ...s.checkin,
+            active: true,
+            retry: {
+              round: e.round,
+              total: e.total,
+              until: Date.now() + e.delay * 1000,
+            },
+          },
+        };
+      }
+      if (e.type === "account") {
         const results = s.checkin.results.slice();
         // 按 user_id 匹配行：事件 index 是本轮候选内的序号，与全集列表位置无关
         const i = results.findIndex((r) => r.user_id === e.user_id);
@@ -677,50 +713,60 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (i >= 0) results[i] = row;
         else results.push(row);
         // index 累计本轮已处理候选数，驱动进度条（total 口径=本轮候选数）
-        return { checkin: { ...s.checkin, index: s.checkin.index + 1, results } };
+        return {
+          checkin: { ...s.checkin, index: s.checkin.index + 1, results },
+        };
       }
       return {
         checkin: {
           ...s.checkin,
           active: false,
           retry: null,
-          done: { ok: e.ok, already: e.already, failed: e.failed, total: e.total },
+          done: {
+            ok: e.ok,
+            already: e.already,
+            failed: e.failed,
+            total: e.total,
+          },
         },
       };
     });
-    if (e.type === 'done') {
+    if (e.type === "done") {
       void get().refreshAccounts();
       // JWT 吊销类失败的精确提示（issue #9）：401=服务端已吊销 JWT，重新登录+保存即可恢复，
       // 不再让用户面对笼统的「失败 N」自己摸索原因
       const deadCount = get().checkin.results.filter(
-        (r) => r?.status === 'fail' && r.error_type === 'SessionDead',
+        (r) => r?.status === "fail" && r.error_type === "SessionDead",
       ).length;
       // 服务端拒绝认证类失败的精确提示（issue #128）：凭证级认证拒绝与版本升级无关，
       // 自动重试无法恢复，给出临时方案引导
       const authRejectedCount = get().checkin.results.filter(
-        (r) => r?.status === 'fail' && r.error_type === 'AuthRejected',
+        (r) => r?.status === "fail" && r.error_type === "AuthRejected",
       ).length;
       // 签到完成后静默刷新剩余积分（内部会再次 refreshAccounts）
-      void api.accounts.refreshRemainingCredits().then(() => {
-        get().refreshAccounts();
-        get().refreshCreditsDaily();
-      }).catch(() => {});
+      void api.accounts
+        .refreshRemainingCredits()
+        .then(() => {
+          get().refreshAccounts();
+          get().refreshCreditsDaily();
+        })
+        .catch(() => {});
       get().pushToast(
-        e.failed > 0 ? 'warn' : 'success',
+        e.failed > 0 ? "warn" : "success",
         // 空轮次：过滤后无候选（全部已签/过期/冷却中），给用户明确文案而非「成功 0 已签 0 失败 0」
         e.empty
-          ? '没有需要签到的账号（全部已签/过期/冷却中）'
+          ? "没有需要签到的账号（全部已签/过期/冷却中）"
           : `签到完成：成功 ${e.ok}，已签 ${e.already}，失败 ${e.failed}`,
       );
       if (deadCount > 0) {
         get().pushToast(
-          'error',
+          "error",
           `${deadCount} 个账号 JWT 已被服务端吊销（该账号在别处重新登录/IDE 内退出过登录）：请在 TRAE 中重新登录该账号并「保存当前登录态」，再点「续期 JWT」重新捕获`,
         );
       }
       if (authRejectedCount > 0) {
         get().pushToast(
-          'error',
+          "error",
           `${authRejectedCount} 个账号凭证被 Trae 服务端拒绝认证（服务端认证失败，与版本升级无关，自动重试无法恢复）：请在账号管理对该账号重新执行一次 OAuth 登录即可恢复签到`,
         );
       }
@@ -734,27 +780,43 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       return;
     }
-    if (!parsed || typeof parsed !== 'object') return;
+    if (!parsed || typeof parsed !== "object") return;
     const ev = parsed as Record<string, unknown>;
-    if (ev.type === 'start') {
+    if (ev.type === "start") {
       // 调度器后台触发时页面不在场也能正确进入 running 态（store 层归约的收益）
-      set((s) => ({ qoderCheckin: { ...s.qoderCheckin, running: true, lines: [], done: null } }));
+      set((s) => ({
+        qoderCheckin: {
+          ...s.qoderCheckin,
+          running: true,
+          lines: [],
+          done: null,
+        },
+      }));
       return;
     }
-    if (ev.type === 'done') {
+    if (ev.type === "done") {
       // 跨进程锁被占用（schtasks/CLI 与应用内调度同刻触发）：整轮幂等跳过，
       // 不误报「成功完成」、不落全 0 的 done 徽标（调度器侧同款不记当日已跑）
       if (ev.skipped_busy === true) {
-        set((s) => ({ qoderCheckin: { ...s.qoderCheckin, running: false, done: null } }));
-        get().pushToast('warn', '另一进程正在执行 Qoder 签到，本轮已跳过（调度稍后会自动重试）');
+        set((s) => ({
+          qoderCheckin: { ...s.qoderCheckin, running: false, done: null },
+        }));
+        get().pushToast(
+          "warn",
+          "另一进程正在执行 Qoder 签到，本轮已跳过（调度稍后会自动重试）",
+        );
         return;
       }
-      const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
+      const num = (v: unknown) =>
+        typeof v === "number" && isFinite(v) ? v : 0;
       // skipped_empty_campaigns（无签到任务，2026-11-21 起 skip 非失败）：确定性
       // 跳过单列计数，不计入 failed；人工「开始签到」轮次 >0 时页面弹框提示官网
       //（口径对齐 Rust 侧 run_checkin_round）。旧字段 failed_empty_campaigns 兜底：
       // 前端热更早于 Rust 重编译的过渡期，旧后端 done 仍带旧字段名，不兜底会误读 0
-      const empty = Math.max(0, num(ev.skipped_empty_campaigns) || num(ev.failed_empty_campaigns));
+      const empty = Math.max(
+        0,
+        num(ev.skipped_empty_campaigns) || num(ev.failed_empty_campaigns),
+      );
       // failed_blocked（风控信任未建立 BLOCKED，issue #190）恢复需用户操作
       // （切换账号 + 客户端建信任），单列提示操作路径，不混入可重试失败
       const blocked = Math.max(0, num(ev.failed_blocked));
@@ -771,50 +833,60 @@ export const useAppStore = create<AppState>((set, get) => ({
         skipped_ineligible: ineligible,
       };
       set((s) => ({
-        qoderCheckin: { ...s.qoderCheckin, running: false, done, doneRev: s.qoderCheckin.doneRev + 1 },
+        qoderCheckin: {
+          ...s.qoderCheckin,
+          running: false,
+          done,
+          doneRev: s.qoderCheckin.doneRev + 1,
+        },
       }));
       // 审查 Low：消费后端 failed_permanent（凭证终态失败，重试注定无效）——
       // 可重试数 = failed - permanent - blocked（口径对齐调度器 retryable 判定；
       // empty 已归 skip 不在 failed 内，不参与扣减），
       // 文案明示其中哪些需重新登录/更新 PAT，防用户对终态失败反复手点重试；
       // 级别：含终态失败同样 warn（需要用户行动，不降级 success）
-      const permanent = Math.max(0, Math.min(num(ev.failed_permanent), failed - blocked));
+      const permanent = Math.max(
+        0,
+        Math.min(num(ev.failed_permanent), failed - blocked),
+      );
       const retryable = failed - permanent - blocked;
       get().pushToast(
-        retryable > 0 || permanent > 0 || blocked > 0 ? 'warn' : 'success',
+        retryable > 0 || permanent > 0 || blocked > 0 ? "warn" : "success",
         `Qoder 签到完成：成功 ${done.ok}，已签 ${done.already}，失败 ${done.failed}` +
-          (empty > 0 ? `（另有 ${empty} 项无签到任务，已跳过）` : '') +
+          (empty > 0 ? `（另有 ${empty} 项无签到任务，已跳过）` : "") +
           (ineligible > 0
             ? `（另有 ${ineligible} 个体验版账号未满足活动资格，开通试用/订阅/会员卡后可领取）`
-            : '') +
+            : "") +
           (blocked > 0
             ? `（其中 ${blocked} 项被风控拦截：请切换到该账号并打开 Qoder 客户端使用一次建立信任，再手动重试（信任生效可能有延迟）；若重试仍拦截，在客户端内重新登录该账号正常使用后，用「扫描本地账号」重新添加）`
-            : '') +
-          (permanent > 0 ? `（其中 ${permanent} 项需重新登录/更新 PAT 后重试）` : ''),
+            : "") +
+          (permanent > 0
+            ? `（其中 ${permanent} 项需重新登录/更新 PAT 后重试）`
+            : ""),
       );
       return;
     }
-    if (ev.type === 'exit') {
+    if (ev.type === "exit") {
       set((s) => ({ qoderCheckin: { ...s.qoderCheckin, running: false } }));
       return;
     }
-    if (typeof ev.index === 'number' && ev.index > 0) {
+    if (typeof ev.index === "number" && ev.index > 0) {
       const i = ev.index;
       // reward 数值归一（后端偶发字符串形态；NaN/缺失归 undefined）
       const raw = ev.reward;
       const reward =
-        typeof raw === 'number' && isFinite(raw)
+        typeof raw === "number" && isFinite(raw)
           ? raw
-          : typeof raw === 'string' && raw.trim() !== '' && !isNaN(Number(raw))
+          : typeof raw === "string" && raw.trim() !== "" && !isNaN(Number(raw))
             ? Number(raw)
             : undefined;
       set((s) => {
         const lines = s.qoderCheckin.lines.slice();
         lines[i - 1] = {
           index: i,
-          user_id: String(ev.user_id ?? ''),
-          name: String(ev.name ?? ''),
-          status: (ev.status as QoderCheckinLine['status']) ?? 'fail',
+          user_id: String(ev.user_id ?? ""),
+          name: String(ev.name ?? ""),
+          status: (ev.status as QoderCheckinLine["status"]) ?? "fail",
           message: ev.message != null ? String(ev.message) : undefined,
           reward,
         };
@@ -825,12 +897,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   startQoderCheckin: async () => {
     if (get().qoderCheckin.running) return; // 连点自守（后端轮次锁仍兜底）
-    set((s) => ({ qoderCheckin: { ...s.qoderCheckin, running: true, lines: [], done: null } }));
+    set((s) => ({
+      qoderCheckin: { ...s.qoderCheckin, running: true, lines: [], done: null },
+    }));
     try {
       await api.qoder.checkinStart({ skip_checked_in: true });
     } catch (err) {
       set((s) => ({ qoderCheckin: { ...s.qoderCheckin, running: false } }));
-      get().pushToast('error', `发起签到失败：${String(err)}`);
+      get().pushToast("error", `发起签到失败：${String(err)}`);
     }
   },
 
@@ -839,7 +913,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const env = await api.env.check();
       set({ env });
     } catch (err) {
-      get().pushToast('error', `环境检测失败：${String(err)}`);
+      get().pushToast("error", `环境检测失败：${String(err)}`);
     }
   },
   refreshCert: async () => {
@@ -871,7 +945,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const accounts = await api.accounts.list();
       set({ accounts });
     } catch (err) {
-      get().pushToast('error', `读取账号失败：${String(err)}`);
+      get().pushToast("error", `读取账号失败：${String(err)}`);
     }
   },
   refreshGroups: async () => {
@@ -887,50 +961,31 @@ export const useAppStore = create<AppState>((set, get) => ({
       const settings = await api.misc.settingsGet();
       // notify 归一化：旧版本/数据迁移可能存入非枚举脏值（如空串），统一收敛为
       // 合法值，保证设置页下拉正确回显、pushToast 不再走兼容分支
-      const validNotify = ['toast', 'system', 'both', 'none'];
-      if (!validNotify.includes(settings.notify)) settings.notify = 'toast';
-      // 侧边栏应用显示兜底：旧版本配置缺字段/脏值归一，固定应用非法回退 trae 且强制可见；
-      // buddy-ai（国际版）不参与固定应用（脏值回退 trae，与后端 state.rs 归一口径一致）
-      // 审查修复（L33）：hidden_apps 白名单对齐后端 state.rs 口径——仅 4 键且不含
-      // buddy-ai（其可见性走独立 opt-in buddy_ai_visible，不进隐藏列表）
-      const validApps: AppKey[] = ['trae', 'buddy', 'qoder', 'doubao'];
-      const pinnableApps: AppKey[] = ['trae', 'buddy', 'qoder', 'doubao'];
-      if (!pinnableApps.includes(settings.pinned_app as AppKey)) settings.pinned_app = 'trae';
+      const validNotify = ["toast", "system", "both", "none"];
+      if (!validNotify.includes(settings.notify)) settings.notify = "toast";
+      // 侧边栏应用显示兜底：旧版本配置缺字段/脏值归一，固定应用非法回退 trae 且强制可见
+      // 审查修复（L33）：hidden_apps 白名单对齐后端 state.rs 口径——仅 3 键
+      const validApps: AppKey[] = ["trae", "buddy", "qoder"];
+      const pinnableApps: AppKey[] = ["trae", "buddy", "qoder"];
+      if (!pinnableApps.includes(settings.pinned_app as AppKey))
+        settings.pinned_app = "trae";
       settings.hidden_apps = (settings.hidden_apps ?? []).filter(
         (a): a is AppKey => validApps.includes(a) && a !== settings.pinned_app,
       );
-      // BuddyAI 显示开关缺省归一为 false（默认不展示）
-      settings.buddy_ai_visible = settings.buddy_ai_visible === true;
-      // buddy-ai 打卡配置归一（开关默认关；时刻零值回填 09:20，与后端 state.rs 同口径）
-      settings.buddy_ai_checkin_enabled = settings.buddy_ai_checkin_enabled === true;
-      if (!settings.buddy_ai_checkin_hhmm?.trim()) settings.buddy_ai_checkin_hhmm = '09:20';
-      settings.buddy_ai_checkin_gap_secs =
-        typeof settings.buddy_ai_checkin_gap_secs === 'number' ? settings.buddy_ai_checkin_gap_secs : 3;
-      // buddy-ai 定时同步/续期归一（开关默认开；时刻零值回填默认，与后端 serde default 同口径）
-      settings.buddy_ai_renew_enabled = settings.buddy_ai_renew_enabled !== false;
-      if (!settings.buddy_ai_renew_hhmm?.trim()) settings.buddy_ai_renew_hhmm = '10:35';
-      settings.buddy_ai_credits_sync_enabled = settings.buddy_ai_credits_sync_enabled !== false;
-      if (!settings.buddy_ai_credits_sync_hhmm?.trim()) settings.buddy_ai_credits_sync_hhmm = '23:45';
-      // 同步模式白名单归一（审查 P3：历史/异常字符串会让 <select> 显示空选项；
-      // 与后端 scheduler credits_sync_mode 兜底同口径，空值按旧 enabled 派生）
-      {
-        const m = String(settings.buddy_ai_credits_sync_mode ?? '').trim();
-        const ok = ['off', 'hourly', 'every_hours', 'every_days', 'daily'].includes(m);
-        settings.buddy_ai_credits_sync_mode = ok ? m : settings.buddy_ai_credits_sync_enabled ? 'daily' : 'off';
-      }
-      settings.buddy_ai_catalog_sync_enabled = settings.buddy_ai_catalog_sync_enabled !== false;
-      if (!settings.buddy_ai_catalog_sync_hhmm?.trim()) settings.buddy_ai_catalog_sync_hhmm = '05:55';
       // 积分到期提醒窗口白名单归一（3/5/7）：历史/脏值回退默认 7 天，
       // 与后端 state.rs 归一及 lib/creditsExpiry 判定同口径
-      settings.credits_expiry_days = normalizeCreditsExpiryDays(settings.credits_expiry_days);
+      settings.credits_expiry_days = normalizeCreditsExpiryDays(
+        settings.credits_expiry_days,
+      );
       // 自定义图标兜底：非法应用 key / 空图标名丢弃（非法图标名由渲染层 resolveAppIcon 回退默认）
-      // 审查 #7 修复：图标白名单对齐后端 state.rs 口径含 buddy-ai（应用显示面板行首
-      // 入口放行自定义图标；原沿用 hidden_apps 的 validApps 缺 buddy-ai，每次刷新
-      // 都把 buddy-ai 自定义图标清除并随 saveSettings 写回丢失）
-      const iconApps: AppKey[] = ['trae', 'buddy', 'qoder', 'doubao', 'buddy-ai'];
+      const iconApps: AppKey[] = ["trae", "buddy", "qoder"];
       const cleanIcons: Partial<Record<AppKey, string>> = {};
       for (const [k, v] of Object.entries(settings.app_icons ?? {})) {
-        if (iconApps.includes(k as AppKey) && typeof v === 'string' && v.trim()) {
+        if (
+          iconApps.includes(k as AppKey) &&
+          typeof v === "string" &&
+          v.trim()
+        ) {
           cleanIcons[k as AppKey] = v.trim();
         }
       }
@@ -961,7 +1016,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const now = Date.now();
       if (manual || now - lastLogsErrToastAt > 60_000) {
         lastLogsErrToastAt = now;
-        get().pushToast('error', `读取日志失败：${String(err)}`);
+        get().pushToast("error", `读取日志失败：${String(err)}`);
       }
     } finally {
       logsPollInflight = false;
@@ -974,7 +1029,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ creditsHistory });
       return true;
     } catch (err) {
-      get().pushToast('error', `读取积分历史失败：${String(err)}`);
+      get().pushToast("error", `读取积分历史失败：${String(err)}`);
       return false;
     }
   },
@@ -992,62 +1047,74 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const proxy = await api.proxy.start(port);
       set({ proxy, proxyLog: [] });
-      get().pushToast('success', `代理已启动（端口 ${proxy.port}）`);
+      get().pushToast("success", `代理已启动（端口 ${proxy.port}）`);
     } catch (err) {
-      get().pushToast('error', `启动代理失败：${String(err)}`);
+      get().pushToast("error", `启动代理失败：${String(err)}`);
     }
   },
   stopProxy: async () => {
     try {
       const proxy = await api.proxy.stop();
       set({ proxy });
-      get().pushToast('info', '代理已停止');
+      get().pushToast("info", "代理已停止");
     } catch (err) {
-      get().pushToast('error', `停止代理失败：${String(err)}`);
+      get().pushToast("error", `停止代理失败：${String(err)}`);
     }
   },
   openTrae: async () => {
     const env = get().env;
     if (!env?.installed) {
-      get().pushToast('info', '未检测到 Trae 安装，正在打开下载页…');
+      get().pushToast("info", "未检测到 Trae 安装，正在打开下载页…");
       try {
         await api.env.openSite();
       } catch (err) {
-        get().pushToast('error', `打开下载页失败：${String(err)}`);
+        get().pushToast("error", `打开下载页失败：${String(err)}`);
       }
       return;
     }
     // 确保代理在请求路径上：未运行则先启动，否则打开 Trae 也不会走代理、无法捕获账号
-    let port: number | undefined = get().proxy.running ? get().proxy.port : undefined;
+    let port: number | undefined = get().proxy.running
+      ? get().proxy.port
+      : undefined;
     if (!port) {
       // 可能残留端口为 0 的无效代理，先停掉再以有效端口重启
       if (get().proxy.running) {
-        try { await get().stopProxy(); } catch { /* ignore */ }
+        try {
+          await get().stopProxy();
+        } catch {
+          /* ignore */
+        }
       }
-      get().pushToast('info', '正在启动代理以确保 Trae 走本地代理…');
+      get().pushToast("info", "正在启动代理以确保 Trae 走本地代理…");
       await get().startProxy();
       port = get().proxy.running ? get().proxy.port : undefined;
     }
     try {
       if (port) {
         await api.env.openApp(port);
-        get().pushToast('success', `已打开 Trae（代理已注入 127.0.0.1:${port}）`);
+        get().pushToast(
+          "success",
+          `已打开 Trae（代理已注入 127.0.0.1:${port}）`,
+        );
       } else {
         // 代理启动失败：仍打开客户端，但明确告知不会捕获账号
         await api.env.openApp(undefined);
-        get().pushToast('warn', '代理启动失败，已直接打开 Trae（账号不会被自动捕获）');
+        get().pushToast(
+          "warn",
+          "代理启动失败，已直接打开 Trae（账号不会被自动捕获）",
+        );
       }
     } catch (err) {
-      get().pushToast('error', `打开 Trae 失败：${String(err)}`);
+      get().pushToast("error", `打开 Trae 失败：${String(err)}`);
     }
   },
   addAccount: async (name, jwt, groupId) => {
     try {
       await api.accounts.addManual(name, jwt, groupId);
       await get().refreshAccounts();
-      get().pushToast('success', `账号「${name}」已添加`);
+      get().pushToast("success", `账号「${name}」已添加`);
     } catch (err) {
-      get().pushToast('error', `添加失败：${String(err)}`);
+      get().pushToast("error", `添加失败：${String(err)}`);
       throw err;
     }
   },
@@ -1055,18 +1122,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await api.accounts.delete(userId, deleteProfile);
       await get().refreshAccounts();
-      get().pushToast('info', '账号已删除');
+      get().pushToast("info", "账号已删除");
     } catch (err) {
-      get().pushToast('error', `删除失败：${String(err)}`);
+      get().pushToast("error", `删除失败：${String(err)}`);
     }
   },
   updateAccount: async (userId, name, jwt) => {
     try {
       await api.accounts.update(userId, name, jwt);
       await get().refreshAccounts();
-      get().pushToast('success', '账号已更新');
+      get().pushToast("success", "账号已更新");
     } catch (err) {
-      get().pushToast('error', `更新失败：${String(err)}`);
+      get().pushToast("error", `更新失败：${String(err)}`);
       throw err;
     }
   },
@@ -1074,9 +1141,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await api.groups.create(name, color);
       await get().refreshGroups();
-      get().pushToast('success', `分组「${name}」已创建`);
+      get().pushToast("success", `分组「${name}」已创建`);
     } catch (err) {
-      get().pushToast('error', `创建分组失败：${String(err)}`);
+      get().pushToast("error", `创建分组失败：${String(err)}`);
       // F14：rethrow 供 GroupsModal 统一捕获（失败保留输入便于重试，防 unhandled rejection）
       throw err;
     }
@@ -1087,11 +1154,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().refreshGroups();
       // 写操作可见反馈（对齐 createGroup/removeGroup）
       get().pushToast(
-        'success',
-        patch.name ? `分组已重命名为「${patch.name}」` : '分组颜色已更新',
+        "success",
+        patch.name ? `分组已重命名为「${patch.name}」` : "分组颜色已更新",
       );
     } catch (err) {
-      get().pushToast('error', `更新分组失败：${String(err)}`);
+      get().pushToast("error", `更新分组失败：${String(err)}`);
       throw err;
     }
   },
@@ -1100,9 +1167,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       await api.groups.remove(id);
       await get().refreshGroups();
       await get().refreshAccounts();
-      get().pushToast('info', '分组已删除');
+      get().pushToast("info", "分组已删除");
     } catch (err) {
-      get().pushToast('error', `删除分组失败：${String(err)}`);
+      get().pushToast("error", `删除分组失败：${String(err)}`);
       throw err;
     }
   },
@@ -1111,16 +1178,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       await api.groups.move(userId, groupId);
       await get().refreshAccounts();
     } catch (err) {
-      get().pushToast('error', `移动分组失败：${String(err)}`);
+      get().pushToast("error", `移动分组失败：${String(err)}`);
     }
   },
   resetDevice: async (userId) => {
     try {
       await api.misc.deviceReset(userId);
       await get().refreshAccounts();
-      get().pushToast('success', '设备 ID 已重置');
+      get().pushToast("success", "设备 ID 已重置");
     } catch (err) {
-      get().pushToast('error', `重置失败：${String(err)}`);
+      get().pushToast("error", `重置失败：${String(err)}`);
     }
   },
   switchTo: async (userId, targetApp) => {
@@ -1129,10 +1196,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       // withMinDelay：切换是高风险操作，保证 busy 态至少可见 1s（避免瞬间完成导致闪烁/误触连点）
       await withMinDelay(api.switchAccount(userId, targetApp));
       // 应用名后缀：Trae 静默；其余应用标注目标（Doubao/WorkBuddy/CodeBuddy/Qoder）
-      get().pushToast('info', `正在切换登录态${targetApp && targetApp !== 'Trae' ? `（${targetApp}）` : ''}，请稍候…`);
+      get().pushToast(
+        "info",
+        `正在切换登录态${targetApp && targetApp !== "Trae" ? `（${targetApp}）` : ""}，请稍候…`,
+      );
     } catch (err) {
       set({ switchingTo: null });
-      get().pushToast('error', `切换失败：${String(err)}`);
+      get().pushToast("error", `切换失败：${String(err)}`);
     }
   },
   clearSwitchLocks: () => {
@@ -1142,20 +1212,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       set({ savingLogin: userId, saveLoginProgress: [] });
       await api.saveCurrentLogin(userId, targetApp);
-      get().pushToast('info', '正在保存当前登录态，请稍候…');
+      get().pushToast("info", "正在保存当前登录态，请稍候…");
     } catch (err) {
       set({ savingLogin: null });
-      get().pushToast('error', `保存登录态失败：${String(err)}`);
-    }
-  },
-  openDoubaoAs: async (userId, proxyPort) => {
-    try {
-      set({ switchingTo: userId, switchProgress: [] });
-      await withMinDelay(api.doubao.openAs(userId, proxyPort));
-      get().pushToast('info', `正在恢复账号 ${userId} 的快照并启动豆包，请稍候…`);
-    } catch (err) {
-      set({ switchingTo: null });
-      get().pushToast('error', `以账号打开失败：${String(err)}`);
+      get().pushToast("error", `保存登录态失败：${String(err)}`);
     }
   },
   renewJwt: async (userId) => {
@@ -1164,7 +1224,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // 第二次切换/续期（对齐 switchTo「先 set busy 再 await」口径，防双击竞态）
       set({
         switchingTo: userId,
-        switchProgress: ['[探测] 正在核验 JWT 服务端状态…'],
+        switchProgress: ["[探测] 正在核验 JWT 服务端状态…"],
       });
       // 审查修复：先刷新账号列表取权威 expBefore——陈旧快照里 jwt_exp_hours=null 而
       // JWT 已被服务端吊销时，before==null 会让续期结论误报「续期成功」（expAfter>24
@@ -1182,16 +1242,19 @@ export const useAppStore = create<AppState>((set, get) => ({
           await api.accounts.renewPreflight(userId);
         } catch (guide) {
           set({ switchingTo: null, renewPending: null });
-          get().pushToast('warn', String(guide));
+          get().pushToast("warn", String(guide));
           return;
         }
       }
       set((s) => ({
-        switchProgress: [...s.switchProgress.slice(-49), '[探测] 通过，开始切换捕获'],
+        switchProgress: [
+          ...s.switchProgress.slice(-49),
+          "[探测] 通过，开始切换捕获",
+        ],
       }));
       // 若代理未运行则先启动
       if (!get().proxy.running) {
-        get().pushToast('info', '正在启动代理以续期 JWT…');
+        get().pushToast("info", "正在启动代理以续期 JWT…");
         await get().startProxy();
       }
       // 切换到目标账号，TRAE 重启后走代理，新 JWT 会被自动捕获
@@ -1199,26 +1262,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       // issue #44 遗留项：纳入切换状态机——进度面板与 90s 看门狗均依赖 switchingTo
       // 非空；终态由 switch-done 事件统一复位（含失败 toast）。busy 已在探测前置位，
       // 此处仅续写进度流（switchProgress 不可重置，会抹掉探测行）
-      get().pushToast('info', '正在切换账号以捕获新 JWT，请稍候…');
+      get().pushToast("info", "正在切换账号以捕获新 JWT，请稍候…");
       await api.switchAccount(userId, undefined, true);
     } catch (err) {
       set({ switchingTo: null, renewPending: null });
-      get().pushToast('error', `续期失败：${String(err)}`);
+      get().pushToast("error", `续期失败：${String(err)}`);
     }
   },
   resetDeviceIds: async (targetApp) => {
     set({ deviceResetActive: true, deviceResetProgress: [] });
     try {
       await api.resetDeviceIds(targetApp);
-      get().pushToast('info', '正在执行 6 层设备标识重置（Trae）…');
+      get().pushToast("info", "正在执行 6 层设备标识重置（Trae）…");
     } catch (err) {
       set({ deviceResetActive: false });
-      get().pushToast('error', `设备标识重置失败：${String(err)}`);
+      get().pushToast("error", `设备标识重置失败：${String(err)}`);
     }
   },
   startCheckin: async (opts) => {
     // 重置签到状态，避免显示上一次的进度
-    set({ checkin: { active: true, total: 0, index: 0, results: [], done: null, retry: null } });
+    set({
+      checkin: {
+        active: true,
+        total: 0,
+        index: 0,
+        results: [],
+        done: null,
+        retry: null,
+      },
+    });
     // F5：发起即武装看门狗（后续事件到达续期，done 解除）
     armCheckinWatchdog();
     try {
@@ -1226,7 +1298,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       disarmCheckinWatchdog();
       set((s) => ({ checkin: { ...s.checkin, active: false } }));
-      get().pushToast('error', `发起签到失败：${String(err)}`);
+      get().pushToast("error", `发起签到失败：${String(err)}`);
     }
   },
   refreshRemainingCredits: async () => {
@@ -1234,11 +1306,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const ok = await api.accounts.refreshRemainingCredits();
       await get().refreshAccounts();
       if (ok > 0) {
-        get().pushToast('success', `已刷新 ${ok} 个账号的可用积分`);
+        get().pushToast("success", `已刷新 ${ok} 个账号的可用积分`);
       }
       return true;
     } catch (err) {
-      get().pushToast('error', `刷新可用积分失败：${String(err)}`);
+      get().pushToast("error", `刷新可用积分失败：${String(err)}`);
       return false;
     }
   },
@@ -1246,23 +1318,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await api.accounts.cooldownClear(userId);
       await get().refreshAccounts();
-      get().pushToast('success', '已解除冷却');
+      get().pushToast("success", "已解除冷却");
     } catch (err) {
-      get().pushToast('error', `解除冷却失败：${String(err)}`);
+      get().pushToast("error", `解除冷却失败：${String(err)}`);
     }
   },
   refreshJwt: async (userId, force = true) => {
     try {
       await api.accounts.refreshJwt(userId, force);
       await get().refreshAccounts();
-      get().pushToast('success', 'JWT 已自动刷新');
+      get().pushToast("success", "JWT 已自动刷新");
     } catch (err) {
       const msg = String(err);
       // 惰性刷新门（force=false）主动跳过：按中性提示呈现，不标红为失败
-      if (msg.includes('暂无需刷新')) {
-        get().pushToast('info', msg);
+      if (msg.includes("暂无需刷新")) {
+        get().pushToast("info", msg);
       } else {
-        get().pushToast('error', `JWT 刷新失败：${msg}`);
+        get().pushToast("error", `JWT 刷新失败：${msg}`);
       }
     }
   },
@@ -1270,8 +1342,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     // F3：settings_get 失败时 store.settings 只是默认值兜底，此时保存会把默认值
     // 整表写回、覆盖服务端真实配置（数据丢失）——守卫拒绝写入并提示
     if (!get().settingsLoaded) {
-      const msg = '设置读取失败，为避免用默认值覆盖真实配置已拒绝保存；请重启应用恢复后重试';
-      get().pushToast('error', msg);
+      const msg =
+        "设置读取失败，为避免用默认值覆盖真实配置已拒绝保存；请重启应用恢复后重试";
+      get().pushToast("error", msg);
       // 以字符串抛出：调用方 String(err) 展示无 "Error: " 前缀
       throw msg;
     }
@@ -1286,7 +1359,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       // 回滚到修改前的值，避免 UI 显示与后端不一致
       set({ settings: current });
-      get().pushToast('error', `保存设置失败：${String(err)}`);
+      get().pushToast("error", `保存设置失败：${String(err)}`);
       // rethrow：让调用方 catch 感知失败，避免误弹「已保存」成功提示
       throw err;
     }
@@ -1294,7 +1367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshProfiles: async () => {
     try {
-      const profiles = await api.profiles.list('Trae');
+      const profiles = await api.profiles.list("Trae");
       set({ profiles });
     } catch {
       /* ignore */
@@ -1311,48 +1384,56 @@ export const useAppStore = create<AppState>((set, get) => ({
   profileBackup: async (userId) => {
     set({ profileActive: true, profileProgress: [] });
     try {
-      await api.profiles.backup(userId, 'Trae');
-      get().pushToast('info', '正在备份登录态快照…');
+      await api.profiles.backup(userId, "Trae");
+      get().pushToast("info", "正在备份登录态快照…");
     } catch (err) {
       set({ profileActive: false });
-      get().pushToast('error', `备份失败：${String(err)}`);
+      get().pushToast("error", `备份失败：${String(err)}`);
     }
   },
   profileRestore: async (userId) => {
     set({ profileActive: true, profileProgress: [] });
     try {
-      await api.profiles.restore(userId, 'Trae');
-      get().pushToast('info', '正在恢复登录态快照…');
+      await api.profiles.restore(userId, "Trae");
+      get().pushToast("info", "正在恢复登录态快照…");
     } catch (err) {
       set({ profileActive: false });
-      get().pushToast('error', `恢复失败：${String(err)}`);
+      get().pushToast("error", `恢复失败：${String(err)}`);
     }
   },
   profileDelete: async (userId) => {
     try {
-      await api.profiles.delete(userId, 'Trae');
+      await api.profiles.delete(userId, "Trae");
       await get().refreshProfiles();
-      get().pushToast('info', '快照已删除');
+      get().pushToast("info", "快照已删除");
     } catch (err) {
-      get().pushToast('error', `删除失败：${String(err)}`);
+      get().pushToast("error", `删除失败：${String(err)}`);
     }
   },
   oauthLogin: async (callbackUrl, accountName, groupId, expectUid) => {
     try {
-      const result = await api.oauth.login(callbackUrl, accountName, groupId, expectUid);
+      const result = await api.oauth.login(
+        callbackUrl,
+        accountName,
+        groupId,
+        expectUid,
+      );
       await get().refreshAccounts();
       // 同 uid 合并场景如实提示「更新已有账号」而非「已添加」（issue #80）
       if (result.merged) {
         const actual = result.existing_name || result.name;
         get().pushToast(
-          'success',
+          "success",
           `OAuth 登录成功：与已有账号「${actual}」同 uid，已更新其凭证（未新增账号）`,
         );
       } else {
-        get().pushToast('success', `OAuth 登录成功：账号「${result.name}」已添加`);
+        get().pushToast(
+          "success",
+          `OAuth 登录成功：账号「${result.name}」已添加`,
+        );
       }
     } catch (err) {
-      get().pushToast('error', `OAuth 登录失败：${String(err)}`);
+      get().pushToast("error", `OAuth 登录失败：${String(err)}`);
       throw err;
     }
   },
@@ -1360,26 +1441,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   pushToast: (kind, msg) => {
     // 通知方式兼容：仅 'none'/'system' 有特殊语义，其余值（含历史脏数据如中文标签）
     // 一律按应用内 toast 处理，避免非枚举值把提示静默吞掉（表现为「点了没任何反应」）
-    const mode = get().settings?.notify ?? 'toast';
-    if (mode !== 'none' && mode !== 'system') {
-      if (mode !== 'toast' && mode !== 'both') {
-        console.info('[notify] 未知通知方式，已按 toast 处理:', mode);
+    const mode = get().settings?.notify ?? "toast";
+    if (mode !== "none" && mode !== "system") {
+      if (mode !== "toast" && mode !== "both") {
+        console.info("[notify] 未知通知方式，已按 toast 处理:", mode);
       }
       const id = ++toastSeq;
       set((s) => ({ toasts: [...s.toasts, { id, kind, msg }] }));
       // F12：error 级驻留 10s（长错误文案需要阅读时间），其余维持 4.2s
-      setTimeout(() => get().dismissToast(id), kind === 'error' ? 10_000 : 4200);
+      setTimeout(
+        () => get().dismissToast(id),
+        kind === "error" ? 10_000 : 4200,
+      );
     }
 
-    if (mode === 'system' || mode === 'both') {
+    if (mode === "system" || mode === "both") {
       // sendNotification v2 返回 void（fire-and-forget），用 try-catch 防御同步异常
       try {
         sendNotification({ title: APP_NAME, body: msg });
-        console.info('[notify] 系统通知已发送:', msg);
+        console.info("[notify] 系统通知已发送:", msg);
       } catch (e) {
-        console.warn('[notify] sendNotification 异常:', e);
+        console.warn("[notify] sendNotification 异常:", e);
       }
     }
   },
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) =>
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));

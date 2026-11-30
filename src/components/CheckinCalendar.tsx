@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Badge } from './ui';
+import { useMemo, useState } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { Badge } from "./ui";
 import {
   canShiftMonth,
   dayDotToneClass,
@@ -8,10 +8,13 @@ import {
   monthCells,
   shiftMonth,
   type CheckinCalendarDay,
-} from './checkinCalendarModel';
+} from "./checkinCalendarModel";
 
 // 类型由调用方（页面）从本文件导入；内核纯逻辑在 checkinCalendarModel.ts（含单测）
-export type { CheckinCalendarDay, CheckinCalendarEntry } from './checkinCalendarModel';
+export type {
+  CheckinCalendarDay,
+  CheckinCalendarEntry,
+} from "./checkinCalendarModel";
 
 /**
  * 签到档期日历（通用卡，F-80-余 v2 自 Qoder「每日签到」页抽平复用）：
@@ -23,15 +26,15 @@ export type { CheckinCalendarDay, CheckinCalendarEntry } from './checkinCalendar
  */
 
 const STATUS_BADGE: Record<
-  import('./checkinCalendarModel').CheckinCalendarEntry['status'],
-  { text: string; tone: 'green' | 'blue' | 'red' | 'amber' | 'slate' }
+  import("./checkinCalendarModel").CheckinCalendarEntry["status"],
+  { text: string; tone: "green" | "blue" | "red" | "amber" | "slate" }
 > = {
-  success: { text: '已领', tone: 'green' },
-  already: { text: '此前已领', tone: 'blue' },
-  fail: { text: '失败', tone: 'red' },
-  partial: { text: '部分失败', tone: 'amber' },
+  success: { text: "已领", tone: "green" },
+  already: { text: "此前已领", tone: "blue" },
+  fail: { text: "失败", tone: "red" },
+  partial: { text: "部分失败", tone: "amber" },
   // 未满足活动资格（issue #223）：确定性跳过非失败，中性灰标
-  skip: { text: '未满足资格', tone: 'slate' },
+  skip: { text: "未满足资格", tone: "slate" },
 };
 
 export default function CheckinCalendarCard({
@@ -59,7 +62,8 @@ export default function CheckinCalendarCard({
   const bounds = useMemo(() => monthBounds(new Date()), []);
   const canPrev = canShiftMonth(calMonth, bounds, -1);
   const canNext = canShiftMonth(calMonth, bounds, 1);
-  const goMonth = (delta: number) => setCalMonth((cur) => shiftMonth(cur, delta));
+  const goMonth = (delta: number) =>
+    setCalMonth((cur) => shiftMonth(cur, delta));
 
   const sel = selectedDay ? byDay.get(selectedDay) : undefined;
 
@@ -71,19 +75,27 @@ export default function CheckinCalendarCard({
           <span className="text-sm font-medium">{title}</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <button className="btn-outline px-2 py-1" onClick={() => goMonth(-1)} disabled={!canPrev}>
+          <button
+            className="btn-outline px-2 py-1"
+            onClick={() => goMonth(-1)}
+            disabled={!canPrev}
+          >
             <ChevronLeft size={14} />
           </button>
           <span className="min-w-[88px] text-center text-sm tabular-nums">
             {calMonth.y} 年 {calMonth.m + 1} 月
           </span>
-          <button className="btn-outline px-2 py-1" onClick={() => goMonth(1)} disabled={!canNext}>
+          <button
+            className="btn-outline px-2 py-1"
+            onClick={() => goMonth(1)}
+            disabled={!canNext}
+          >
             <ChevronRight size={14} />
           </button>
         </div>
       </div>
       <div className="grid grid-cols-7 gap-1">
-        {['日', '一', '二', '三', '四', '五', '六'].map((w) => (
+        {["日", "一", "二", "三", "四", "五", "六"].map((w) => (
           <div key={w} className="pb-1 text-center text-[11px] text-slate-400">
             {w}
           </div>
@@ -93,34 +105,49 @@ export default function CheckinCalendarCard({
         ))}
         {cal.cells.map(({ day, date }) => {
           const st = byDay.get(date);
-          const isToday = date === new Date().toLocaleDateString('sv-SE');
+          const isToday = date === new Date().toLocaleDateString("sv-SE");
           return (
             <button
               key={date}
               onClick={() => setSelectedDay(selectedDay === date ? null : date)}
-              title={st ? `${date}：${st.ok} 已领 / ${st.fail} 失败` : `${date}：无签到记录`}
+              title={
+                st
+                  ? `${date}：${st.ok} 已领 / ${st.fail} 失败`
+                  : `${date}：无签到记录`
+              }
               className={`flex min-h-[52px] flex-col items-center justify-between rounded-lg border px-1 py-1 transition ${
                 selectedDay === date
-                  ? 'border-brand-400 bg-brand-50/60 dark:border-brand-500/60 dark:bg-brand-500/10'
-                  : 'border-slate-100 hover:border-slate-300 dark:border-zinc-800 dark:hover:border-zinc-600'
+                  ? "border-brand-400 bg-brand-50/60 dark:border-brand-500/60 dark:bg-brand-500/10"
+                  : "border-slate-100 hover:border-slate-300 dark:border-zinc-800 dark:hover:border-zinc-600"
               }`}
             >
               <span
                 className={`text-[11px] tabular-nums ${
-                  isToday ? 'font-bold text-brand-600 dark:text-brand-400' : 'text-slate-500 dark:text-zinc-400'
+                  isToday
+                    ? "font-bold text-brand-600 dark:text-brand-400"
+                    : "text-slate-500 dark:text-zinc-400"
                 }`}
               >
                 {day}
               </span>
               <span className="flex items-center gap-0.5">
                 {st &&
-                  (st.dots && st.dots.length > 0
-                    ? // 逐活动状态点（Qoder 双活动；最多展示 2 个，完整信息见选中日明细）
-                      st.dots.slice(0, 2).map((tone, i) => (
-                        <span key={i} className={`h-1.5 w-1.5 rounded-full ${tone}`} />
+                  (st.dots && st.dots.length > 0 ? (
+                    // 逐活动状态点（Qoder 双活动；最多展示 2 个，完整信息见选中日明细）
+                    st.dots
+                      .slice(0, 2)
+                      .map((tone, i) => (
+                        <span
+                          key={i}
+                          className={`h-1.5 w-1.5 rounded-full ${tone}`}
+                        />
                       ))
-                    : // 回退：按 ok/fail 计数的单点
-                      <span className={`h-1.5 w-1.5 rounded-full ${dayDotToneClass(st.ok, st.fail)}`} />)}
+                  ) : (
+                    // 回退：按 ok/fail 计数的单点
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${dayDotToneClass(st.ok, st.fail)}`}
+                    />
+                  ))}
               </span>
               <span className="text-[10px] tabular-nums text-emerald-600 dark:text-emerald-400">
                 {st && st.reward != null && st.reward > 0
@@ -129,7 +156,7 @@ export default function CheckinCalendarCard({
                     : `+${st.reward.toFixed(2)}`
                   : st && st.ok > 0
                     ? st.ok
-                    : ''}
+                    : ""}
               </span>
             </button>
           );
@@ -160,12 +187,24 @@ export default function CheckinCalendarCard({
           ) : (
             <div className="space-y-1">
               {sel.entries.map((e, i) => (
-                <div key={`${e.name}-${i}`} className="flex flex-wrap items-center gap-2 text-xs">
+                <div
+                  key={`${e.name}-${i}`}
+                  className="flex flex-wrap items-center gap-2 text-xs"
+                >
                   <span className="min-w-0 max-w-[180px] truncate font-medium text-slate-600 dark:text-zinc-300">
                     {e.name}
                   </span>
-                  <Badge tone={STATUS_BADGE[e.status].tone}>{STATUS_BADGE[e.status].text}</Badge>
-                  {e.note && <span title={e.note} className="min-w-0 flex-1 truncate text-slate-400">{e.note}</span>}
+                  <Badge tone={STATUS_BADGE[e.status].tone}>
+                    {STATUS_BADGE[e.status].text}
+                  </Badge>
+                  {e.note && (
+                    <span
+                      title={e.note}
+                      className="min-w-0 flex-1 truncate text-slate-400"
+                    >
+                      {e.note}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>

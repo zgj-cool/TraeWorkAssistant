@@ -1,7 +1,7 @@
 //! 调度配置热路径内存缓存（网关性能批次 A）。
 //!
 //! 背景：`dispatch::resolve_target` 每请求串行读 5 类配置
-//! （custom_models / wb_model_route / wb_catalog / api_models / dispatch_policy），
+//! （wb_model_route / wb_catalog / api_models / dispatch_policy），
 //! 原实现全部同步读 SQLite 且共用 store 层单 `Mutex<Connection>`——
 //! 与用量落盘、鉴权记账写事务争锁时直接阻塞 axum 的 async worker 线程。
 //!

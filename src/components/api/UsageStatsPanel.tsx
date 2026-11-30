@@ -1,15 +1,13 @@
 /**
  * 全局 API 管理 · 用量统计（unified-api-gateway-design §5.2/§5.3）
- * days（Trae 桶）/ wb_days（Buddy 桶）/ buddy_ai_days（BuddyAI 桶）/
- * custom_days（自定义模型桶）/ qoder_days（Qoder 桶）
- * 五桶聚合，参数化资源池筛选（全部/Trae/Buddy/BuddyAI/Qoder/自定义）；
+ * days（Trae 桶）/ wb_days（Buddy 桶）/ qoder_days（Qoder 桶）
+ * 三桶聚合，参数化资源池筛选（全部/Trae/Buddy/Qoder）；
  * 含模型分布 Top5（按所选池聚合）。
- * 数据源：api_usage_stats / api_wb_usage_stats / api_buddy_ai_usage_stats /
- * api_custom_usage_stats / api_qoder_usage_stats
+ * 数据源：api_usage_stats / api_wb_usage_stats / api_qoder_usage_stats
  * （落盘数据，服务未运行也可查看，口径与键名不变 §9.6）。
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, RefreshCw } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -19,36 +17,35 @@ import {
   Tooltip,
   XAxis,
   YAxis,
-} from 'recharts';
-import { StatCard } from '../ui';
-import { api } from '../../lib/tauri';
-import { fmtCredits, fmtTokens } from '../../lib/format';
-import { cn } from '../../lib/cn';
-import { useAppStore } from '../../store';
-import { isPoolVisible } from '../../lib/appVisibility';
+} from "recharts";
+import { StatCard } from "../ui";
+import { api } from "../../lib/tauri";
+import { fmtCredits, fmtTokens } from "../../lib/format";
+import { cn } from "../../lib/cn";
+import { useAppStore } from "../../store";
+import { isPoolVisible } from "../../lib/appVisibility";
 import type {
   UsageCounterView,
   UsageDayView,
   UsageKeyTokenView,
   UsageModelLatencyView,
-  UsageSessionView,
-  UsageSessionsResult,
-} from '../../types';
+} from "../../types";
 
-/** 资源池筛选（§5.2：全部/Trae/Buddy/BuddyAI 国际/Qoder/自定义模型） */
-export type PoolFilter = 'all' | 'trae' | 'buddy' | 'buddy-ai' | 'qoder' | 'custom';
+/** 资源池筛选（§5.2：全部/Trae/Buddy/Qoder） */
+export type PoolFilter = "all" | "trae" | "buddy" | "qoder";
 
 const FILTER_LABELS: Record<PoolFilter, string> = {
-  all: '全部',
-  trae: 'Trae',
-  buddy: 'Buddy',
-  'buddy-ai': 'BuddyAI',
-  qoder: 'Qoder',
-  custom: '自定义',
+  all: "全部",
+  trae: "Trae",
+  buddy: "Buddy",
+  qoder: "Qoder",
 };
 
 /** 同名计数器合并（模型/账号/Key 维度通用） */
-function mergeCounters(a: UsageCounterView[], b: UsageCounterView[]): UsageCounterView[] {
+function mergeCounters(
+  a: UsageCounterView[],
+  b: UsageCounterView[],
+): UsageCounterView[] {
   const map = new Map<string, UsageCounterView>();
   for (const c of [...a, ...b]) {
     const e = map.get(c.name);
@@ -57,7 +54,8 @@ function mergeCounters(a: UsageCounterView[], b: UsageCounterView[]): UsageCount
       e.ok += c.ok;
       e.errors += c.errors;
       e.credits += c.credits;
-      e.original_credits = (e.original_credits ?? 0) + (c.original_credits ?? 0);
+      e.original_credits =
+        (e.original_credits ?? 0) + (c.original_credits ?? 0);
     } else {
       map.set(c.name, { ...c });
     }
@@ -66,7 +64,10 @@ function mergeCounters(a: UsageCounterView[], b: UsageCounterView[]): UsageCount
 }
 
 /** 按 Key 的 token 用量合并 */
-function mergeKeyTokens(a: UsageKeyTokenView[], b: UsageKeyTokenView[]): UsageKeyTokenView[] {
+function mergeKeyTokens(
+  a: UsageKeyTokenView[],
+  b: UsageKeyTokenView[],
+): UsageKeyTokenView[] {
   const map = new Map<string, UsageKeyTokenView>();
   for (const t of [...a, ...b]) {
     const e = map.get(t.name);
@@ -106,7 +107,9 @@ function mergeDay(a: UsageDayView, b: UsageDayView): UsageDayView {
     avg_duration_ms:
       total > 0
         ? Math.round(
-            (a.avg_duration_ms * a.total_requests + b.avg_duration_ms * b.total_requests) / total,
+            (a.avg_duration_ms * a.total_requests +
+              b.avg_duration_ms * b.total_requests) /
+              total,
           )
         : 0,
     p50_duration_ms: maxOpt(a.p50_duration_ms, b.p50_duration_ms),
@@ -119,7 +122,10 @@ function mergeDay(a: UsageDayView, b: UsageDayView): UsageDayView {
     accounts: mergeCounters(a.accounts, b.accounts),
     keys: mergeCounters(a.keys, b.keys),
     key_tokens: mergeKeyTokens(a.key_tokens, b.key_tokens),
-    account_tokens: mergeKeyTokens(a.account_tokens ?? [], b.account_tokens ?? []),
+    account_tokens: mergeKeyTokens(
+      a.account_tokens ?? [],
+      b.account_tokens ?? [],
+    ),
     model_latency: mergeModelLatency(a.model_latency, b.model_latency),
   };
 }
@@ -170,26 +176,11 @@ function mergeBuckets(...buckets: UsageDayView[][]): UsageDayView[] {
   return [...map.values()].sort((x, y) => x.date.localeCompare(y.date));
 }
 
-/** 本地日 YYYY-MM-DD（custom 会话明细区间端点） */
-function localDateStr(dt: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
-}
-
-/** 当日时刻 HH:MM:SS（custom 会话明细行时间列，自然日已在会话行体现） */
-function fmtClock(ts: number): string {
-  const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-
 export default function UsageStatsPanel() {
   const [days, setDays] = useState(14);
-  const [filter, setFilter] = useState<PoolFilter>('all');
+  const [filter, setFilter] = useState<PoolFilter>("all");
   const [traeUsage, setTraeUsage] = useState<UsageDayView[]>([]);
   const [buddyUsage, setBuddyUsage] = useState<UsageDayView[]>([]);
-  const [buddyAiUsage, setBuddyAiUsage] = useState<UsageDayView[]>([]);
-  const [customUsage, setCustomUsage] = useState<UsageDayView[]>([]);
   const [qoderUsage, setQoderUsage] = useState<UsageDayView[]>([]);
   const [loading, setLoading] = useState(false);
   // 审查修复（L30）：快速切换 7/14/30 天时并发 load 的旧响应可能晚于新响应到达，
@@ -200,18 +191,14 @@ export default function UsageStatsPanel() {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
-      const [trae, buddy, buddyAi, custom, qoder] = await Promise.all([
+      const [trae, buddy, qoder] = await Promise.all([
         api.apiServer.usageStats(d).catch(() => [] as UsageDayView[]),
         api.apiServer.wbUsageStats(d).catch(() => [] as UsageDayView[]),
-        api.apiServer.buddyAiUsageStats(d).catch(() => [] as UsageDayView[]),
-        api.apiServer.customUsageStats(d).catch(() => [] as UsageDayView[]),
         api.apiServer.qoderUsageStats(d).catch(() => [] as UsageDayView[]),
       ]);
       if (seq !== loadSeqRef.current) return;
       setTraeUsage(trae);
       setBuddyUsage(buddy);
-      setBuddyAiUsage(buddyAi);
-      setCustomUsage(custom);
       setQoderUsage(qoder);
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
@@ -228,109 +215,25 @@ export default function UsageStatsPanel() {
   // 落盘用量照常统计，隐藏池数据仍计入"全部"聚合（账务数据不因 UI 隐藏消失）
   const settings = useAppStore((s) => s.settings);
   const effFilter: PoolFilter =
-    filter !== 'all' && filter !== 'custom' && !isPoolVisible(settings, filter) ? 'all' : filter;
+    filter !== "all" && !isPoolVisible(settings, filter) ? "all" : filter;
   const usage = useMemo(() => {
-    if (effFilter === 'trae') return traeUsage;
-    if (effFilter === 'buddy') return buddyUsage;
-    if (effFilter === 'buddy-ai') return buddyAiUsage;
-    if (effFilter === 'qoder') return qoderUsage;
-    if (effFilter === 'custom') return customUsage;
-    return mergeBuckets(traeUsage, buddyUsage, buddyAiUsage, qoderUsage, customUsage);
-  }, [effFilter, traeUsage, buddyUsage, buddyAiUsage, qoderUsage, customUsage]);
-
-  // ---- Custom 池会话明细（issue #149 P2）：仅 effFilter==='custom' 时加载 ----
-  const [sessData, setSessData] = useState<UsageSessionsResult | null>(null);
-  const [sessPage, setSessPage] = useState(1);
-  const [sessLoading, setSessLoading] = useState(false);
-  // 审查对齐 SessionsTab No.11 口径：查询失败持久错误态（失败静默归零会被误读为「暂无流水」）
-  const [sessError, setSessError] = useState<string | null>(null);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const [detail, setDetail] = useState<UsageSessionView[] | null>(null);
-  // 明细加载失败独立错误态（审查 M-B2）：失败静默归空会被误读为「无请求级明细」，
-  // 对齐列表侧 sessError「失败不得伪装成空数据」口径
-  const [detailError, setDetailError] = useState(false);
-  const sessSeqRef = useRef(0);
-  // 明细请求序号守卫（对齐 SessionsTab）：快速切换展开行时旧响应可能后到，
-  // 仅最新一次请求可写明细态
-  const detailSeqRef = useRef(0);
-
-  const loadSess = async (d: number, p: number) => {
-    const seq = ++sessSeqRef.current;
-    setSessLoading(true);
-    try {
-      const end = localDateStr(new Date());
-      // 起点用日历回退（setDate）而非毫秒减法：跨 DST 边界时 86400000*d 不等于
-      // d 个自然日，毫秒偏移会把起点错推一天
-      const startDt = new Date();
-      startDt.setDate(startDt.getDate() - (d - 1));
-      const start = localDateStr(startDt);
-      const r = await api.apiServer.customSessionsQuery({ start, end, page: p, pageSize: 20 });
-      if (seq === sessSeqRef.current) {
-        setSessData(r);
-        setSessError(null);
-        // 后端对越界页夹取后回写实际页码（审查 Low）：否则分页器停留在
-        // 越界页，展示与数据错位（回写触发一次收敛性重取）
-        if (r.page !== p) setSessPage(r.page);
-      }
-    } catch (err) {
-      if (seq === sessSeqRef.current) {
-        setSessData(null);
-        setSessError(String(err));
-      }
-    } finally {
-      if (seq === sessSeqRef.current) setSessLoading(false);
-    }
-  };
-
-  // 展开/明细随主查询重置（对齐 SessionsTab resetExpanded）：翻页或改天数后
-  // 行键可能恰好重合，陈旧明细不得残留
-  const resetExpanded = () => {
-    detailSeqRef.current++;
-    setExpandedKey(null);
-    setDetail(null);
-    setDetailError(false);
-  };
-
-  // 展开会话看各轮：session_id = conversation_key 精确匹配（后端 LIMIT 500）
-  const toggleSessDetail = (r: UsageSessionView) => {
-    const key = `${r.date}|${r.user_id}|${r.session_id}|${r.preview}`;
-    if (expandedKey === key) {
-      resetExpanded();
-      return;
-    }
-    const seq = ++detailSeqRef.current;
-    setExpandedKey(key);
-    setDetail(null);
-    setDetailError(false);
-    void api.apiServer
-      .customSessionDetail({
-        date: r.date,
-        uid: r.user_id,
-        sessionId: r.session_id,
-        preview: r.preview,
-      })
-      .then((rows) => {
-        if (seq !== detailSeqRef.current) return;
-        setDetail(rows);
-      })
-      .catch(() => {
-        if (seq !== detailSeqRef.current) return;
-        setDetail(null);
-        setDetailError(true);
-      });
-  };
-
-  useEffect(() => {
-    resetExpanded();
-    if (effFilter === 'custom') void loadSess(days, sessPage);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effFilter, days, sessPage]);
+    if (effFilter === "trae") return traeUsage;
+    if (effFilter === "buddy") return buddyUsage;
+    if (effFilter === "qoder") return qoderUsage;
+    return mergeBuckets(traeUsage, buddyUsage, qoderUsage);
+  }, [effFilter, traeUsage, buddyUsage, qoderUsage]);
 
   // 汇总（跨天聚合）+ 图表数据（与原页面统计逻辑一致，纯搬移）
   const summary = useMemo(() => {
     const models = new Map<
       string,
-      { requests: number; ok: number; errors: number; credits: number; originalCredits: number }
+      {
+        requests: number;
+        ok: number;
+        errors: number;
+        credits: number;
+        originalCredits: number;
+      }
     >();
     const modelLatency = new Map<string, UsageModelLatencyView>();
     const t = usage.reduce(
@@ -345,9 +248,13 @@ export default function UsageStatsPanel() {
         acc.ttfbSamples += d.ttfb_samples ?? 0;
         acc.weightedTtfb += (d.avg_ttfb_ms ?? 0) * (d.ttfb_samples ?? 0);
         for (const m of d.models) {
-          const e =
-            models.get(m.name) ??
-            { requests: 0, ok: 0, errors: 0, credits: 0, originalCredits: 0 };
+          const e = models.get(m.name) ?? {
+            requests: 0,
+            ok: 0,
+            errors: 0,
+            credits: 0,
+            originalCredits: 0,
+          };
           e.requests += m.requests;
           e.ok += m.ok;
           e.errors += m.errors;
@@ -394,50 +301,58 @@ export default function UsageStatsPanel() {
       latencyModels,
       // 是否展示积分列：仅 Qoder 池测量到积分时出现（其余池不估算，保持表格干净）
       hasBilling: topModels.some((m) => m.credits > 0 || m.originalCredits > 0),
-      successRate: t.requests > 0 ? ((t.ok / t.requests) * 100).toFixed(1) : '—',
-      avgDuration: t.requests > 0 ? Math.round(t.weightedDuration / t.requests) : 0,
-      avgTtfb: t.ttfbSamples > 0 ? Math.round(t.weightedTtfb / t.ttfbSamples) : undefined,
+      successRate:
+        t.requests > 0 ? ((t.ok / t.requests) * 100).toFixed(1) : "—",
+      avgDuration:
+        t.requests > 0 ? Math.round(t.weightedDuration / t.requests) : 0,
+      avgTtfb:
+        t.ttfbSamples > 0
+          ? Math.round(t.weightedTtfb / t.ttfbSamples)
+          : undefined,
       p95Ttfb: maxOptList(usage.map((d) => d.p95_ttfb_ms)),
       p95Duration: maxOptList(usage.map((d) => d.p95_duration_ms)),
     };
   }, [usage]);
 
   const chartData = useMemo(
-    () => usage.map((d) => ({ date: d.date.slice(5), 成功: d.ok, 失败: d.errors })),
+    () =>
+      usage.map((d) => ({ date: d.date.slice(5), 成功: d.ok, 失败: d.errors })),
     [usage],
   );
 
-  // 可见池筛选按钮（custom 恒可见；隐藏应用的池筛选项隐藏）与聚合提示文案
+  // 可见池筛选按钮（隐藏应用的池筛选项隐藏）与聚合提示文案
   const visibleFilters = (Object.keys(FILTER_LABELS) as PoolFilter[]).filter(
-    (f) => f === 'all' || f === 'custom' || isPoolVisible(settings, f),
+    (f) => f === "all" || isPoolVisible(settings, f),
   );
-  const poolHintLabels = (['trae', 'buddy', 'buddy-ai', 'qoder'] as const)
+  const poolHintLabels = (["trae", "buddy", "qoder"] as const)
     .filter((f) => isPoolVisible(settings, f))
     .map((f) => FILTER_LABELS[f]);
   const filterHint =
-    effFilter === 'all'
-      ? `${[...poolHintLabels, '自定义'].join(' + ')} 聚合`
-      : effFilter === 'custom'
-        ? '仅自定义模型桶'
-        : `仅 ${FILTER_LABELS[effFilter]} 桶`;
+    effFilter === "all"
+      ? `${poolHintLabels.join(" + ")} 聚合`
+      : `仅 ${FILTER_LABELS[effFilter]} 桶`;
 
   return (
     <div className="card p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <BarChart3 size={16} className="text-brand-500" />
-          <h3 className="text-sm font-semibold text-slate-800 dark:text-zinc-100">用量统计</h3>
-          <span className="hidden text-xs text-slate-400 sm:inline">按日落盘 · 独立于服务运行状态</span>
+          <h3 className="text-sm font-semibold text-slate-800 dark:text-zinc-100">
+            用量统计
+          </h3>
+          <span className="hidden text-xs text-slate-400 sm:inline">
+            按日落盘 · 独立于服务运行状态
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {([7, 14, 30] as const).map((d) => (
             <button
               key={d}
               className={
-                'rounded-md px-2 py-1 text-xs transition ' +
+                "rounded-md px-2 py-1 text-xs transition " +
                 (days === d
-                  ? 'bg-brand-500/10 font-medium text-brand-600 dark:text-brand-400'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-zinc-400 dark:hover:bg-zinc-800')
+                  ? "bg-brand-500/10 font-medium text-brand-600 dark:text-brand-400"
+                  : "text-slate-500 hover:bg-slate-100 dark:text-zinc-400 dark:hover:bg-zinc-800")
               }
               onClick={() => setDays(d)}
             >
@@ -449,10 +364,10 @@ export default function UsageStatsPanel() {
             <button
               key={f}
               className={
-                'rounded-md px-2 py-1 text-xs transition ' +
+                "rounded-md px-2 py-1 text-xs transition " +
                 (effFilter === f
-                  ? 'bg-brand-500/10 font-medium text-brand-600 dark:text-brand-400'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-zinc-400 dark:hover:bg-zinc-800')
+                  ? "bg-brand-500/10 font-medium text-brand-600 dark:text-brand-400"
+                  : "text-slate-500 hover:bg-slate-100 dark:text-zinc-400 dark:hover:bg-zinc-800")
               }
               onClick={() => setFilter(f)}
             >
@@ -464,7 +379,7 @@ export default function UsageStatsPanel() {
             onClick={() => void load(days)}
             disabled={loading}
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
             刷新
           </button>
         </div>
@@ -480,7 +395,7 @@ export default function UsageStatsPanel() {
         />
         <StatCard
           label="成功率"
-          value={summary.successRate === '—' ? '—' : `${summary.successRate}%`}
+          value={summary.successRate === "—" ? "—" : `${summary.successRate}%`}
           tone="green"
           hint={`失败 ${summary.errors} 次`}
         />
@@ -493,23 +408,29 @@ export default function UsageStatsPanel() {
             // Trae 池 2026-10-28 起上游 token_usage 事件显式下发 cached_tokens=0（账单侧
             // 正常计费，issue #169）；有缓存落库（cached_tokens>0 的历史数据或缓存正常的
             // 池）时展示转发口径缓存值辅助识别
-            (summary.cached > 0 ? ` / 缓存读取 ${fmtTokens(summary.cached)}` : '')
+            (summary.cached > 0
+              ? ` / 缓存读取 ${fmtTokens(summary.cached)}`
+              : "")
           }
         />
         <StatCard
           label="平均耗时"
-          value={summary.requests > 0 ? `${summary.avgDuration}ms` : '—'}
+          value={summary.requests > 0 ? `${summary.avgDuration}ms` : "—"}
           tone="blue"
-          hint={summary.p95Duration != null ? `按请求加权 · P95 ${summary.p95Duration}ms` : '按请求加权'}
+          hint={
+            summary.p95Duration != null
+              ? `按请求加权 · P95 ${summary.p95Duration}ms`
+              : "按请求加权"
+          }
         />
         <StatCard
           label="首字延迟 TTFT"
-          value={summary.avgTtfb != null ? `${summary.avgTtfb}ms` : '—'}
+          value={summary.avgTtfb != null ? `${summary.avgTtfb}ms` : "—"}
           tone="violet"
           hint={
             summary.avgTtfb != null
-              ? `P95 ${summary.p95Ttfb ?? '—'}ms · ${summary.ttfbSamples} 样本（流式成功）`
-              : '暂无流式样本'
+              ? `P95 ${summary.p95Ttfb ?? "—"}ms · ${summary.ttfbSamples} 样本（流式成功）`
+              : "暂无流式样本"
           }
         />
       </div>
@@ -517,20 +438,41 @@ export default function UsageStatsPanel() {
       {summary.requests > 0 ? (
         <div className="h-52 text-slate-500 dark:text-zinc-400">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.15} vertical={false} />
-              <XAxis dataKey="date" tick={{ fill: 'currentColor', fontSize: 11 }} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fill: 'currentColor', fontSize: 11 }} tickLine={false} />
+            <BarChart
+              data={chartData}
+              margin={{ top: 4, right: 8, bottom: 0, left: -16 }}
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="currentColor"
+                opacity={0.15}
+                vertical={false}
+              />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "currentColor", fontSize: 11 }}
+                tickLine={false}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fill: "currentColor", fontSize: 11 }}
+                tickLine={false}
+              />
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: '1px solid rgba(120,120,120,0.25)',
+                  border: "1px solid rgba(120,120,120,0.25)",
                   fontSize: 12,
                 }}
               />
               <Legend wrapperStyle={{ fontSize: 12 }} />
               <Bar dataKey="成功" stackId="s" fill="#10b981" />
-              <Bar dataKey="失败" stackId="s" fill="#f43f5e" radius={[3, 3, 0, 0]} />
+              <Bar
+                dataKey="失败"
+                stackId="s"
+                fill="#f43f5e"
+                radius={[3, 3, 0, 0]}
+              />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -566,7 +508,10 @@ export default function UsageStatsPanel() {
               </thead>
               <tbody>
                 {summary.topModels.map((m) => {
-                  const pct = summary.requests > 0 ? (m.requests / summary.requests) * 100 : 0;
+                  const pct =
+                    summary.requests > 0
+                      ? (m.requests / summary.requests) * 100
+                      : 0;
                   return (
                     <tr
                       key={m.name}
@@ -575,9 +520,15 @@ export default function UsageStatsPanel() {
                       <td className="py-2 pr-4 font-mono text-xs font-medium text-slate-700 dark:text-zinc-200">
                         {m.name}
                       </td>
-                      <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">{m.requests}</td>
-                      <td className="py-2 pr-4 tabular-nums text-emerald-600 dark:text-emerald-400">{m.ok}</td>
-                      <td className="py-2 pr-4 tabular-nums text-rose-600 dark:text-rose-400">{m.errors}</td>
+                      <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">
+                        {m.requests}
+                      </td>
+                      <td className="py-2 pr-4 tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {m.ok}
+                      </td>
+                      <td className="py-2 pr-4 tabular-nums text-rose-600 dark:text-rose-400">
+                        {m.errors}
+                      </td>
                       {summary.hasBilling && (
                         <td className="py-2 pr-4 tabular-nums text-amber-600 dark:text-amber-400">
                           {fmtCredits(m.credits)}
@@ -595,7 +546,7 @@ export default function UsageStatsPanel() {
                         <div className="flex items-center gap-2">
                           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-zinc-800">
                             <div
-                              className={cn('h-full rounded-full bg-brand-500')}
+                              className={cn("h-full rounded-full bg-brand-500")}
                               style={{ width: `${Math.min(100, pct)}%` }}
                             />
                           </div>
@@ -639,172 +590,30 @@ export default function UsageStatsPanel() {
                     <td className="py-2 pr-4 font-mono text-xs font-medium text-slate-700 dark:text-zinc-200">
                       {m.model}
                     </td>
-                    <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">{m.samples}</td>
                     <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">
-                      {m.p50_duration_ms != null ? `${m.p50_duration_ms}ms` : '—'}
+                      {m.samples}
                     </td>
                     <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">
-                      {m.p95_duration_ms != null ? `${m.p95_duration_ms}ms` : '—'}
+                      {m.p50_duration_ms != null
+                        ? `${m.p50_duration_ms}ms`
+                        : "—"}
+                    </td>
+                    <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">
+                      {m.p95_duration_ms != null
+                        ? `${m.p95_duration_ms}ms`
+                        : "—"}
                     </td>
                     <td className="py-2 pr-4 tabular-nums text-violet-600 dark:text-violet-400">
-                      {m.avg_ttfb_ms != null ? `${m.avg_ttfb_ms}ms` : '—'}
+                      {m.avg_ttfb_ms != null ? `${m.avg_ttfb_ms}ms` : "—"}
                     </td>
                     <td className="py-2 tabular-nums text-violet-600 dark:text-violet-400">
-                      {m.p95_ttfb_ms != null ? `${m.p95_ttfb_ms}ms` : '—'}
+                      {m.p95_ttfb_ms != null ? `${m.p95_ttfb_ms}ms` : "—"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {/* Custom 池会话明细（issue #149 P2）：请求级流水按会话两遍归并；无积分语义 */}
-      {effFilter === 'custom' && (
-        <div className="mt-4">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-              会话明细（近 {days} 天 · 点击行展开看各轮请求阶段）
-            </p>
-            {sessData && sessData.total > 0 && (
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <button
-                  className="rounded px-1.5 py-0.5 hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-zinc-800"
-                  disabled={sessData.page <= 1 || sessLoading}
-                  onClick={() => setSessPage(sessData.page - 1)}
-                >
-                  上一页
-                </button>
-                <span className="tabular-nums">
-                  {sessData.page}/{Math.max(1, Math.ceil(sessData.total / sessData.page_size))}
-                </span>
-                <button
-                  className="rounded px-1.5 py-0.5 hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-zinc-800"
-                  disabled={
-                    sessData.page >= Math.ceil(sessData.total / sessData.page_size) || sessLoading
-                  }
-                  onClick={() => setSessPage(sessData.page + 1)}
-                >
-                  下一页
-                </button>
-              </div>
-            )}
-          </div>
-          {!sessData || sessData.rows.length === 0 ? (
-            <p className="py-4 text-center text-xs text-slate-400">
-              {sessLoading
-                ? '加载中…'
-                : sessError
-                  ? `会话流水加载失败：${sessError}`
-                  : '暂无会话流水 — 自定义上游发起一轮对话后这里会展示按会话聚合的请求明细'}
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-left text-xs text-slate-500 dark:border-zinc-700 dark:text-zinc-400">
-                    <th className="pb-2 pr-4 font-medium">时间</th>
-                    <th className="pb-2 pr-4 font-medium">Key</th>
-                    <th className="pb-2 pr-4 font-medium">会话说明</th>
-                    <th className="pb-2 pr-4 font-medium">模型</th>
-                    <th className="pb-2 pr-4 font-medium">请求</th>
-                    <th className="pb-2 font-medium">Token</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sessData.rows.map((r) => {
-                    const key = `${r.date}|${r.user_id}|${r.session_id}|${r.preview}`;
-                    const open = expandedKey === key;
-                    return (
-                      <Fragment key={key}>
-                        <tr
-                          className={cn(
-                            'cursor-pointer border-b border-slate-100 dark:border-zinc-800',
-                            open && 'bg-slate-50 dark:bg-zinc-800/40',
-                          )}
-                          onClick={() => toggleSessDetail(r)}
-                        >
-                          <td className="py-2 pr-4 tabular-nums text-slate-600 dark:text-zinc-300">
-                            <span className="inline-flex items-center gap-1">
-                              {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                              {fmtClock(r.ts)}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-4 font-mono text-xs text-slate-700 dark:text-zinc-200">
-                            {r.account_name || r.user_id}
-                          </td>
-                          <td className="py-2 pr-4 text-slate-600 dark:text-zinc-300">
-                            <span className="block max-w-[16rem] truncate" title={r.preview}>
-                              {r.preview || '（空）'}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-4 font-mono text-xs text-slate-700 dark:text-zinc-200">
-                            {r.model}
-                          </td>
-                          <td className="py-2 pr-4 text-xs text-slate-500 dark:text-zinc-400">
-                            {r.mode || '1 次请求'}
-                          </td>
-                          <td className="py-2 tabular-nums text-xs text-slate-500 dark:text-zinc-400">
-                            {fmtTokens(r.input_tokens)} / {fmtTokens(r.output_tokens)}
-                          </td>
-                        </tr>
-                        {open && (
-                          <tr className="border-b border-slate-100 bg-slate-50/60 dark:border-zinc-800 dark:bg-zinc-800/20">
-                            <td colSpan={6} className="px-2 py-2">
-                              {detailError ? (
-                                <p className="py-1 text-center text-xs text-rose-600 dark:text-rose-400">
-                                  明细加载失败，请点击该行重试
-                                </p>
-                              ) : detail === null ? (
-                                <p className="py-1 text-center text-xs text-slate-400">加载明细中…</p>
-                              ) : detail.length === 0 ? (
-                                <p className="py-1 text-center text-xs text-slate-400">无请求级明细</p>
-                              ) : (
-                                <div className="space-y-1">
-                                  {detail.map((d, i) => (
-                                    <div key={i} className="flex items-center gap-2 text-xs">
-                                      <span className="w-16 shrink-0 tabular-nums text-slate-400">
-                                        {fmtClock(d.ts)}
-                                      </span>
-                                      <span
-                                        className={cn(
-                                          'shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium',
-                                          d.mode.includes('失败')
-                                            ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                                            : d.mode === '工具轮'
-                                              ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400'
-                                              : 'bg-brand-500/10 text-brand-600 dark:text-brand-400',
-                                        )}
-                                      >
-                                        {d.mode || '未知阶段'}
-                                      </span>
-                                      <span className="shrink-0 font-mono text-slate-600 dark:text-zinc-300">
-                                        {d.model}
-                                      </span>
-                                      <span
-                                        className="truncate text-slate-500 dark:text-zinc-400"
-                                        title={d.preview}
-                                      >
-                                        {d.preview || '（空）'}
-                                      </span>
-                                      <span className="ml-auto shrink-0 tabular-nums text-slate-400">
-                                        {fmtTokens(d.input_tokens)} / {fmtTokens(d.output_tokens)}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
       )}
     </div>

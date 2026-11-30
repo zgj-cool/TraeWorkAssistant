@@ -5,9 +5,6 @@ pub mod config_cache;
 pub mod context_window;
 pub mod credit;
 pub mod cross_pool;
-pub mod custom_lb;
-pub mod custom_models;
-pub mod custom_route;
 pub mod dispatch;
 pub mod efforts;
 pub mod gateway_settings;
@@ -84,23 +81,11 @@ pub struct ApiSharedState {
     pub wb_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64,
     /// Qoder 池粘性 TTL 秒（per-pool，默认 300）
     pub qoder_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64,
-    /// buddy-ai（国际版）池粘性 TTL 秒（per-pool，默认 300；§4.2 粘性按池独立）
-    pub buddy_ai_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64,
-    /// buddy-ai 竞速对冲阈值毫秒（per-pool 独立配置，0 = 关闭；WbView::route_hedge_ms
-    /// 按 CN/Intl 档取值）
-    pub buddy_ai_hedge_threshold_ms: std::sync::atomic::AtomicU64,
-    /// buddy-ai 显式会话粘性开关（§4.2：qoder_sticky_enabled 同款独立开关，
-    /// 默认关——国际档显式开启制；wb 档粘性恒开不受此字段影响）
-    pub buddy_ai_sticky_enabled: std::sync::atomic::AtomicBool,
     /// WB 池伪流式开关（issue #213，默认关）：客户端 stream:true 时内部走聚合管线，
     /// 成功后合成 SSE 下发——断流场景全部可无损换号重试
     pub wb_pseudo_stream: std::sync::atomic::AtomicBool,
-    /// buddy-ai 档伪流式开关（独立配置，与 CN 档分开灰度）
-    pub buddy_ai_pseudo_stream: std::sync::atomic::AtomicBool,
     /// WB 换号重试预算（issue #213 阶段2，0 = 旧行为：重试机会 = 池内账号数）
     pub wb_retry_budget: std::sync::atomic::AtomicU32,
-    /// buddy-ai 档换号重试预算（同构独立配置）
-    pub buddy_ai_retry_budget: std::sync::atomic::AtomicU32,
     /// 伪流式等待期 keep-alive 间隔秒（issue #213，0 = 关闭）：聚合期间周期性
     /// 向客户端下发 SSE 注释帧防中间层空闲超时断连
     pub pseudo_keepalive_secs: std::sync::atomic::AtomicU64,
@@ -110,24 +95,17 @@ pub struct ApiSharedState {
     pub qoder_flash_free_rate: std::sync::atomic::AtomicBool,
     /// 会话粘性双模式存储（T2.4/F-31，仅 WB 上游消费）
     pub wb_sticky: wb_sticky::StickyStore,
-    /// buddy-ai 显式会话粘性存储（§4.2：`g:` 前缀命名空间，与 wb/qoder/trae 互不串绑）
-    pub buddy_ai_sticky: wb_sticky::StickyStore,
     /// 会话池粘性（统一网关 §4.4，内存态不落盘、重启即清）：
     /// session_key → (上次成功服务的资源池, 过期时间 Unix 秒)，TTL 60s 软粘
     pub pool_sticky: Mutex<std::collections::HashMap<String, (dispatch::TargetPool, i64)>>,
     /// 模型级冷却（F-34）：model → (until 秒, 连续失败次数)；10→20→40s 渐进退避，
     /// 优先级高于 Key 级冷却
     pub model_cooldowns: Mutex<std::collections::HashMap<String, (i64, u32)>>,
-    /// buddy-ai（国际版）模型级冷却独立实例（§4.2：Intl 池冷却表独立——同名模型
-    /// 跨区不混轮，CN 侧模型故障不得冷却 Intl 池同型号，反之亦然）
-    pub buddy_ai_model_cooldowns: Mutex<std::collections::HashMap<String, (i64, u32)>>,
     /// 账号×模型维度冷却（issue #206）：(uid, model) → 冷却截止 Unix 秒。
     /// 上游 429（SoftRate）实为模型维度限流——只记该账号对该模型的冷却，
     /// 不再钉账号级 until，避免一个模型被限 → 全池进冷却 → 其他模型 503。
     /// 严禁把 SoftRate 写入整池 model_cooldowns（会回归 issue #159）
     pub wb_account_model_cooldowns: Mutex<std::collections::HashMap<(String, String), i64>>,
-    /// buddy-ai 档账号×模型冷却独立实例（§4.2 同名模型跨区不混轮）
-    pub buddy_ai_account_model_cooldowns: Mutex<std::collections::HashMap<(String, String), i64>>,
     pub default_model: String,
     /// 数据目录（读取/持久化 api_models.json 的 function 自学习覆盖）
     pub data_dir: std::path::PathBuf,
@@ -149,11 +127,6 @@ pub struct ApiSharedState {
     pub wb_probe_ts_ms: std::sync::atomic::AtomicI64,
     /// WB 上游健康探针结果：-1 未探测 / 0 不可达 / 1 在线
     pub wb_probe_ok: std::sync::atomic::AtomicI64,
-    /// buddy-ai（国际版）上游健康探针（G8 审查修复）：与 wb_probe 同频控口径，
-    /// 探测 BILLING_BASE_GLOBAL（workbuddy.ai）；-1 未探测 / 0 不可达 / 1 在线
-    pub buddy_ai_probe_ts_ms: std::sync::atomic::AtomicI64,
-    /// buddy-ai（国际版）上游健康探针结果：-1 未探测 / 0 不可达 / 1 在线
-    pub buddy_ai_probe_ok: std::sync::atomic::AtomicI64,
     /// 跨池回退日志节流（审查中等项 + 二审细化）：key = "model|reason"，
     /// value = 上次落盘 Unix 毫秒；60s 窗口内同 model 同因回退只落盘一次，
     /// 防逐请求刷盘放大；不同 model/reason 互不抑制
@@ -196,13 +169,6 @@ pub struct ApiSharedState {
     /// 工具别名正向改写、响应侧逆映射回改；与 Trae 池 wb_sanitize 独立（池级
     /// 风控画像不同，分开治理），UI「指纹清洗」tab 池级开关热切换
     pub qoder_sanitize: std::sync::atomic::AtomicBool,
-    // ── Buddy 国际版（buddy-ai）独立池（§3.4 隔离清单）─────────────────────
-    /// buddy-ai 上游账号池：与 wb 池并列的独立池实例（§3.1 硬约束 1：禁止混居；
-    /// 阶段 1 仅注册 + healthz selectable，dispatch 接线在阶段 2）
-    pub buddy_ai_pool: ApiPool,
-    /// buddy-ai 上游开关（api_pool.json.buddy_ai_enabled；默认关——dispatch
-    /// 「buddy-ai」档显式开启制，由用户在 API 服务页显式开启国际档）
-    pub buddy_ai_enabled: std::sync::atomic::AtomicBool,
     /// Trae 池会话粘性存储（per-pool 会话粘性批次新增）：与 wb/qoder sticky 共用
     /// sticky_bindings 表，键命名空间 "t:" 隔离；会话→账号绑定供 Trae 取号粘住
     ///（显式 conversationId / 消息指纹双模式，TTL 经 trae_sticky_ttl_secs 配置）
@@ -212,18 +178,9 @@ pub struct ApiSharedState {
     /// 物理同源，改配置未重启时不再出现「配置值 vs 实际监听值」分离导致的
     /// fail-open 误判（配置改非环回但服务仍绑环回时按实际值豁免，反之按实际值走鉴权）
     pub listen_host: std::sync::Mutex<String>,
-    /// custom 上游组会话粘上游（P2）：session_key → (cm.id, 过期 Instant)，
-    /// TTL 60s，内存态不落盘（与池粘性同口径；custom_lb 模块消费）
-    pub custom_upstream_sticky:
-        Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
-    /// custom 上游组加权轮询计数（P2）：canonical 模型名 → 组内共享计数器——
-    /// 按模型分组各计各的，避免单全局计数器跨组交替破坏组内分布
-    pub custom_lb_counters:
-        Mutex<std::collections::HashMap<String, std::sync::atomic::AtomicUsize>>,
 }
 
-/// 测试专用：全字段默认构造（custom_route 端到端轮换测试等无 fixture 的
-/// 测试模块复用；开关取生产默认值，池为空池）
+/// 测试专用：全字段默认构造（无 fixture 的测试模块复用；开关取生产默认值，池为空池）
 #[cfg(test)]
 pub(crate) fn test_shared_state(data_dir: std::path::PathBuf) -> ApiSharedState {
     ApiSharedState {
@@ -240,22 +197,14 @@ pub(crate) fn test_shared_state(data_dir: std::path::PathBuf) -> ApiSharedState 
         trae_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(0),
         wb_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(0),
         qoder_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(0),
-        buddy_ai_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(0),
-        buddy_ai_hedge_threshold_ms: std::sync::atomic::AtomicU64::new(0),
-        buddy_ai_sticky_enabled: std::sync::atomic::AtomicBool::new(false),
         wb_pseudo_stream: std::sync::atomic::AtomicBool::new(false),
-        buddy_ai_pseudo_stream: std::sync::atomic::AtomicBool::new(false),
         wb_retry_budget: std::sync::atomic::AtomicU32::new(0),
-        buddy_ai_retry_budget: std::sync::atomic::AtomicU32::new(0),
         pseudo_keepalive_secs: std::sync::atomic::AtomicU64::new(5),
         qoder_flash_free_rate: std::sync::atomic::AtomicBool::new(true),
         wb_sticky: wb_sticky::StickyStore::default(),
-        buddy_ai_sticky: wb_sticky::StickyStore::default(),
         pool_sticky: Mutex::new(std::collections::HashMap::new()),
         model_cooldowns: Mutex::new(std::collections::HashMap::new()),
-        buddy_ai_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
         wb_account_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
-        buddy_ai_account_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
         default_model: String::new(),
         logger: ApiLogger::new(data_dir.join("logs")),
         data_dir,
@@ -268,8 +217,6 @@ pub(crate) fn test_shared_state(data_dir: std::path::PathBuf) -> ApiSharedState 
         usage_dirty: Mutex::new(Vec::new()),
         wb_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
         wb_probe_ok: std::sync::atomic::AtomicI64::new(-1),
-        buddy_ai_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
-        buddy_ai_probe_ok: std::sync::atomic::AtomicI64::new(-1),
         fallback_log_last_ms: Mutex::new(std::collections::HashMap::new()),
         trae_jwt_refresh: None,
         trae_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -281,11 +228,7 @@ pub(crate) fn test_shared_state(data_dir: std::path::PathBuf) -> ApiSharedState 
         qoder_sticky: wb_sticky::StickyStore::default(),
         qoder_sanitize: std::sync::atomic::AtomicBool::new(true),
         trae_sticky: wb_sticky::StickyStore::default(),
-        buddy_ai_pool: pool::ApiPool::new(),
-        buddy_ai_enabled: std::sync::atomic::AtomicBool::new(false),
         listen_host: Mutex::new("127.0.0.1".to_string()),
-        custom_upstream_sticky: Mutex::new(std::collections::HashMap::new()),
-        custom_lb_counters: Mutex::new(std::collections::HashMap::new()),
     }
 }
 
@@ -297,23 +240,15 @@ impl ApiSharedState {
     }
 
     /// 伪流式开关判定（issue #213）：routes.rs 分流点用（无 WbView 上下文）
-    pub fn pseudo_stream_on(&self, buddy_ai: bool) -> bool {
-        let flag = if buddy_ai {
-            &self.buddy_ai_pseudo_stream
-        } else {
-            &self.wb_pseudo_stream
-        };
-        flag.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn pseudo_stream_on(&self) -> bool {
+        self.wb_pseudo_stream
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 换号重试预算（issue #213 阶段2）：0 = 旧行为
-    pub fn retry_budget(&self, buddy_ai: bool) -> u32 {
-        let v = if buddy_ai {
-            &self.buddy_ai_retry_budget
-        } else {
-            &self.wb_retry_budget
-        };
-        v.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn retry_budget(&self) -> u32 {
+        self.wb_retry_budget
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 记录一次请求用量并原子落盘；写盘失败静默忽略，不影响主流程。
@@ -453,63 +388,6 @@ impl ApiSharedState {
             .push((bucket, day));
     }
 
-    /// 记录一次自定义模型请求用量（独立 custom_days 桶，与 Trae/WB 侧分账）；
-    /// uid 固定 "custom"，落盘策略与 record_usage 相同。
-    /// `session`：请求级会话上下文（issue #149 P2）——同步直写 custom_sessions 流水
-    /// （request_id 内部生成 uuid，纯 INSERT；写失败静默，不影响记账主路径）
-    #[allow(clippy::too_many_arguments)]
-    pub fn record_usage_custom(
-        &self,
-        model: &str,
-        key_id: &str,
-        ok: bool,
-        is_stream: bool,
-        duration_ms: u64,
-        prompt_tokens: u64,
-        completion_tokens: u64,
-        session: &usage::CustomSessionCtx,
-    ) {
-        // day 先取定（同 record_usage_qoder）：用量行、流水行与标脏行共用同一日期键，
-        // 杜绝跨零点时三者分裂到不同日期
-        let day = usage::today_key();
-        let mut guard = self.usage.lock().unwrap_or_else(|e| e.into_inner());
-        guard.record_in(
-            usage::UsageBucket::Custom,
-            model,
-            "custom",
-            key_id,
-            ok,
-            is_stream,
-            duration_ms,
-            prompt_tokens,
-            completion_tokens,
-        );
-        // 批次 C 削峰：同 record_usage_ttfb，仅标脏不落盘
-        drop(guard);
-        // issue #149 P2：请求级流水同步落库（静默，不影响记账主路径）
-        let _ = crate::store::docs::custom_session_insert(
-            &crate::store::db(&self.data_dir),
-            &uuid::Uuid::new_v4().to_string(),
-            &session.session_id,
-            &session.uid,
-            &day,
-            chrono::Local::now().timestamp(),
-            model,
-            session.stage,
-            &session.key_name,
-            prompt_tokens as i64,
-            completion_tokens as i64,
-            duration_ms as i64,
-            is_stream,
-            ok,
-            &session.preview,
-        );
-        self.usage_dirty
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((usage::UsageBucket::Custom, day));
-    }
-
     /// 记录一次上游缓存读 tokens 测量（M4 审查修复：DayStats 新增 cached_tokens
     /// 维度的旁路入口——record_usage 系列签名被 15+ 调用点依赖，不扩参；
     /// 上游未下发 usage 的调用方不调用本方法，0 值不入账不标脏）
@@ -529,7 +407,7 @@ impl ApiSharedState {
             .push((bucket, day));
     }
 
-    /// 记录一次 Qoder 上游请求用量（独立 qoder_days 桶，与 Trae/WB/Custom 侧分账）；
+    /// 记录一次 Qoder 上游请求用量（独立 qoder_days 桶，与 Trae/WB 侧分账）；
     /// uid 用 Qoder 账号 uid，落盘策略与 record_usage 相同。
     /// `credits`/`original_credits`：上游 usage 中的积分测量（issue #82 T2），
     /// 上游未下发 usage 时传 (None, None) 不入账（不得伪造）
@@ -571,7 +449,7 @@ impl ApiSharedState {
             completion_tokens,
             ttfb_ms,
         );
-        // 批次 C 削峰：同 record_usage_custom，仅标脏不落盘
+        // 批次 C 削峰：同 record_usage，仅标脏不落盘
         drop(guard);
         let _ = crate::store::docs::qoder_session_insert(
             &crate::store::db(&self.data_dir),
@@ -1140,9 +1018,7 @@ mod inflight_tests {
             wb_sticky: wb_sticky::StickyStore::default(),
             pool_sticky: Mutex::new(std::collections::HashMap::new()),
             model_cooldowns: Mutex::new(std::collections::HashMap::new()),
-            buddy_ai_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
             wb_account_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
-            buddy_ai_account_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
             default_model: String::new(),
             data_dir: dir.clone(),
             total_requests: AtomicU64::new(0),
@@ -1155,8 +1031,6 @@ mod inflight_tests {
             usage_dirty: Mutex::new(Vec::new()),
             wb_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
             wb_probe_ok: std::sync::atomic::AtomicI64::new(-1),
-            buddy_ai_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
-            buddy_ai_probe_ok: std::sync::atomic::AtomicI64::new(-1),
             fallback_log_last_ms: Mutex::new(std::collections::HashMap::new()),
             trae_jwt_refresh: None,
             trae_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -1168,20 +1042,10 @@ mod inflight_tests {
             qoder_sticky: wb_sticky::StickyStore::default(),
             qoder_sanitize: std::sync::atomic::AtomicBool::new(true),
             trae_sticky: wb_sticky::StickyStore::default(),
-            buddy_ai_sticky: wb_sticky::StickyStore::default(),
-            buddy_ai_hedge_threshold_ms: std::sync::atomic::AtomicU64::new(0),
-            buddy_ai_pool: pool::ApiPool::new(),
-            buddy_ai_enabled: std::sync::atomic::AtomicBool::new(false),
-            buddy_ai_sticky_enabled: std::sync::atomic::AtomicBool::new(false),
-            buddy_ai_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(300),
             wb_pseudo_stream: std::sync::atomic::AtomicBool::new(false),
-            buddy_ai_pseudo_stream: std::sync::atomic::AtomicBool::new(false),
             wb_retry_budget: std::sync::atomic::AtomicU32::new(0),
-            buddy_ai_retry_budget: std::sync::atomic::AtomicU32::new(0),
             pseudo_keepalive_secs: std::sync::atomic::AtomicU64::new(5),
             listen_host: std::sync::Mutex::new("127.0.0.1".to_string()),
-            custom_upstream_sticky: Mutex::new(std::collections::HashMap::new()),
-            custom_lb_counters: Mutex::new(std::collections::HashMap::new()),
         };
         {
             let _g = state.inflight_guard();

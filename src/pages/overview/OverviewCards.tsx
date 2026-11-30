@@ -1,18 +1,27 @@
-import { useState } from 'react';
-import { AlertTriangle, ChevronRight, Clock3, Coins, TrendingDown } from 'lucide-react';
-import { Badge, SegmentedTabs } from '../../components/ui';
-import { cn } from '../../lib/cn';
-import { fmtCredits, fmtTokens } from '../../lib/format';
-import type { AppKey, ViewKey } from '../../types';
-import type { BoardNavIntent } from '../../store';
-import { APP_LOGOS } from '../../lib/appLogos';
-import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../lib/creditsExpiry';
+import { useState } from "react";
+import {
+  AlertTriangle,
+  ChevronRight,
+  Clock3,
+  Coins,
+  TrendingDown,
+} from "lucide-react";
+import { Badge, SegmentedTabs } from "../../components/ui";
+import { cn } from "../../lib/cn";
+import { fmtCredits, fmtTokens } from "../../lib/format";
+import type { AppKey, ViewKey } from "../../types";
+import type { BoardNavIntent } from "../../store";
+import { APP_LOGOS } from "../../lib/appLogos";
+import {
+  DEFAULT_CREDITS_EXPIRY_DAYS,
+  normalizeCreditsExpiryDays,
+} from "../../lib/creditsExpiry";
 import type {
   CreditUsageRow,
   PlatformKey,
   PlatformSummary,
   TokenPoolSummary,
-} from './overviewModel';
+} from "./overviewModel";
 
 export const PLATFORMS: Record<
   PlatformKey,
@@ -27,46 +36,46 @@ export const PLATFORMS: Record<
   }
 > = {
   trae: {
-    label: 'Trae',
+    label: "Trae",
     logo: APP_LOGOS.trae,
-    app: 'trae',
-    home: 'dashboard',
-    accounts: 'accounts',
-    credits: 'credits',
+    app: "trae",
+    home: "dashboard",
+    accounts: "accounts",
+    credits: "credits",
   },
   buddy: {
-    label: 'Buddy',
+    label: "Buddy",
     logo: APP_LOGOS.buddy,
-    app: 'buddy',
-    home: 'buddy-overview',
-    accounts: 'buddy-accounts',
-    credits: 'buddy-credits',
+    app: "buddy",
+    home: "buddy-overview",
+    accounts: "buddy-accounts",
+    credits: "buddy-credits",
   },
   qoder: {
-    label: 'Qoder',
+    label: "Qoder",
     logo: APP_LOGOS.qoder,
-    app: 'qoder',
-    home: 'qoder-overview',
-    accounts: 'qoder-accounts',
-    credits: 'qoder-credits',
+    app: "qoder",
+    home: "qoder-overview",
+    accounts: "qoder-accounts",
+    credits: "qoder-credits",
   },
 };
 
-const TONE: Record<PlatformKey, 'brand' | 'blue' | 'violet'> = {
-  trae: 'brand',
-  buddy: 'blue',
-  qoder: 'violet',
+const TONE: Record<PlatformKey, "brand" | "blue" | "violet"> = {
+  trae: "brand",
+  buddy: "blue",
+  qoder: "violet",
 };
 
-function valueOrDash(v: number | null, suffix = ''): string {
-  return v == null ? '—' : `${fmtCredits(v)}${suffix}`;
+function valueOrDash(v: number | null, suffix = ""): string {
+  return v == null ? "—" : `${fmtCredits(v)}${suffix}`;
 }
 
 /** 最近到期时间展示：当日到期（按日粒度比较）显示「今天到期」，否则 YYYY/MM/DD */
 function fmtNearestExpire(ts: number | null): string {
-  if (ts == null || ts <= 0) return '到期日未知';
+  if (ts == null || ts <= 0) return "到期日未知";
   const d = new Date(ts * 1000);
-  const ymd = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  const ymd = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
   const now = new Date();
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
@@ -76,27 +85,30 @@ function fmtNearestExpire(ts: number | null): string {
 }
 
 /** 指标格尺寸：hero = 主指标（卡片最高优先级）、md = 核心指标、sm = 辅助指标 */
-type MetricSize = 'hero' | 'md' | 'sm';
+type MetricSize = "hero" | "md" | "sm";
 
 /** 字号阶梯：标签统一 13 / 说明统一 12 / 数值 28·20·16，避免同屏出现 11·11.5·12·12.5 的碎片档位 */
-const METRIC_SIZE: Record<MetricSize, { label: string; value: string; hint: string; box: string }> = {
+const METRIC_SIZE: Record<
+  MetricSize,
+  { label: string; value: string; hint: string; box: string }
+> = {
   hero: {
-    label: 'text-[13px]',
-    value: 'text-[28px] leading-[1.1]',
-    hint: 'text-[12px]',
-    box: 'px-4 py-3 bg-slate-50/70 dark:bg-zinc-800/25',
+    label: "text-[13px]",
+    value: "text-[28px] leading-[1.1]",
+    hint: "text-[12px]",
+    box: "px-4 py-3 bg-slate-50/70 dark:bg-zinc-800/25",
   },
   md: {
-    label: 'text-[13px]',
-    value: 'text-[20px] leading-[1.15]',
-    hint: 'text-[12px]',
-    box: 'px-3.5 py-3',
+    label: "text-[13px]",
+    value: "text-[20px] leading-[1.15]",
+    hint: "text-[12px]",
+    box: "px-3.5 py-3",
   },
   sm: {
-    label: 'text-[13px]',
-    value: 'text-[20px] leading-[1.15]',
-    hint: 'text-[12px]',
-    box: 'px-2.5 py-2.5',
+    label: "text-[13px]",
+    value: "text-[20px] leading-[1.15]",
+    hint: "text-[12px]",
+    box: "px-2.5 py-2.5",
   },
 };
 
@@ -107,7 +119,7 @@ function MetricCell({
   hint,
   onClick,
   warn,
-  size = 'md',
+  size = "md",
 }: {
   label: string;
   value: string;
@@ -121,26 +133,36 @@ function MetricCell({
     <button
       onClick={onClick}
       className={cn(
-        'group min-w-0 text-left transition-colors hover:bg-slate-100/70 dark:hover:bg-zinc-800/45',
+        "group min-w-0 text-left transition-colors hover:bg-slate-100/70 dark:hover:bg-zinc-800/45",
         s.box,
       )}
       title={`查看${label}`}
     >
-      <span className={cn('block truncate font-medium text-slate-500 dark:text-zinc-400', s.label)}>
+      <span
+        className={cn(
+          "block truncate font-medium text-slate-500 dark:text-zinc-400",
+          s.label,
+        )}
+      >
         {label}
       </span>
       <span
         className={cn(
-          'mt-1 block truncate font-semibold tabular-nums tracking-[-0.02em]',
+          "mt-1 block truncate font-semibold tabular-nums tracking-[-0.02em]",
           s.value,
-          warn ? 'text-rose-500 dark:text-rose-400' : 'text-slate-900 dark:text-zinc-50',
+          warn
+            ? "text-rose-500 dark:text-rose-400"
+            : "text-slate-900 dark:text-zinc-50",
         )}
       >
         {value}
       </span>
       {hint && (
         <span
-          className={cn('mt-1 block truncate text-slate-500 dark:text-zinc-400', s.hint)}
+          className={cn(
+            "mt-1 block truncate text-slate-500 dark:text-zinc-400",
+            s.hint,
+          )}
           title={hint}
         >
           {hint}
@@ -179,7 +201,12 @@ function ListRow({
         )}
       </span>
       {right && (
-        <span className={cn('shrink-0 text-[14px] font-semibold tabular-nums', rightClass)}>
+        <span
+          className={cn(
+            "shrink-0 text-[14px] font-semibold tabular-nums",
+            rightClass,
+          )}
+        >
           {right}
         </span>
       )}
@@ -187,7 +214,10 @@ function ListRow({
   );
   if (!onClick) {
     return (
-      <div className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left" title={hint}>
+      <div
+        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+        title={hint}
+      >
         {content}
       </div>
     );
@@ -204,7 +234,7 @@ function ListRow({
 }
 
 /** 平台卡片明细区维度（Tab 切换） */
-type DetailTab = 'credits' | 'tokens' | 'expiry' | 'alerts';
+type DetailTab = "credits" | "tokens" | "expiry" | "alerts";
 
 export function PlatformCard({
   summary,
@@ -229,24 +259,31 @@ export function PlatformCard({
   const credits = creditRows ?? [];
   const creditsWithData = credits.filter((r) => r.credits != null);
   const creditsTotal = creditsWithData.length
-    ? Math.round(creditsWithData.reduce((n, r) => n + (r.credits ?? 0), 0) * 100) / 100
+    ? Math.round(
+        creditsWithData.reduce((n, r) => n + (r.credits ?? 0), 0) * 100,
+      ) / 100
     : null;
-  const tokens: TokenPoolSummary = poolTokens ?? { prompt: null, completion: null, total: null, rows: [] };
+  const tokens: TokenPoolSummary = poolTokens ?? {
+    prompt: null,
+    completion: null,
+    total: null,
+    rows: [],
+  };
   /** 账号级明细合计（用于标注与池合计之间的历史差额） */
   const rowsTotal = tokens.rows.reduce((n, r) => n + r.total_tokens, 0);
   const tokenHint =
     tokens.total == null
-      ? 'API 网关暂无数据'
+      ? "API 网关暂无数据"
       : `输入 ${fmtTokens(tokens.prompt ?? 0)} / 输出 ${fmtTokens(tokens.completion ?? 0)}` +
-        (tokens.rows.length > 0 ? ` · ${tokens.rows.length} 个账号` : '');
+        (tokens.rows.length > 0 ? ` · ${tokens.rows.length} 个账号` : "");
 
   /** 明细区维度：Tab 化后单栏展示，合计与 Tab 同行右对齐 */
-  const [tab, setTab] = useState<DetailTab>('credits');
+  const [tab, setTab] = useState<DetailTab>("credits");
   const tabs = [
-    { key: 'credits', label: '积分' },
-    { key: 'tokens', label: 'Token' },
-    { key: 'expiry', label: '到期' },
-    ...(summary.alerts.length > 0 ? [{ key: 'alerts', label: '待处理' }] : []),
+    { key: "credits", label: "积分" },
+    { key: "tokens", label: "Token" },
+    { key: "expiry", label: "到期" },
+    ...(summary.alerts.length > 0 ? [{ key: "alerts", label: "待处理" }] : []),
   ];
   const tabIcon = {
     credits: <TrendingDown size={14} className="text-amber-500" />,
@@ -255,32 +292,32 @@ export function PlatformCard({
     alerts: <AlertTriangle size={14} className="text-rose-500" />,
   }[tab];
   const tabTone: Record<DetailTab, string> = {
-    credits: 'text-amber-600 dark:text-amber-400',
-    tokens: 'text-violet-600 dark:text-violet-400',
-    expiry: 'text-amber-600 dark:text-amber-400',
-    alerts: 'text-rose-500 dark:text-rose-400',
+    credits: "text-amber-600 dark:text-amber-400",
+    tokens: "text-violet-600 dark:text-violet-400",
+    expiry: "text-amber-600 dark:text-amber-400",
+    alerts: "text-rose-500 dark:text-rose-400",
   };
   const detailMeta =
-    tab === 'credits'
+    tab === "credits"
       ? creditsWithData.length > 0
         ? `合计 ${fmtCredits(creditsTotal ?? 0)}`
-        : '暂无数据'
-      : tab === 'tokens'
+        : "暂无数据"
+      : tab === "tokens"
         ? tokens.total == null
-          ? '暂无数据'
+          ? "暂无数据"
           : `合计 ${fmtTokens(tokens.total)}`
-        : tab === 'expiry'
+        : tab === "expiry"
           ? summary.expiringDetails.length > 0
             ? `${summary.expiringDetails.length} 个账号`
-            : '无到期'
+            : "无到期"
           : `${summary.alerts.length} 项`;
   /** 合计仅显示总额，完整口径（账号数等）放 title 提示 */
   const detailTitle =
-    tab === 'credits'
+    tab === "credits"
       ? `今日积分明细：${creditsWithData.length}/${credits.length} 账号，合计 ${fmtCredits(creditsTotal ?? 0)}`
-      : tab === 'tokens'
+      : tab === "tokens"
         ? `今日 Token：合计 ${fmtTokens(tokens.total ?? 0)}，${tokens.rows.length} 账号有明细`
-        : tab === 'expiry'
+        : tab === "expiry"
           ? `${summary.expiringDetails.length} 个账号有 ${days} 日内到期积分`
           : `${summary.alerts.length} 个待处理账号`;
 
@@ -297,7 +334,9 @@ export function PlatformCard({
             className="h-8 w-8 shrink-0 rounded-md object-contain"
             draggable={false}
           />
-          <span className="text-[16px] font-semibold tracking-[-0.01em]">{meta.label}</span>
+          <span className="text-[16px] font-semibold tracking-[-0.01em]">
+            {meta.label}
+          </span>
           <Badge tone={TONE[summary.key]} className="text-[12px]">
             {summary.accounts} 个账号
           </Badge>
@@ -327,9 +366,11 @@ export function PlatformCard({
         />
         <MetricCell
           label="今日 Token"
-          value={tokens.total == null ? '—' : fmtTokens(tokens.total)}
+          value={tokens.total == null ? "—" : fmtTokens(tokens.total)}
           hint={tokenHint}
-          onClick={() => onGo(meta.credits, { tab: 'tokens', source: 'gateway' })}
+          onClick={() =>
+            onGo(meta.credits, { tab: "tokens", source: "gateway" })
+          }
         />
       </div>
 
@@ -339,7 +380,7 @@ export function PlatformCard({
           size="sm"
           label="账号"
           value={`${summary.accounts} 个`}
-          hint={`已${summary.key === 'qoder' ? '领' : '签'} ${summary.checkedToday}`}
+          hint={`已${summary.key === "qoder" ? "领" : "签"} ${summary.checkedToday}`}
           onClick={() => onGo(meta.accounts)}
         />
         <MetricCell
@@ -347,7 +388,7 @@ export function PlatformCard({
           label={`${days} 天内到期`}
           value={valueOrDash(summary.expiringIn7d)}
           hint="剩余积分包"
-          onClick={() => onGo(meta.credits, { tab: 'expiry' })}
+          onClick={() => onGo(meta.credits, { tab: "expiry" })}
           warn={(summary.expiringIn7d ?? 0) > 0}
         />
         <MetricCell
@@ -362,10 +403,14 @@ export function PlatformCard({
 
       {/* 明细区：Tab 与合计同行（左 Tab / 右合计），单栏列表字号可放大 */}
       <div className="flex items-center justify-between gap-3 border-t border-slate-200/60 px-3.5 py-2.5 dark:border-zinc-800/60">
-        <SegmentedTabs options={tabs} value={tab} onChange={(key) => setTab(key as DetailTab)} />
+        <SegmentedTabs
+          options={tabs}
+          value={tab}
+          onChange={(key) => setTab(key as DetailTab)}
+        />
         <span
           className={cn(
-            'flex min-w-0 shrink-0 items-center gap-1.5 text-[14px] font-semibold tabular-nums',
+            "flex min-w-0 shrink-0 items-center gap-1.5 text-[14px] font-semibold tabular-nums",
             tabTone[tab],
           )}
           title={detailTitle ?? detailMeta}
@@ -376,7 +421,7 @@ export function PlatformCard({
       </div>
 
       <div className="h-60 divide-y divide-slate-100 overflow-auto dark:divide-zinc-800/70">
-        {tab === 'credits' &&
+        {tab === "credits" &&
           (credits.length === 0 ? (
             <p className="px-3.5 py-3 text-[13px] leading-relaxed text-slate-500 dark:text-zinc-400">
               暂无账号，导入后查看今日积分消耗。
@@ -387,9 +432,11 @@ export function PlatformCard({
                 key={r.id}
                 title={r.name || r.uid}
                 sub={r.source}
-                right={r.credits == null ? '—' : fmtCredits(r.credits)}
+                right={r.credits == null ? "—" : fmtCredits(r.credits)}
                 rightClass={
-                  r.credits == null ? 'text-slate-400' : 'text-amber-600 dark:text-amber-400'
+                  r.credits == null
+                    ? "text-slate-400"
+                    : "text-amber-600 dark:text-amber-400"
                 }
                 hint="查看积分明细"
                 onClick={() => onGo(meta.credits)}
@@ -397,13 +444,13 @@ export function PlatformCard({
             ))
           ))}
 
-        {tab === 'tokens' &&
+        {tab === "tokens" &&
           (tokens.rows.length === 0 ? (
             <p className="px-3.5 py-3 text-[13px] leading-relaxed text-slate-500 dark:text-zinc-400">
               {tokens.total == null
-                ? '暂无 Token 用量，启动 API 服务后统计。'
+                ? "暂无 Token 用量，启动 API 服务后统计。"
                 : tokens.total === 0
-                  ? '无 Token 用量（请求未回传 usage）。'
+                  ? "无 Token 用量（请求未回传 usage）。"
                   : `今日合计 ${fmtTokens(tokens.total)}，历史请求无账号明细。`}
             </p>
           ) : (
@@ -416,18 +463,21 @@ export function PlatformCard({
                   right={fmtTokens(r.total_tokens)}
                   rightClass="text-violet-600 dark:text-violet-400"
                   hint="查看 Token 统计"
-                  onClick={() => onGo(meta.credits, { tab: 'tokens', source: 'gateway' })}
+                  onClick={() =>
+                    onGo(meta.credits, { tab: "tokens", source: "gateway" })
+                  }
                 />
               ))}
               {rowsTotal < (tokens.total ?? 0) && (
                 <p className="px-3.5 py-2 text-[12px] leading-relaxed text-slate-400">
-                  历史请求 {fmtTokens((tokens.total ?? 0) - rowsTotal)} 无账号明细。
+                  历史请求 {fmtTokens((tokens.total ?? 0) - rowsTotal)}{" "}
+                  无账号明细。
                 </p>
               )}
             </>
           ))}
 
-        {tab === 'expiry' &&
+        {tab === "expiry" &&
           (summary.expiringDetails.length === 0 ? (
             <p className="px-3.5 py-3 text-[13px] leading-relaxed text-slate-500 dark:text-zinc-400">
               {days} 日内无积分包到期。
@@ -439,19 +489,21 @@ export function PlatformCard({
                 title={d.name || d.user_id}
                 /* 次级说明：最近到期日期 + 该账号窗口内到期积分（口径说明放悬停提示） */
                 sub={`最近到期 ${fmtNearestExpire(d.nearestExpire)} · ${
-                  d.credits == null ? '金额未刷新' : `${fmtCredits(d.credits)} 积分`
+                  d.credits == null
+                    ? "金额未刷新"
+                    : `${fmtCredits(d.credits)} 积分`
                 }`}
-                right={d.credits == null ? '金额未刷新' : fmtCredits(d.credits)}
+                right={d.credits == null ? "金额未刷新" : fmtCredits(d.credits)}
                 rightClass="text-amber-600 dark:text-amber-400"
                 hint={`${d.reason}；最近到期 ${fmtNearestExpire(d.nearestExpire)}，共 ${
-                  d.credits == null ? '金额未刷新' : fmtCredits(d.credits)
+                  d.credits == null ? "金额未刷新" : fmtCredits(d.credits)
                 } 积分。点击查看积分包明细`}
-                onClick={() => onGo(d.view, { tab: 'expiry' })}
+                onClick={() => onGo(d.view, { tab: "expiry" })}
               />
             ))
           ))}
 
-        {tab === 'alerts' &&
+        {tab === "alerts" &&
           (summary.alerts.length === 0 ? (
             <p className="px-3.5 py-3 text-[13px] leading-relaxed text-slate-500 dark:text-zinc-400">
               无待处理账号。
@@ -470,9 +522,6 @@ export function PlatformCard({
             ))
           ))}
       </div>
-
     </section>
   );
 }
-
-

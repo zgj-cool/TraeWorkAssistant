@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import { CheckCircle2, Circle, ChevronRight, Info } from 'lucide-react';
-import { useAppStore } from '../store';
-import { api } from '../lib/tauri';
-import { Badge } from './ui';
-import CertManualGuide, { caCerExists } from './CertManualGuide';
+import { useState } from "react";
+import { CheckCircle2, Circle, ChevronRight, Info } from "lucide-react";
+import { useAppStore } from "../store";
+import { api } from "../lib/tauri";
+import { Badge } from "./ui";
+import CertManualGuide, { caCerExists } from "./CertManualGuide";
 
 interface Step {
   key: string;
@@ -31,52 +31,52 @@ export default function SetupGuide() {
   // 每一步的「完成」判定均来自 store 实时状态，组件重渲染时自动刷新
   const steps: Step[] = [
     {
-      key: 'install',
-      title: '安装 Trae 客户端',
-      desc: '签到目标客户端，需先安装并登录至少一个账号。',
+      key: "install",
+      title: "安装 Trae 客户端",
+      desc: "签到目标客户端，需先安装并登录至少一个账号。",
       done: !!env?.installed,
-      actionLabel: env?.installed ? '打开 Trae' : '前往下载',
+      actionLabel: env?.installed ? "打开 Trae" : "前往下载",
       run: async () => {
         await useAppStore.getState().openTrae();
         await refreshEnv();
       },
     },
     {
-      key: 'cert',
-      title: '安装 CA 证书',
-      desc: '代理需系统信任其证书，才能拦截并改写签到接口。',
+      key: "cert",
+      title: "安装 CA 证书",
+      desc: "代理需系统信任其证书，才能拦截并改写签到接口。",
       done: certInstalled,
-      actionLabel: '安装证书',
+      actionLabel: "安装证书",
       run: async () => {
         await api.cert.install();
         await refreshCert();
       },
     },
     {
-      key: 'proxy',
-      title: '启动代理',
-      desc: '代理负责捕获登录态、转发并拦截签到请求。',
+      key: "proxy",
+      title: "启动代理",
+      desc: "代理负责捕获登录态、转发并拦截签到请求。",
       done: proxy.running,
-      actionLabel: '启动代理',
+      actionLabel: "启动代理",
       run: async () => {
         await startProxy();
       },
     },
     {
-      key: 'account',
-      title: '添加账号',
-      desc: '至少添加一个 Trae 账号，才能执行签到（可用「扫描本机账号」自动发现）。',
+      key: "account",
+      title: "添加账号",
+      desc: "至少添加一个 Trae 账号，才能执行签到（可用「扫描本机账号」自动发现）。",
       done: accounts.length > 0,
-      actionLabel: '去添加',
-      run: () => setView('accounts'),
+      actionLabel: "去添加",
+      run: () => setView("accounts"),
     },
     {
-      key: 'checkin',
-      title: '完成首次签到',
-      desc: '验证整条链路（代理 → 签到 → 浏览器）是否跑通。',
+      key: "checkin",
+      title: "完成首次签到",
+      desc: "验证整条链路（代理 → 签到 → 浏览器）是否跑通。",
       done: accounts.some((a) => a.checked_today),
-      actionLabel: '去签到',
-      run: () => setView('checkin'),
+      actionLabel: "去签到",
+      run: () => setView("checkin"),
     },
   ];
 
@@ -93,10 +93,10 @@ export default function SetupGuide() {
       await step.run();
     } catch (e) {
       // proxy 等步骤内部已有 toast；cert 等纯 invoke 步骤的错误在此兜底弹出（issue #6：静默吞错导致"点了没反应"）
-      toast('error', String(e));
+      toast("error", String(e));
       // cert 失败时卡片内给出手动导入三步指引（issue #12/#79）；ca.cer 未生成
       // （ensure_ca 失败）时指引无意义，仅保留报错 toast
-      if (step.key === 'cert' && (await caCerExists())) setCertGuideOpen(true);
+      if (step.key === "cert" && (await caCerExists())) setCertGuideOpen(true);
     } finally {
       setBusy(null);
     }
@@ -106,12 +106,14 @@ export default function SetupGuide() {
     <div className="card overflow-hidden">
       <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 dark:border-zinc-800">
         <div>
-          <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">配置导航</h3>
+          <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">
+            配置导航
+          </h3>
           <p className="text-xs text-slate-500">
             按步骤完成初始化，已完成的步骤无需重复处理。
           </p>
         </div>
-        <Badge tone={allDone ? 'green' : 'amber'}>
+        <Badge tone={allDone ? "green" : "amber"}>
           {completed}/{steps.length} 已完成
         </Badge>
       </div>
@@ -119,7 +121,13 @@ export default function SetupGuide() {
       <ol className="divide-y divide-slate-100 dark:divide-slate-800">
         {steps.map((step, i) => (
           <li key={step.key} className="flex items-center gap-3 px-4 py-3">
-            <div className={step.done ? 'text-emerald-500' : 'text-slate-300 dark:text-zinc-600'}>
+            <div
+              className={
+                step.done
+                  ? "text-emerald-500"
+                  : "text-slate-300 dark:text-zinc-600"
+              }
+            >
               {step.done ? <CheckCircle2 size={20} /> : <Circle size={20} />}
             </div>
             <div className="min-w-0 flex-1">
@@ -139,7 +147,7 @@ export default function SetupGuide() {
                 disabled={busy === step.key}
                 className="btn-outline shrink-0"
               >
-                {busy === step.key ? '处理中…' : step.actionLabel}
+                {busy === step.key ? "处理中…" : step.actionLabel}
                 <ChevronRight size={14} />
               </button>
             )}
@@ -158,13 +166,15 @@ export default function SetupGuide() {
           </div>
           <div className="space-y-1 text-xs">
             <p>
-              点击上方按钮启动已安装的 Trae 客户端即可（代理运行时会自动注入{' '}
+              点击上方按钮启动已安装的 Trae 客户端即可（代理运行时会自动注入{" "}
               <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
                 127.0.0.1:{proxy.port}
-              </code>{' '}
+              </code>{" "}
               代理，无需手动配置）。
             </p>
-            <p>2. 在 Trae 中登录账号，授权头经过代理后会自动写入「账号管理」。</p>
+            <p>
+              2. 在 Trae 中登录账号，授权头经过代理后会自动写入「账号管理」。
+            </p>
             <p>3. 若仍无账号，请确认 CA 证书已安装并信任。</p>
           </div>
         </div>

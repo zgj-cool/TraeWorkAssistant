@@ -29,12 +29,12 @@ use super::unified_catalog::canonical_id;
 pub const KV_KEY: &str = "model_alias";
 
 /// 合法成员池（与 `dispatch::TargetPool` 的字符串标识一致）
-pub const POOLS: [&str; 5] = ["trae", "buddy", "buddy-ai", "qoder", "custom"];
+pub const POOLS: [&str; 3] = ["trae", "buddy", "qoder"];
 
 /// 同义组成员：某资源池内的真实模型 id
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AliasMember {
-    /// 资源池标识（trae / buddy / buddy-ai / qoder / custom）
+    /// 资源池标识（trae / buddy / qoder）
     #[serde(default)]
     pub pool: String,
     /// 该池上游真实模型 id
@@ -139,7 +139,7 @@ pub fn validate(file: &AliasFile) -> Result<(), String> {
             let pool = m.pool.trim();
             if !POOLS.contains(&pool) {
                 return Err(format!(
-                    "{}：不支持的池 {}（可选 trae/buddy/buddy-ai/qoder/custom）",
+                    "{}：不支持的池 {}（可选 trae/buddy/qoder）",
                     g.id.trim(),
                     m.pool
                 ));

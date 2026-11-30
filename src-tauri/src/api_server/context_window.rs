@@ -47,7 +47,7 @@ pub const MAX_ENTRIES: usize = 1_000;
 pub const MAX_MODEL_ID_LEN: usize = 128;
 
 /// 整表读-改-写互斥：kv 为单键整表覆盖写，管理面并发保存时两边读到同一份旧表
-/// 各自写回会丢更新。对齐 custom_models UPSERT_LOCK / runtime.rs POOL_CFG_LOCK 范式：
+/// 各自写回会丢更新。对齐 runtime POOL_CFG_LOCK 范式：
 /// load → 改 → kv_set → invalidate 整段持锁；纯读（lookup）无需持锁。
 /// 两表共用一把叶子锁（写频率极低）——锁内不取其他池锁/配置锁
 static SET_LOCK: OnceLock<Mutex<()>> = OnceLock::new();

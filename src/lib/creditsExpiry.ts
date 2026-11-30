@@ -16,7 +16,7 @@ const DAY_SEC = 86_400;
 
 /** 归一化：仅接受 3 / 5 / 7，其余（缺省、脏值、旧配置）一律回退 7 天 */
 export function normalizeCreditsExpiryDays(value: unknown): number {
-  const n = typeof value === 'number' ? value : Number(value);
+  const n = typeof value === "number" ? value : Number(value);
   return (CREDITS_EXPIRY_DAYS_OPTIONS as readonly number[]).includes(n)
     ? n
     : DEFAULT_CREDITS_EXPIRY_DAYS;

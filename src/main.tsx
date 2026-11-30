@@ -1,10 +1,10 @@
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import App from './App';
-import ErrorBoundary from './components/ErrorBoundary';
-import './index.css';
+import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+import ErrorBoundary from "./components/ErrorBoundary";
+import "./index.css";
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary>
       <App />
@@ -22,10 +22,10 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
  */
 requestAnimationFrame(() => {
   requestAnimationFrame(() => {
-    const bootSplash = document.getElementById('boot-splash');
+    const bootSplash = document.getElementById("boot-splash");
     if (bootSplash) {
-      bootSplash.style.opacity = '0';
-      bootSplash.style.pointerEvents = 'none';
+      bootSplash.style.opacity = "0";
+      bootSplash.style.pointerEvents = "none";
       window.setTimeout(() => bootSplash.remove(), 220);
     }
   });

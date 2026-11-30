@@ -1804,7 +1804,7 @@ pub fn cooldown_clear_all(
 
     // 同时清除运行中 API 池的内存冷却状态
     // 审查修复（2026-11-20，Medium）：原只清 Trae 池——#206 引入的账号×模型冷却
-    // 与 WB/BuddyAi 池账号级冷却、两池模型级冷却均不在覆盖面，用户点「清除冷却」
+    // 与 WB 池账号级冷却、模型级冷却均不在覆盖面，用户点「清除冷却」
     // 后 429 冷却的账号×模型对依然生效（只能等 TTL 最长 7 天或重启网关）
     let mem_count = {
         let guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
@@ -1812,22 +1812,23 @@ pub fn cooldown_clear_all(
             Some(rt) => {
                 let mut n = rt.shared.pool.clear_cooldowns();
                 n += rt.shared.wb_pool.clear_cooldowns();
-                n += rt.shared.buddy_ai_pool.clear_cooldowns();
-                // 模型级冷却两表（F-34，CN/Intl 独立实例）
-                for tbl in [
-                    &rt.shared.model_cooldowns,
-                    &rt.shared.buddy_ai_model_cooldowns,
-                ] {
-                    let mut m = tbl.lock().unwrap_or_else(|e| e.into_inner());
+                // 模型级冷却表（F-34）
+                {
+                    let mut m = rt
+                        .shared
+                        .model_cooldowns
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
                     n += m.len();
                     m.clear();
                 }
-                // 账号×模型冷却两表（issue #206，CN/Intl 独立实例）
-                for tbl in [
-                    &rt.shared.wb_account_model_cooldowns,
-                    &rt.shared.buddy_ai_account_model_cooldowns,
-                ] {
-                    let mut m = tbl.lock().unwrap_or_else(|e| e.into_inner());
+                // 账号×模型冷却表（issue #206）
+                {
+                    let mut m = rt
+                        .shared
+                        .wb_account_model_cooldowns
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
                     n += m.len();
                     m.clear();
                 }
@@ -3072,8 +3073,6 @@ mod tests {
             jwt_refresh_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             qoder_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             wb_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
-            buddy_ai_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
-            doubao_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             group_defs_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
         };
         let now = chrono::Utc::now().timestamp();

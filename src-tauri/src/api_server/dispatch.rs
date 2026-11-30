@@ -34,32 +34,15 @@ pub fn default_priority() -> Vec<String> {
 }
 
 /// 池固定序（A2 共享常量）：候选序尾部补全与统一目录显示层兜底回退共用同一
-/// 顺序，杜绝两处字面量漂移（unified_catalog 曾按 sources 插入序回退，buddy-ai
-/// 被插在 trae 之前与默认候选序不一致）。默认 priority 下尾部补全结果
-/// [buddy, trae, qoder, buddy-ai, custom] 与既有行为零差异；custom 保持尾部兜底位。
-pub const POOL_FIXED_ORDER: [TargetPool; 5] = [
-    TargetPool::Buddy,
-    TargetPool::Trae,
-    TargetPool::Qoder,
-    TargetPool::BuddyAi,
-    TargetPool::Custom,
-];
+/// 顺序，杜绝两处字面量漂移。
+pub const POOL_FIXED_ORDER: [TargetPool; 3] =
+    [TargetPool::Buddy, TargetPool::Trae, TargetPool::Qoder];
 
-/// 资源池标识（对外统一 `trae` / `buddy` / `qoder` / `buddy-ai` / `custom`）。
-/// v3 拍板：custom 为第五资源池参与统一调度规则（priority / per_model / Smart /
-/// Key 绑定 / fallback 全链路生效），默认候选序尾部兜底——不再「命中即直达」
+/// 资源池标识（对外统一 `trae` / `buddy` / `qoder`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetPool {
     Trae,
     Buddy,
-    /// Buddy 国际版（buddy-ai 独立池，阶段 2）：与 `buddy` 档平级的独立档位，
-    /// 模型源判定共用 wb 目录（R-9 两域同一账号体系，同名模型跨区不混轮靠独立池保证）；
-    /// 默认不启用（buddy_ai_enabled，用户在 API 服务页显式开启国际档——避免
-    /// 用户仍在国内账号消耗时模型被静默路由到国际池的歧义）
-    BuddyAi,
-    /// 自定义模型上游组（P1 同名多条 = 上游组；custom_lb 组内负载均衡 + 熔断；
-    /// v3：普通池参与统一调度，`custom/模型名` 前缀锁池、per_model/Key 绑定可写 custom）
-    Custom,
     /// Qoder 上游（p3-3，gateway.qoder.com.cn 推理网关；Qoder 目录命中即源）
     Qoder,
 }
@@ -69,8 +52,6 @@ impl TargetPool {
         match self {
             TargetPool::Trae => "trae",
             TargetPool::Buddy => "buddy",
-            TargetPool::BuddyAi => "buddy-ai",
-            TargetPool::Custom => "custom",
             TargetPool::Qoder => "qoder",
         }
     }
@@ -79,19 +60,14 @@ impl TargetPool {
         match s.trim().to_lowercase().as_str() {
             "trae" => Some(TargetPool::Trae),
             "buddy" => Some(TargetPool::Buddy),
-            "buddy-ai" => Some(TargetPool::BuddyAi),
             "qoder" => Some(TargetPool::Qoder),
-            // v3 拍板：custom 转正——前缀锁池（custom/xxx）与 per_model/priority
-            // 写入 "custom" 随 parse 打通自然生效
-            "custom" => Some(TargetPool::Custom),
             _ => None,
         }
     }
 }
 
 /// 解析池前缀模型 id（issue #90 修复③a）：`trae/xxx` / `buddy/xxx` / `qoder/xxx`
-/// / `custom/xxx` → (锁定池, 裸模型名)。v3：custom 前缀锁池直达（单池候选、
-/// 不可用显式报错不跨池回退，与其他池前缀同语义）。
+/// → (锁定池, 裸模型名)。不可用显式报错不跨池回退（单池候选）。
 /// 前缀段/裸名均 trim + 小写比对；裸名为空视为无效前缀，原样透传（不误吞
 /// 斜杠模型名）。白名单准入（routes::whitelist_check）复用本函数剥离前缀。
 pub(crate) fn split_pool_prefix(model: &str) -> Option<(TargetPool, &str)> {
@@ -166,7 +142,7 @@ fn default_reserve_credits() -> f64 {
 
 impl DispatchPolicy {
     /// 某池实际生效的保留积分阈值：池级覆盖优先，无覆盖回退全局值。
-    /// `pool` 取 `TargetPool::as_str()` 口径（trae/buddy/buddy-ai/qoder/custom）。
+    /// `pool` 取 `TargetPool::as_str()` 口径（trae/buddy/qoder）。
     pub fn reserve_for(&self, pool: &str) -> f64 {
         self.reserve_credits_by_pool
             .get(pool)
@@ -289,7 +265,7 @@ pub struct Resolved {
     /// 实际服务的资源池
     pub pool: TargetPool,
     /// Buddy 池：四段管线归一化后的最终模型；Trae 池：后缀剥离后的基名
-    /// （issue #31 T3.1，无后缀/透传语义 = 原名）；Custom：原名
+    /// （issue #31 T3.1，无后缀/透传语义 = 原名）。
     pub model: String,
     /// 路由级 effort 提示（统一档位）：Buddy 池直接注入 reasoning_effort；
     /// Trae 池由 routes 层转 wire 档位下发（efforts::trae_request_wire）
@@ -333,16 +309,8 @@ impl FallbackReason {
 
 /// 单请求资源源集合：该模型可用的资源池（③ 统一目录查表结果）
 struct ModelSources {
-    /// Buddy 源：四段管线归一化命中（Some(最终模型, effort 提示)）；含 Intl 静态
-    /// 目录折入（buddy_intl_only 区分来源域）
+    /// Buddy 源：四段管线归一化命中（Some(最终模型, effort 提示)）
     buddy: Option<(String, Option<String>)>,
-    /// Intl 专属标记（审查修复）：buddy 源来自 Intl 静态目录而非 CN 目录——
-    /// Buddy(CN) 池不服务该模型（available 门控），仅 buddy-ai 池可取号
-    buddy_intl_only: bool,
-    /// CN+Intl 双收录标记（审查修复 第2项）：模型同时被 CN 目录与 Intl 目录
-    /// 收录——国际档开启时 buddy-ai 池可服务；CN 专属模型（false）不得静默
-    /// 路由国际池（跨区计费/合规歧义，available 门控）
-    buddy_in_both: bool,
     /// Trae 源：api_models 命中；或模型不属于任何目录（透传语义，单源 Trae）
     trae: bool,
     /// Trae 侧最终模型 + effort 提示 + Max Mode 入口标志（issue #31 T3.1/T4.2：
@@ -353,43 +321,20 @@ struct ModelSources {
     /// Qoder 源（p3-3）：Qoder 目录命中（Some(目录归一化 id)）；
     /// upstreamKey/efforts 等请求素材由执行路径经 qoder_upstream::resolve 再查
     qoder: Option<String>,
-    /// custom 上游组（P1::find_enabled_all 结果，空 = 无 custom 源；v3 第四源：
-    /// 与 buddy/trae/qoder 并列参与源集合判定与 fallback 管线，组内选路/熔断
-    /// 由 custom_lb 在执行路径自理，pool_health 仅判「任一上游未熔断」）
-    custom: Vec<super::custom_models::CustomModel>,
 }
 
 impl ModelSources {
-    /// 是否多源（≥2 个源存在，忽略开关状态）：跨池回退的前提。
+    /// 跨池回退的前提。
     /// 可用源计数（感知开关状态）：智能调度重排与回退闸门用
-    ///（BM-3：原 is_dual 家族计数已由本方法取代——Buddy/BuddyAi 独立失败域各自计数）
-    fn available_count(
-        &self,
-        trae_enabled: bool,
-        wb_enabled: bool,
-        qoder_enabled: bool,
-        buddy_ai_enabled: bool,
-    ) -> usize {
+    fn available_count(&self, trae_enabled: bool, wb_enabled: bool, qoder_enabled: bool) -> usize {
         let mut n = 0;
         if self.trae && trae_enabled {
             n += 1;
         }
-        if self.buddy.is_some() && wb_enabled && !self.buddy_intl_only {
-            n += 1;
-        }
-        // buddy-ai 与 buddy 平级计数（同一 wb 目录源、独立池/开关）；仅 Intl
-        // 专属或 CN+Intl 双收录模型计入（审查修复 第2项：CN 专属模型不得静默
-        // 路由国际池，智能调度/换号回退闸门与 available 同口径）
-        if self.buddy.is_some() && buddy_ai_enabled && (self.buddy_intl_only || self.buddy_in_both)
-        {
+        if self.buddy.is_some() && wb_enabled {
             n += 1;
         }
         if self.qoder.is_some() && qoder_enabled {
-            n += 1;
-        }
-        // custom 上游组（v3 第四源）：组非空即独立失败域计数（组内熔断细节由
-        // pool_health 判定，此处只算源存在性）
-        if !self.custom.is_empty() {
             n += 1;
         }
         n
@@ -401,39 +346,23 @@ impl ModelSources {
     fn has_source(&self, pool: TargetPool) -> bool {
         match pool {
             TargetPool::Trae => self.trae,
-            TargetPool::Buddy => self.buddy.is_some() && !self.buddy_intl_only,
-            TargetPool::BuddyAi => {
-                self.buddy.is_some() && (self.buddy_intl_only || self.buddy_in_both)
-            }
+            TargetPool::Buddy => self.buddy.is_some(),
             TargetPool::Qoder => self.qoder.is_some(),
-            TargetPool::Custom => !self.custom.is_empty(),
         }
     }
 
-    /// 源是否可用（trae/buddy/qoder/custom 各感知自己的池状态；custom = 组非空）
+    /// 源是否可用
     fn available(
         &self,
         pool: TargetPool,
         trae_enabled: bool,
         wb_enabled: bool,
         qoder_enabled: bool,
-        buddy_ai_enabled: bool,
     ) -> bool {
         match pool {
             TargetPool::Trae => self.trae && trae_enabled,
-            // Intl 专属模型源不得路由 Buddy(CN) 池（审查修复：CN 上游无该模型 id）
-            TargetPool::Buddy => self.buddy.is_some() && wb_enabled && !self.buddy_intl_only,
-            // 审查修复（第2项）：仅 Intl 专属或 CN+Intl 双收录模型可走国际池——
-            // CN 专属模型即使国际档开启也不被智能调度/换号回退静默切国际上游
-            TargetPool::BuddyAi => {
-                self.buddy.is_some()
-                    && buddy_ai_enabled
-                    && (self.buddy_intl_only || self.buddy_in_both)
-            }
+            TargetPool::Buddy => self.buddy.is_some() && wb_enabled,
             TargetPool::Qoder => self.qoder.is_some() && qoder_enabled,
-            // v3：custom 为真源判定（原恒 false 仅为匹配穷尽）——组非空即可候选，
-            // 全熔断由 pool_health 拦截走 fallback
-            TargetPool::Custom => !self.custom.is_empty(),
         }
     }
 }
@@ -487,21 +416,14 @@ fn log_fallback(
 
 /// Key 绑定池候选序（issue #25/#90 绑定语义：绑定池优先 + 池内同构兜底位）。
 /// 主循环选池与粘性命中建链（审查 A-3）共用，防两处字面量漂移。
-/// b 经 parse_bind_pool 归一化，仅可能为 "trae"/"buddy"/"buddy-ai"/"qoder"/"custom"
+/// b 经 parse_bind_pool 归一化，仅可能为 "trae"/"buddy"/"qoder"
 fn bind_pool_order(b: &str) -> Vec<TargetPool> {
     if b == "trae" {
         vec![TargetPool::Trae, TargetPool::Buddy]
-    } else if b == "custom" {
-        // v3 决策 C：绑定 custom = custom 优先 + 不可用按序回退（「偏好非硬限制」）；
-        // 其余池由尾部补全循环按默认序追加
-        vec![TargetPool::Custom]
     } else if b == "qoder" {
         // Qoder 绑定（审查修复：原先落 else 被当 Buddy 处理，「Key 绑定池 >
         // 全局策略」对 Qoder 断链——多源模型先打 Buddy，仅回退才到 Qoder）
         vec![TargetPool::Qoder, TargetPool::Buddy, TargetPool::Trae]
-    } else if b == "buddy-ai" {
-        // buddy-ai 绑定：国际档优先，国内 Buddy 兜底（同源回退不跨账号体系）
-        vec![TargetPool::BuddyAi, TargetPool::Buddy, TargetPool::Trae]
     } else {
         vec![TargetPool::Buddy, TargetPool::Trae]
     }
@@ -544,51 +466,14 @@ pub fn resolve_target(
             .unwrap_or_else(|| model.to_string())
     };
     let buddy_name = name_of("buddy");
-    let buddy_ai_name = name_of("buddy-ai");
     let trae_name = name_of("trae");
     let qoder_name = name_of("qoder");
-    let custom_name = name_of("custom");
-    // v3（P4）：⓪ custom 短路已移除——custom 为独立源，与前缀锁定解耦：
-    // 源集合照常收集（下方 sources.custom 填充），前缀锁定只影响候选序
-    //（custom/xxx = 单池候选直达；同名多源默认按统一调度规则、custom 尾部兜底）。
-    // 纯 custom 模型（无同名 trae/buddy/qoder 源）为唯一源，天然直达不受序影响
 
     // ② 模型名归一化（四段管线）+ Buddy 源判定：管线命中目录 → Buddy 源存在
     let cfg = wb_model_route::load_config(&state.data_dir);
     let catalog = super::wb_catalog::load(&state.data_dir);
     let r = wb_model_route::resolve(&cfg, &catalog, &buddy_name);
-    // Intl 目录动态化（2026-10-15）：动态抓取结果优先（kv buddy_ai_model_catalog），
-    // 缺失回落内置静态表——/v3/config 实抓成功后倍率/上下文即随动态目录生效
-    let intl_catalog = super::wb_catalog::buddy_ai_load(&state.data_dir);
-    // buddy-ai 国际档开关（阶段 2）：显式开启制，默认关（前移读取：Intl 专属
-    // id 折入与双收录判定均以本开关为前提）
-    let buddy_ai_enabled = state
-        .buddy_ai_enabled
-        .load(std::sync::atomic::Ordering::Relaxed);
-    // 审查修复（buddy-ai Intl 专属模型误路由）：CN 目录未命中时并查 Intl 目录
-    //（§4.4 Global 专属模型可路由）——deepseek-v4.1-flash / gpt-* 等 Intl 专属 id
-    // 不在 CN 目录，原实现 buddy_hit=None → 落 Trae 透传语义被误路由 Trae 上游。
-    // 命中折入 buddy 源（final_model/effort/冷却链路复用），buddy_intl_only 标记
-    // 随源携带：Buddy(CN) 池不得服务 Intl 专属模型（available 门控），buddy-ai 池正常取号
-    // 审查修复（第1项）：折入以国际档开启为前提——关闭态 Intl 专属 id 不折入，
-    // 恢复 Trae 透传既有语义（无条件折入会使国际档关闭时四源全不可用 →
-    // 503 NoHealthy(Trae)，被误判为「Trae 池耗尽」）
-    let cn_hit = super::wb_catalog::find(&catalog, &r.model).is_some();
-    // 审查修复（第2项）：CN+Intl 双收录判定——CN 目录命中且 Intl 目录同收录，
-    // 国际档开启时 buddy-ai 池可服务（available 门控放行依据）
-    let buddy_in_both = cn_hit
-        && super::wb_catalog::find(&intl_catalog, &r.model)
-            .or_else(|| super::wb_catalog::find(&intl_catalog, &buddy_ai_name))
-            .is_some();
-    let intl_hit = if !cn_hit && buddy_ai_enabled {
-        super::wb_catalog::find(&intl_catalog, &r.model)
-            .or_else(|| super::wb_catalog::find(&intl_catalog, &buddy_ai_name))
-            .map(|m| (m.id.clone(), None))
-    } else {
-        None
-    };
-    let buddy_intl_only = intl_hit.is_some();
-    // Buddy/Qoder 池级人工覆盖（kv pool_model_meta，issue #145 跨池扩展）：
+    // Buddy 池级人工覆盖（kv pool_model_meta，issue #145 跨池扩展）：
     // enabled=false 时该池不再作为此模型的源参与调度（目录条目保留、管理端可
     // 重新启用）。仅门控 CN 目录命中——Intl 专属/双收录折入（buddy-ai 池）
     // 不受 buddy 池级开关影响（国际池独立开关与冷却失败域）
@@ -608,42 +493,25 @@ pub fn resolve_target(
         .map(|_| {
                 // T5.6③ 后台任务降级（显式开启才生效）：标题/摘要类短请求 → 目录最低倍率模型
                 // issue #26 白名单感知：降级候选 ∩ 白名单为空则跳过降级（原模型已过端点准入）
-                // Intl 专属请求跳过降级：降级候选出自 CN 目录，替换后的模型 id 发往
-                // buddy-ai 池上游不存在（审查修复）
                 let whitelist = super::unified_catalog::load_whitelist(&state.data_dir);
                 let in_wl = |m: &str| super::unified_catalog::whitelist_allows(&whitelist, m);
-                // 审查 #19：双收录模型可能落 buddy-ai 池（Intl 上游）——降级候选出自
-                // CN 目录，若候选 id 不在 Intl 目录，降级后发往 buddy-ai 池上游不存在。
-                // buddy_in_both 时候选取 CN∩Intl 交集；单收录保持 CN 目录候选不变。
-                // Intl 收录过滤以国际档开启为前提（对齐 Intl 折入门控口径）：国际档
-                // 关闭时 buddy-ai 池不可用、请求必落 Buddy CN 池，CN 专属低价候选
-                // （如 hy4-preview 0.00，Intl 目录未收录）不得被排除（t38/t38a 回归锁定）
-                let in_wl_intl = |m: &str| {
-                    in_wl(m)
-                        && (!buddy_ai_enabled
-                            || !buddy_in_both
-                            || super::wb_catalog::find(&intl_catalog, m).is_some())
-                };
-                let (final_model, downgrade_reason) =
-                    if !buddy_intl_only
-                    && state
+                let (final_model, downgrade_reason) = if state
                     .wb_bg_downgrade
                     .load(std::sync::atomic::Ordering::Relaxed)
                     && wb_model_route::is_background_task(body)
                 {
                     (
-                        wb_model_route::cheapest_catalog_model_filtered(&catalog, &in_wl_intl)
+                        wb_model_route::cheapest_catalog_model_filtered(&catalog, &in_wl)
                             .unwrap_or_else(|| r.model.clone()),
                         "bg",
                     )
-                } else if !buddy_intl_only
-                    && state.wb_longctx_downgrade.load(std::sync::atomic::Ordering::Relaxed)
+                } else if state.wb_longctx_downgrade.load(std::sync::atomic::Ordering::Relaxed)
                     // F-76④ 长上下文降档：输入粗估超阈值（默认 100k token）→ flash 档模型
                     && wb_model_route::estimate_input_tokens(body)
                         >= wb_model_route::LONGCTX_TOKEN_THRESHOLD
                 {
                     (
-                        wb_model_route::flash_catalog_model_filtered(&catalog, &in_wl_intl)
+                        wb_model_route::flash_catalog_model_filtered(&catalog, &in_wl)
                             .unwrap_or_else(|| r.model.clone()),
                         "longctx",
                     )
@@ -664,8 +532,7 @@ pub fn resolve_target(
                     );
                 }
                 (final_model, r.effort_hint.clone())
-            })
-            .or(intl_hit);
+            });
 
     // ③ Trae 源判定：canonical_id 命中 Trae 模型列表；未命中任何目录时保持
     // 透传语义（单源 Trae，与现状一致）。
@@ -735,7 +602,7 @@ pub fn resolve_target(
     let canonical = canonical_id(&trae_final.0);
     // issue #145 渠道内单模型开关：L1 meta.enabled=false 的模型不再作为 Trae 源
     // 参与调度（目录保留条目，管理端可重新启用）。其余源判定不受影响——多源模型
-    // 仍可由 Buddy/Qoder/custom 服务；唯一源被禁则选池循环耗尽 → NoHealthy
+    // 仍可由 Buddy/Qoder 服务；唯一源被禁则选池循环耗尽 → NoHealthy
     //（免费账号请求付费受限模型的场景由该开关根治，配合 PaidRestricted 不误冷却）
     let trae_model_disabled = super::unified_catalog::load_meta(&state.data_dir)
         .get(&canonical)
@@ -748,17 +615,9 @@ pub fn resolve_target(
             || trae_list.iter().any(|m| canonical_id(&m.id) == canonical));
     let sources = ModelSources {
         buddy: buddy_hit,
-        // 审查修复：Intl 专属模型源（CN 目录未命中、Intl 目录命中）
-        buddy_intl_only,
-        // 审查修复（第2项）：CN+Intl 双收录判定随源携带
-        buddy_in_both,
         trae: trae_hit,
         trae_final,
         qoder: qoder_hit,
-        // v3 第四源：custom 上游组（P1 find_enabled_all，与 buddy/qoder 判定并列
-        // 全量收集后按序筛选同构；命中信息由执行路径重新按 data_dir 读取一致性
-        // 由 config_cache 5s TTL 保证，此处仅做源存在性与健康判定）
-        custom: super::custom_models::find_enabled_all(&state.data_dir, &custom_name),
     };
 
     // 可观测性（同义组生效时）：一个客户端 id 实际会打到哪几个池真实 id。
@@ -786,8 +645,8 @@ pub fn resolve_target(
             crate::fs_utils::app_log(
                 &state.data_dir,
                 &format!(
-                    "dispatch alias: requested={} public={} trae={} buddy={} qoder={} custom={}",
-                    model, g.id, trae_name, buddy_name, qoder_name, custom_name
+                    "dispatch alias: requested={} public={} trae={} buddy={} qoder={}",
+                    model, g.id, trae_name, buddy_name, qoder_name
                 ),
             );
         }
@@ -810,35 +669,17 @@ pub fn resolve_target(
     if sources.buddy.is_some()
         && !sources.trae
         && !wb_enabled
-        && !sources.available(
-            TargetPool::BuddyAi,
-            trae_enabled,
-            wb_enabled,
-            qoder_enabled,
-            buddy_ai_enabled,
-        )
         && !(sources.qoder.is_some() && qoder_enabled)
-        && sources.custom.is_empty()
     {
         return Err(DispatchError::WbDisabled);
     }
     // 仅 Qoder 源模型 + qoder_enabled=false → 同语义镜像
-    if sources.qoder.is_some()
-        && !sources.trae
-        && sources.buddy.is_none()
-        && !qoder_enabled
-        && sources.custom.is_empty()
-    {
+    if sources.qoder.is_some() && !sources.trae && sources.buddy.is_none() && !qoder_enabled {
         return Err(DispatchError::QoderDisabled);
     }
     // 仅 Trae 源模型 + trae_enabled=false → 同族镜像（Trae 开关默认开，
     // 关闭属用户显式动作，与"池耗尽 503"区分开）
-    if sources.trae
-        && sources.buddy.is_none()
-        && sources.qoder.is_none()
-        && !trae_enabled
-        && sources.custom.is_empty()
-    {
+    if sources.trae && sources.buddy.is_none() && sources.qoder.is_none() && !trae_enabled {
         return Err(DispatchError::TraeDisabled);
     }
 
@@ -876,13 +717,7 @@ pub fn resolve_target(
         };
         if let Some(pool) = sticky_pool {
             if bind.map_or(true, |b| pool.as_str() == b)
-                && sources.available(
-                    pool,
-                    trae_enabled,
-                    wb_enabled,
-                    qoder_enabled,
-                    buddy_ai_enabled,
-                )
+                && sources.available(pool, trae_enabled, wb_enabled, qoder_enabled)
                 && pool_healthy(
                     state,
                     pool,
@@ -895,12 +730,9 @@ pub fn resolve_target(
                 // 而非直接 503。链序与主循环同构（fallback 开启才建链；bind 绑定序 /
                 // per_model / priority + POOL_FIXED_ORDER 尾补），不做 smart 重排；
                 // 逐池 available + pool_healthy 复核（与主循环收链同口径）。
-                // 链内去重并排除粘性胜出池本身（审查 M-1：同口径，防耗尽后回头
-                // 重试刚失败的粘性池）。
-                // Custom 胜出不建链（与主循环 A-4 门控同口径）：custom 组内自冗余、
-                // 不参与跨池移交，链上候选无人消费，纯死数据
+                // 粘性命中建链（见 A-3）：链内去重并排除粘性胜出池本身
                 let mut sticky_chain: Vec<PoolCandidate> = Vec::new();
-                if policy.fallback && pool != TargetPool::Custom {
+                if policy.fallback {
                     let mut order: Vec<TargetPool> = if let Some(b) = bind {
                         bind_pool_order(b)
                     } else {
@@ -921,13 +753,7 @@ pub fn resolve_target(
                     for p in order {
                         if p == pool
                             || sticky_chain.iter().any(|c| c.pool == p)
-                            || !sources.available(
-                                p,
-                                trae_enabled,
-                                wb_enabled,
-                                qoder_enabled,
-                                buddy_ai_enabled,
-                            )
+                            || !sources.available(p, trae_enabled, wb_enabled, qoder_enabled)
                             || !pool_healthy(
                                 state,
                                 p,
@@ -940,7 +766,7 @@ pub fn resolve_target(
                         }
                         sticky_chain.push(PoolCandidate {
                             pool: p,
-                            model: final_model_for(p, &sources, &custom_name),
+                            model: final_model_for(p, &sources),
                             effort_hint: effort_for(p, &sources),
                         });
                     }
@@ -948,7 +774,7 @@ pub fn resolve_target(
                 record_sticky(state, sk, pool);
                 return Ok(Resolved {
                     pool,
-                    model: final_model_for(pool, &sources, &custom_name),
+                    model: final_model_for(pool, &sources),
                     effort_hint: effort_for(pool, &sources),
                     max_mode_hint: max_mode_for(pool, &sources),
                     fallback_from: None,
@@ -977,8 +803,7 @@ pub fn resolve_target(
     };
     // per_model / 绑定序可能只写了部分池：其余可用源按 POOL_FIXED_ORDER 追加尾部，
     // 保证多源回退有序（issue #90 修复③a：前缀锁定 = 单池候选，不追加。
-    // v3：custom 尾部兜底位——默认候选序 = [buddy, trae, qoder, buddy-ai, custom]，
-    // 与 unified_catalog 显示层兜底回退同源 A2）
+    // 默认候选序 = [buddy, trae, qoder]，与 unified_catalog 显示层兜底回退同源 A2）
     if forced_pool.is_none() {
         for p in POOL_FIXED_ORDER {
             if !order.contains(&p) {
@@ -993,20 +818,15 @@ pub fn resolve_target(
         && bind.is_none()
         && policy.strategy == DispatchStrategy::Smart
         && policy.per_model.get(&canonical).is_none()
-        && sources.available_count(trae_enabled, wb_enabled, qoder_enabled, buddy_ai_enabled) >= 2
+        && sources.available_count(trae_enabled, wb_enabled, qoder_enabled) >= 2
     {
         order = smart_pool_order(state, &order, &canonical, &catalog, &sources);
     }
 
-    let preferred = order.iter().copied().find(|p| {
-        sources.available(
-            *p,
-            trae_enabled,
-            wb_enabled,
-            qoder_enabled,
-            buddy_ai_enabled,
-        )
-    });
+    let preferred = order
+        .iter()
+        .copied()
+        .find(|p| sources.available(*p, trae_enabled, wb_enabled, qoder_enabled));
 
     let mut fallback_from: Option<(TargetPool, FallbackReason)> = None;
     // issue #136 逐池归因：记录候选序中每个池的失败原因（unavailable / 账号不健康 /
@@ -1018,13 +838,7 @@ pub fn resolve_target(
     let mut win: Option<(TargetPool, String, Option<String>, bool)> = None;
     let mut chain: Vec<PoolCandidate> = Vec::new();
     for (i, pool) in order.iter().copied().enumerate() {
-        if !sources.available(
-            pool,
-            trae_enabled,
-            wb_enabled,
-            qoder_enabled,
-            buddy_ai_enabled,
-        ) {
+        if !sources.available(pool, trae_enabled, wb_enabled, qoder_enabled) {
             // 审查 F-3 修复：原 unavailable 二义（「上游开关未启用」与「该池无此
             // 模型源」混用），用户无从判断该开开关还是换模型——细分为
             // switch_off（源存在，去开开关）/ no_source（该池目录不含此模型）
@@ -1047,19 +861,18 @@ pub fn resolve_target(
                 // F-81：首个健康池 = 正式胜出者（日志/sticky 语义不变）；
                 // 后续健康池仅收进跨池回退链（fallback 开 && 非前缀锁定）
                 if win.is_some() {
-                    // 审查 A-4：Custom 胜出时跳过收链——custom 上游组内自冗余
+                    // 审查 A-4：候选链收束——仅保留可服务池（cross_pool 后续消费）
                     //（组内熔断/换上游自理，不参与跨池移交），链上候选无人消费。
                     // 审查 M-1：链去重——胜出池与已入链池不得重复入链（priority/
                     // per_model 配置重复池场景，防链尾回头重试刚失败的胜出池）
                     if policy.fallback
                         && forced_pool.is_none()
-                        && !matches!(win, Some((TargetPool::Custom, ..)))
                         && !matches!(win, Some((p, ..)) if p == pool)
                         && !chain.iter().any(|c| c.pool == pool)
                     {
                         chain.push(PoolCandidate {
                             pool,
-                            model: final_model_for(pool, &sources, &custom_name),
+                            model: final_model_for(pool, &sources),
                             effort_hint: effort_for(pool, &sources),
                         });
                     }
@@ -1067,7 +880,7 @@ pub fn resolve_target(
                 }
                 win = Some((
                     pool,
-                    final_model_for(pool, &sources, &custom_name),
+                    final_model_for(pool, &sources),
                     effort_for(pool, &sources),
                     max_mode_for(pool, &sources),
                 ));
@@ -1107,22 +920,11 @@ pub fn resolve_target(
                 // 改为可用源计数 ≥2——同目录模型的 buddy/buddy-ai 是两个独立失败域
                 //（§3.1），姊妹池回退应放行；available_count 只数可用源，语义更精确
                 //（旧 is_dual 把已停用池也计入家族数）
-                let has_next = order[i + 1..].iter().any(|p| {
-                    sources.available(
-                        *p,
-                        trae_enabled,
-                        wb_enabled,
-                        qoder_enabled,
-                        buddy_ai_enabled,
-                    )
-                });
+                let has_next = order[i + 1..]
+                    .iter()
+                    .any(|p| sources.available(*p, trae_enabled, wb_enabled, qoder_enabled));
                 let can_fallback = policy.fallback
-                    && sources.available_count(
-                        trae_enabled,
-                        wb_enabled,
-                        qoder_enabled,
-                        buddy_ai_enabled,
-                    ) >= 2
+                    && sources.available_count(trae_enabled, wb_enabled, qoder_enabled) >= 2
                     && has_next;
                 if !can_fallback {
                     // issue #136：提前终止（无更多回退目标）同样落逐池归因——实证
@@ -1140,16 +942,6 @@ pub fn resolve_target(
                             )
                             .unwrap_or(0);
                             DispatchError::ModelCooling(secs, TargetPool::Buddy)
-                        }
-                        // buddy-ai 模型级冷却同构映射（独立冷却表：同名模型跨区不混轮）
-                        (TargetPool::BuddyAi, FallbackReason::ModelCooldown) => {
-                            let view = super::wb_route::WbView::intl(state.clone());
-                            let secs = super::wb_route::model_cooling_remaining(
-                                &view,
-                                &final_buddy_model(&sources),
-                            )
-                            .unwrap_or(0);
-                            DispatchError::ModelCooling(secs, TargetPool::BuddyAi)
                         }
                         // Qoder 模型级冷却同构映射（审查修复）：单源排队冷却显式 429
                         (TargetPool::Qoder, FallbackReason::ModelCooldown) => {
@@ -1231,7 +1023,6 @@ fn log_dispatch_exhausted(
 
 /// 会话池粘性键（§4.4：复用现有粘性会话键，conversation 维度）。
 /// 空指纹（无 messages / 无 conversation_id）不可粘 → None。
-/// pub：custom 上游组会话粘上游（custom_lb）复用同款会话键口径
 pub fn pool_session_key(body: &Value) -> Option<String> {
     let key = super::wb_sticky::SessionKey::from_body(body).cache_key();
     // 空指纹的 cache_key 为 "fp:"（无内容后缀）→ 不可粘
@@ -1277,7 +1068,6 @@ fn smart_pool_order(
 ) -> Vec<TargetPool> {
     let trae_stats = state.pool.stats();
     let wb_stats = state.wb_pool.stats();
-    let buddy_ai_stats = state.buddy_ai_pool.stats();
     let qoder_stats = state.qoder_pool.stats();
     // 倍率数据源：Buddy = wb 目录原始值（0 = 免费）；Qoder = 目录 credits 文本解析
     //（"x0.1 credits" → 0.1）；Trae 走 unified_catalog 的统一链（见下）。
@@ -1340,23 +1130,11 @@ fn smart_pool_order(
             )
         })
         .flatten();
-    // custom 组倍率键（v3 四池参与）：组内最小 rate 正常参与（rate=0 免费上游
-    // 可在 Smart 下自然胜出）；到期/积分两键无数据按后置处理，不阻塞排序
-    let custom_rate = sources
-        .custom
-        .iter()
-        .map(|m| m.rate)
-        .fold(None::<f64>, |acc, r| Some(acc.map_or(r, |a| a.min(r))));
     let key_of = |p: TargetPool| -> SmartKey {
         let ((earliest, total), rate) = match p {
             TargetPool::Trae => (trae_stats, trae_rate),
             TargetPool::Buddy => (wb_stats, buddy_rate),
-            // buddy-ai：同目录倍率（R-9 同账号体系定价同构），积分快照取国际池
-            TargetPool::BuddyAi => (buddy_ai_stats, buddy_rate),
             TargetPool::Qoder => (qoder_stats, qoder_rate),
-            // custom：到期 = i64::MAX 后置、倍率 = 组内最小 rate 正常参与、
-            // 积分和 = f64::MIN（-total = f64::MAX，第三键后置）
-            TargetPool::Custom => ((None, f64::MIN), custom_rate),
         };
         SmartKey {
             expire: earliest.filter(|e| *e > 0),
@@ -1449,24 +1227,6 @@ fn pool_health(
             }
             Ok(())
         }
-        TargetPool::BuddyAi => {
-            // 与 Buddy 同构：独立模型冷却表 + 独立池账号健康预检（§3.1 失败域隔离）
-            let model = final_buddy_model(sources);
-            let view = super::wb_route::WbView::intl(state.clone());
-            if super::wb_route::model_cooling_remaining(&view, &model).is_some() {
-                return Err(FallbackReason::ModelCooldown);
-            }
-            // issue #206：同构账号×模型冷却判定（独立冷却表）
-            if !state
-                .buddy_ai_pool
-                .has_selectable_matching(allowed, false, &|uid| {
-                    super::wb_route::account_model_cooling_remaining(&view, uid, &model).is_none()
-                })
-            {
-                return Err(FallbackReason::NoHealthyAccount);
-            }
-            Ok(())
-        }
         TargetPool::Trae => {
             if !state.pool.has_selectable_in(allowed, false) {
                 return Err(FallbackReason::NoHealthyAccount);
@@ -1508,20 +1268,6 @@ fn pool_health(
             }
             Ok(())
         }
-        // v3：custom 上游组健康判定——任一上游「未熔断且在 Key 白名单内」即可候选
-        // （M-2 预检感知白名单，与 custom_lb::pick_upstream 执行侧同口径：白名单
-        // 排除组内全部健康条目时判不健康走 fallback，避免执行侧 pick_next 返回
-        // None 才 503 exhausted、丢失本可成功的跨池回退）
-        TargetPool::Custom => {
-            if sources.custom.iter().any(|cm| {
-                !super::custom_lb::circuit_open(&cm.id)
-                    && allowed.map_or(true, |set| set.contains(&cm.id))
-            }) {
-                Ok(())
-            } else {
-                Err(FallbackReason::NoHealthyAccount)
-            }
-        }
     }
 }
 
@@ -1543,36 +1289,32 @@ fn final_buddy_model(sources: &ModelSources) -> String {
         .unwrap_or_default()
 }
 
-fn final_model_for(pool: TargetPool, sources: &ModelSources, request_model: &str) -> String {
+fn final_model_for(pool: TargetPool, sources: &ModelSources) -> String {
     match pool {
-        TargetPool::Buddy | TargetPool::BuddyAi => final_buddy_model(sources),
+        TargetPool::Buddy => final_buddy_model(sources),
         // Trae：后缀剥离后的基名（issue #31 T3.1；无后缀/透传语义 = 原名）
         TargetPool::Trae => sources.trae_final.0.clone(),
         // Qoder：目录归一化 id（去空白形态，执行路径据此 resolve 请求素材）
         TargetPool::Qoder => sources.qoder.clone().unwrap_or_default(),
-        TargetPool::Custom => request_model.to_string(),
     }
 }
 
 fn effort_for(pool: TargetPool, sources: &ModelSources) -> Option<String> {
     match pool {
-        TargetPool::Buddy | TargetPool::BuddyAi => {
-            sources.buddy.as_ref().and_then(|(_, h)| h.clone())
-        }
+        TargetPool::Buddy => sources.buddy.as_ref().and_then(|(_, h)| h.clone()),
         // Trae：路由级 effort 提示同样随池携带（routes 层统一档位 → wire 转换下发）
         TargetPool::Trae => sources.trae_final.1.clone(),
         // Qoder：v1 无路由级 effort 通道（思考档位由执行路径按目录条目解析）
         TargetPool::Qoder => None,
-        TargetPool::Custom => None,
     }
 }
 
 /// Max Mode 入口标志随池取值（issue #31 T4.2）：仅 Trae 池携带入口标志；实际注入
-/// 由 routes 层结合 efforts::TRAE_MAX_MODE_REF 门控，Buddy/Custom/Qoder 恒 false
+/// 由 routes 层结合 efforts::TRAE_MAX_MODE_REF 门控，Buddy/Qoder 恒 false
 fn max_mode_for(pool: TargetPool, sources: &ModelSources) -> bool {
     match pool {
         TargetPool::Trae => sources.trae_final.2,
-        TargetPool::Buddy | TargetPool::BuddyAi | TargetPool::Custom | TargetPool::Qoder => false,
+        TargetPool::Buddy | TargetPool::Qoder => false,
     }
 }
 
@@ -1593,8 +1335,7 @@ fn take_sticky(state: &Arc<ApiSharedState>, key: &str) -> Option<TargetPool> {
     map.get(key).map(|(p, _)| *p)
 }
 
-/// 池粘性 TTL 按胜出池取值（per-pool 三参数，F-76② 拆分版）：
-/// Custom（v3：custom 胜出后正常 record_sticky）无独立 TTL 配置，兜底取 Trae 值
+/// 池粘性 TTL 按胜出池取值（per-pool 三参数，F-76② 拆分版）
 ///
 /// 命名区分（勿混淆，issue 复核）：`*_pool_sticky_ttl_secs` = 池粘性 TTL
 /// （本函数唯一消费方，内存态 state.pool_sticky，重启即清）；`*_sticky_ttl_secs`
@@ -1602,9 +1343,8 @@ fn take_sticky(state: &Arc<ApiSharedState>, key: &str) -> Option<TargetPool> {
 /// 两条链路独立，此处取 pool 变体是正确取值
 fn pool_sticky_ttl_secs(state: &ApiSharedState, pool: TargetPool) -> u64 {
     let cell = match pool {
-        TargetPool::Trae | TargetPool::Custom => &state.trae_pool_sticky_ttl_secs,
+        TargetPool::Trae => &state.trae_pool_sticky_ttl_secs,
         TargetPool::Buddy => &state.wb_pool_sticky_ttl_secs,
-        TargetPool::BuddyAi => &state.buddy_ai_pool_sticky_ttl_secs,
         TargetPool::Qoder => &state.qoder_pool_sticky_ttl_secs,
     };
     cell.load(std::sync::atomic::Ordering::Relaxed)
@@ -1710,9 +1450,7 @@ mod tests {
             qoder_flash_free_rate: std::sync::atomic::AtomicBool::new(true),
             wb_sticky: super::super::wb_sticky::StickyStore::default(),
             model_cooldowns: std::sync::Mutex::new(HashMap::new()),
-            buddy_ai_model_cooldowns: std::sync::Mutex::new(HashMap::new()),
             wb_account_model_cooldowns: std::sync::Mutex::new(HashMap::new()),
-            buddy_ai_account_model_cooldowns: std::sync::Mutex::new(HashMap::new()),
             default_model: "deepseek-v4-flash".into(),
             data_dir: dir.clone(),
             total_requests: std::sync::atomic::AtomicU64::new(0),
@@ -1726,8 +1464,6 @@ mod tests {
             usage_dirty: std::sync::Mutex::new(Vec::new()),
             wb_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
             wb_probe_ok: std::sync::atomic::AtomicI64::new(-1),
-            buddy_ai_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
-            buddy_ai_probe_ok: std::sync::atomic::AtomicI64::new(-1),
             trae_jwt_refresh: None,
             trae_enabled: AtomicBool::new(true),
             // 遗留调度矩阵测试编码 Buddy/Trae 契约（§9.1）：按「Qoder 未启用」
@@ -1740,20 +1476,10 @@ mod tests {
             qoder_sanitize: AtomicBool::new(true),
             qoder_sticky: super::super::wb_sticky::StickyStore::default(),
             trae_sticky: super::super::wb_sticky::StickyStore::default(),
-            buddy_ai_sticky: super::super::wb_sticky::StickyStore::default(),
-            buddy_ai_hedge_threshold_ms: std::sync::atomic::AtomicU64::new(0),
-            buddy_ai_pool: super::super::pool::ApiPool::new(),
-            buddy_ai_enabled: AtomicBool::new(false),
-            buddy_ai_sticky_enabled: AtomicBool::new(false),
-            buddy_ai_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(300),
             wb_pseudo_stream: AtomicBool::new(false),
-            buddy_ai_pseudo_stream: AtomicBool::new(false),
             wb_retry_budget: std::sync::atomic::AtomicU32::new(0),
-            buddy_ai_retry_budget: std::sync::atomic::AtomicU32::new(0),
             pseudo_keepalive_secs: std::sync::atomic::AtomicU64::new(5),
             listen_host: std::sync::Mutex::new("127.0.0.1".to_string()),
-            custom_upstream_sticky: std::sync::Mutex::new(std::collections::HashMap::new()),
-            custom_lb_counters: std::sync::Mutex::new(std::collections::HashMap::new()),
         });
         Fixture { dir, state }
     }
@@ -1841,7 +1567,6 @@ mod tests {
                     token: "tk".into(),
                     domain: if trae { String::new() } else { "d".into() },
                     enterprise_id: String::new(),
-                    global_region: false,
                     credits: Some(10.0),
                     credits_expire_at: None,
                     credits_fetched_at: None,
@@ -1867,7 +1592,6 @@ mod tests {
                     token: "tk".into(),
                     domain: if trae { String::new() } else { "d".into() },
                     enterprise_id: String::new(),
-                    global_region: false,
                     credits: Some(10.0),
                     credits_expire_at: expire_at,
                     credits_fetched_at: None,
@@ -1887,7 +1611,6 @@ mod tests {
                     token: "tk".into(),
                     domain: "d".into(),
                     enterprise_id: String::new(),
-                    global_region: false,
                     credits: Some(10.0),
                     credits_expire_at: None,
                     credits_fetched_at: None,
@@ -1922,7 +1645,6 @@ mod tests {
 
     /// split_pool_prefix：合法前缀解析（trim/大小写宽容）；未知池名、
     /// 空裸名、无前缀 → None（原样透传，不误吞斜杠模型名）。
-    /// v3：custom 转正为合法前缀（锁池 Custom）
     #[test]
     fn t90_split_pool_prefix_parse() {
         assert_eq!(
@@ -1936,11 +1658,6 @@ mod tests {
         assert_eq!(
             split_pool_prefix(" buddy/ hy4 "),
             Some((TargetPool::Buddy, "hy4"))
-        );
-        // v3 决策 B：custom/ 前缀锁池转正
-        assert_eq!(
-            split_pool_prefix("custom/m1"),
-            Some((TargetPool::Custom, "m1"))
         );
         assert_eq!(split_pool_prefix("openai/gpt-4o"), None);
         assert_eq!(split_pool_prefix("trae/"), None);
@@ -1972,279 +1689,6 @@ mod tests {
             f.resolve("qoder/glm-5.3").unwrap_err(),
             DispatchError::NoHealthy(TargetPool::Qoder, _)
         ));
-    }
-
-    /// v3：同名 custom + trae/buddy 多源全部健康 → 按统一调度规则落 Buddy
-    /// （custom 尾部兜底位，不再 ⓪ 短路恒赢；替代原「custom 恒赢」断言）；
-    /// `custom/xxx` 前缀锁池直达；`trae/xxx` 前缀不被 custom 劫持。
-    /// 用 Priority 策略隔离 Smart 干扰（custom rate=0 免费在 Smart 下按设计可胜出，
-    /// 该行为由 Smart 排序键语义保证，不属本用例断言范围）
-    #[test]
-    fn t90_prefix_lock_not_hijacked_by_same_name_custom() {
-        let mut p = policy_default();
-        p.strategy = DispatchStrategy::Priority;
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&p));
-        f.seed_healthy(true);
-        f.seed_healthy(false);
-        let cm: super::super::custom_models::CustomModel = serde_json::from_value(json!({
-            "name": "glm-5.3",
-            "base_url": "https://custom.example.invalid",
-            "enabled": true
-        }))
-        .unwrap();
-        super::super::custom_models::upsert(&f.dir, cm).unwrap();
-        // v3：裸名按统一调度规则 → Buddy（默认候选序 custom 尾部兜底）
-        assert_eq!(
-            f.resolve_no_session("glm-5.3").unwrap().pool,
-            TargetPool::Buddy
-        );
-        // custom/ 前缀锁池直达（v3 决策 B 转正）
-        let r = f.resolve_no_session("custom/glm-5.3").unwrap();
-        assert_eq!(r.pool, TargetPool::Custom);
-        assert_eq!(r.model, "glm-5.3");
-        // 前缀锁池不被劫持：显式点名 Trae 池服务
-        let r = f.resolve_no_session("trae/glm-5.3").unwrap();
-        assert_eq!(r.pool, TargetPool::Trae);
-        assert_eq!(r.model, "glm-5.3");
-    }
-
-    /// v3 P4：纯 custom 模型（无同名 trae/buddy/qoder 源）= 唯一源直达 Custom
-    /// （主场景回归——自建中转等用法零行为变化）
-    #[test]
-    fn t91_custom_only_model_direct() {
-        let f = fixture(&["glm-5.3"], Some(&["hy4"]), Some(&policy_default()));
-        f.seed_healthy(true);
-        super::super::custom_models::upsert(
-            &f.dir,
-            serde_json::from_value(json!({
-                "name": "my-relay-model",
-                "base_url": "https://relay.example.invalid",
-                "enabled": true
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        let r = f.resolve_no_session("my-relay-model").unwrap();
-        assert_eq!(r.pool, TargetPool::Custom);
-        assert_eq!(r.model, "my-relay-model");
-    }
-
-    /// v3 P4：custom 组全熔断 + 多源 → 按候选序回退下一池（fallback_from=Custom）
-    #[test]
-    fn t91_custom_all_circuit_falls_back() {
-        let mut p = policy_default();
-        p.per_model
-            .insert("glm-5.3".into(), vec!["custom".into(), "trae".into()]);
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&p));
-        f.seed_healthy(true);
-        let cm: super::super::custom_models::CustomModel = serde_json::from_value(json!({
-            "name": "glm-5.3",
-            "base_url": "https://custom.example.invalid",
-            "enabled": true
-        }))
-        .unwrap();
-        let list = super::super::custom_models::upsert(&f.dir, cm).unwrap();
-        // 单条上游全熔断（组内任一未熔断即可用 → 记账唯一一条即整体不健康）
-        super::super::custom_lb::note_circuit_failure(
-            &list[0].id,
-            super::super::custom_lb::FailKind::Server,
-        );
-        let r = f.resolve_no_session("glm-5.3").unwrap();
-        assert_eq!(r.pool, TargetPool::Trae);
-        assert_eq!(r.fallback_from, Some(TargetPool::Custom));
-        assert!(f.app_log_contains(
-            "dispatch fallback: model=glm-5.3 pool=trae preferred=custom reason=no_healthy_account"
-        ));
-        super::super::custom_lb::clear_circuit(&list[0].id);
-    }
-
-    /// M-2：custom 白名单预检感知（正反对照）——Key 白名单排除组内全部健康条目
-    /// 时预检判不健康走跨池 fallback（而非执行侧 pick_next 返回 None 才 503
-    /// exhausted）；白名单条目健康时照常落 Custom。
-    /// seed_key 须在首次 resolve 之前调用（constraints_for 经 KEYS_STATE 首读固化
-    /// 内存副本）；CustomModel 显式唯一 id 隔离进程级全局熔断表
-    #[test]
-    fn t91_custom_whitelist_excluded_falls_back() {
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
-        f.seed_healthy(true);
-        // 绑定 custom + 白名单仅含 cm-whitelist0001（bind Key → pool_constraints
-        // 旧语义生效）；两条 custom 均显式唯一 id
-        f.seed_key("k-cw", "custom", &["cm-whitelist0001"]);
-        let cm1: super::super::custom_models::CustomModel = serde_json::from_value(json!({
-            "id": "cm-whitelist0001",
-            "name": "glm-5.3",
-            "base_url": "https://custom-a.example.invalid",
-            "enabled": true
-        }))
-        .unwrap();
-        let cm2: super::super::custom_models::CustomModel = serde_json::from_value(json!({
-            "id": "cm-excluded00001",
-            "name": "glm-5.3",
-            "base_url": "https://custom-b.example.invalid",
-            "enabled": true
-        }))
-        .unwrap();
-        super::super::custom_models::upsert(&f.dir, cm1).unwrap();
-        super::super::custom_models::upsert(&f.dir, cm2).unwrap();
-
-        // 反对照：白名单条目熔断 → 组内全部健康条目被白名单排除 → 预检不健康
-        // → 落 Trae（fallback_from=Custom），而非留到执行侧 503。
-        // 用 Auth 类 600s 长窗记账（pool_health 仅判 circuit_open，不分类别）：
-        // Server 类基准窗仅 30s，全量并行跑时 constraints_for 可能在 KEYS_STATE
-        // 锁上被其他测试的 vault 加密操作阻塞超 30s，窗口过期会假失败
-        super::super::custom_lb::note_circuit_failure(
-            "cm-whitelist0001",
-            super::super::custom_lb::FailKind::Auth,
-        );
-        let r = f.resolve_key("glm-5.3", "k-cw").unwrap();
-        assert_eq!(
-            r.pool,
-            TargetPool::Trae,
-            "白名单排除全部健康条目须走跨池回退"
-        );
-        assert_eq!(r.fallback_from, Some(TargetPool::Custom));
-        assert!(f.app_log_contains(
-            "dispatch fallback: model=glm-5.3 pool=trae preferred=custom reason=no_healthy_account"
-        ));
-
-        // 正对照：白名单条目熔断清除 → 预检健康 → 照常落 Custom
-        super::super::custom_lb::clear_circuit("cm-whitelist0001");
-        let r = f.resolve_key("glm-5.3", "k-cw").unwrap();
-        assert_eq!(
-            r.pool,
-            TargetPool::Custom,
-            "白名单内条目健康时正常命中 custom"
-        );
-        super::super::custom_lb::clear_circuit("cm-whitelist0001");
-    }
-
-    /// v3 P4：custom/xxx 前缀锁池 + 组全熔断 → NoHealthy(Custom) 显式报错
-    /// 不跨池回退（单池候选语义）
-    #[test]
-    fn t91_custom_prefix_lock_errors_when_exhausted() {
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
-        f.seed_healthy(true);
-        f.seed_healthy(false);
-        let cm: super::super::custom_models::CustomModel = serde_json::from_value(json!({
-            "name": "glm-5.3",
-            "base_url": "https://custom.example.invalid",
-            "enabled": true
-        }))
-        .unwrap();
-        let list = super::super::custom_models::upsert(&f.dir, cm).unwrap();
-        super::super::custom_lb::note_circuit_failure(
-            &list[0].id,
-            super::super::custom_lb::FailKind::Server,
-        );
-        assert!(matches!(
-            f.resolve_no_session("custom/glm-5.3").unwrap_err(),
-            DispatchError::NoHealthy(TargetPool::Custom, _)
-        ));
-        super::super::custom_lb::clear_circuit(&list[0].id);
-    }
-
-    /// v3 决策 C：Key 绑定 custom + 同名多源 → 落 custom（绑定优先）
-    #[test]
-    fn t91_bind_custom_prefers_custom() {
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
-        f.seed_healthy(true);
-        f.seed_healthy(false);
-        super::super::custom_models::upsert(
-            &f.dir,
-            serde_json::from_value(json!({
-                "name": "glm-5.3",
-                "base_url": "https://custom.example.invalid",
-                "enabled": true
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        f.seed_key("k-custom", "custom", &[]);
-        assert_eq!(
-            f.resolve_key("glm-5.3", "k-custom").unwrap().pool,
-            TargetPool::Custom
-        );
-    }
-
-    /// v3 P4：per_model 数组写 "custom"（任意位置）→ 校验放行且生效
-    #[test]
-    fn t91_per_model_custom_position() {
-        let mut p = policy_default();
-        p.per_model
-            .insert("glm-5.3".into(), vec!["custom".into(), "buddy".into()]);
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&p));
-        f.seed_healthy(true);
-        f.seed_healthy(false);
-        super::super::custom_models::upsert(
-            &f.dir,
-            serde_json::from_value(json!({
-                "name": "glm-5.3",
-                "base_url": "https://custom.example.invalid",
-                "enabled": true
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            f.resolve_no_session("glm-5.3").unwrap().pool,
-            TargetPool::Custom
-        );
-        // load_policy 防御过滤后 custom 条目保留（不再被 parse=None 过滤丢弃）
-        let loaded = load_policy(&f.dir);
-        assert_eq!(
-            loaded.per_model.get("glm-5.3").map(|v| v.join(",")),
-            Some("custom,buddy".to_string())
-        );
-    }
-
-    /// v3 §7.4：Smart 重排四池——custom rate=0（免费）+ trae 同名（rate 未声明）
-    /// → Smart 按倍率键 custom 胜出（无 per_model/priority 显式覆盖时）
-    #[test]
-    fn t91_smart_free_custom_wins_over_trae() {
-        let f = fixture(&["glm-5.3"], Some(&["hy4"]), Some(&policy_default()));
-        f.seed_healthy(true);
-        super::super::custom_models::upsert(
-            &f.dir,
-            serde_json::from_value(json!({
-                "name": "glm-5.3",
-                "base_url": "https://custom.example.invalid",
-                "enabled": true,
-                "rate": 0.0
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        // 默认 Smart 策略：可用源 = trae + custom ≥2 → 重排生效；
-        // custom rate=0（免费）< trae 未声明（f64::MAX 后置）→ custom 胜出
-        assert_eq!(
-            f.resolve_no_session("glm-5.3").unwrap().pool,
-            TargetPool::Custom
-        );
-    }
-
-    /// v3 §7.4：同名双源 trae 不健康（池空 = 无健康账号）→ 序回退落 custom
-    /// （per_model ["trae","custom"] 显式序；fallback 管线复用）
-    #[test]
-    fn t91_trae_unhealthy_falls_back_custom() {
-        let mut p = policy_default();
-        p.strategy = DispatchStrategy::Priority;
-        p.per_model
-            .insert("glm-5.3".into(), vec!["trae".into(), "custom".into()]);
-        let f = fixture(&["glm-5.3"], Some(&["hy4"]), Some(&p));
-        // 不 seed trae 池（空池 = 无健康账号）；custom 组健康
-        super::super::custom_models::upsert(
-            &f.dir,
-            serde_json::from_value(json!({
-                "name": "glm-5.3",
-                "base_url": "https://custom.example.invalid",
-                "enabled": true
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        let r = f.resolve_no_session("glm-5.3").unwrap();
-        assert_eq!(r.pool, TargetPool::Custom);
-        assert_eq!(r.fallback_from, Some(TargetPool::Trae));
     }
 
     /// 覆写 Buddy 目录为仅含 `keep` 的显式条目（builtin_rev 拉平退出内置重建）：
@@ -2653,7 +2097,7 @@ mod tests {
         std::fs::create_dir_all(&dir).ok();
         let mut p = DispatchPolicy::default();
         p.reserve_credits_by_pool.insert("qoder".into(), 0.0);
-        p.reserve_credits_by_pool.insert("Buddy-AI".into(), 8.0);
+        p.reserve_credits_by_pool.insert("buddy".into(), 8.0);
         p.reserve_credits_by_pool.insert("not_a_pool".into(), 99.0);
         p.reserve_credits_by_pool.insert("trae".into(), -5.0);
         crate::store::db(&dir)
@@ -2662,8 +2106,8 @@ mod tests {
         let loaded = super::load_policy(&dir);
         // 非法池名被丢弃
         assert!(!loaded.reserve_credits_by_pool.contains_key("not_a_pool"));
-        // 大小写/带空格形态归一为规范池名
-        assert_eq!(loaded.reserve_for("buddy-ai"), 8.0);
+        // 合法值原样保留
+        assert_eq!(loaded.reserve_for("buddy"), 8.0);
         // 负值归零
         assert_eq!(loaded.reserve_for("trae"), 0.0);
         assert_eq!(loaded.reserve_for("qoder"), 0.0);
@@ -2680,142 +2124,6 @@ mod tests {
         assert_eq!(r1.pool, TargetPool::Buddy);
         // 粘性表为空
         assert!(f.state.pool_sticky.lock().unwrap().is_empty());
-    }
-
-    // ---------- 阶段 2 审查修复：Intl 专属模型源判定 ----------
-
-    /// Intl 专属 id（仅 builtin_buddy_ai 目录，CN 目录无）：国际档开启时折入
-    /// buddy 源后路由 buddy-ai 池；原实现 buddy_hit=None 落 Trae 透传语义被误
-    /// 路由 Trae 上游。
-    /// 同时固化：Buddy(CN) 池不得服务 Intl 专属模型（available 门控）；
-    /// 国际档关闭时不折入、恢复 Trae 透传既有语义（审查修复 第1项）；
-    /// CN 目录模型 WbDisabled 语义不变
-    #[test]
-    fn t_intl_only_model_routes_buddy_ai_pool() {
-        use std::sync::atomic::Ordering;
-        // Intl 专属模型 + buddy-ai 开启且池健康 → BuddyAi 池
-        let f = fixture(&["unrelated-trae"], Some(&["hy4"]), Some(&policy_default()));
-        f.state.wb_enabled.store(false, Ordering::Relaxed);
-        f.state.trae_enabled.store(false, Ordering::Relaxed);
-        f.state.buddy_ai_enabled.store(true, Ordering::Relaxed);
-        f.state.buddy_ai_pool.sync_from_wb(
-            &[super::super::pool::WbSyncAccount {
-                uid: "g1".into(),
-                name: "intl".into(),
-                token: "tk".into(),
-                domain: "www.workbuddy.ai".into(),
-                enterprise_id: String::new(),
-                global_region: true,
-                credits: Some(10.0),
-                credits_expire_at: None,
-                credits_fetched_at: None,
-                needs_relogin: false,
-                group_id: String::new(),
-            }],
-            &["g1".to_string()],
-        );
-        let r = f
-            .resolve("deepseek-v4.1-flash")
-            .expect("Intl 专属模型应可调度");
-        assert_eq!(r.pool, TargetPool::BuddyAi);
-        assert_eq!(r.model, "deepseek-v4.1-flash");
-
-        // 审查修复（第1项）：国际档关闭时 Intl 专属 id 不折入 buddy 源 → 恢复
-        // Trae 透传既有语义（原实现无条件折入 → 四源全不可用 503 NoHealthy(Trae)，
-        // 被误判为「Trae 池耗尽」）
-        let f2 = fixture(&["unrelated-trae"], Some(&["hy4"]), Some(&policy_default()));
-        f2.state.wb_enabled.store(false, Ordering::Relaxed);
-        f2.seed_healthy(true);
-        let r2 = f2
-            .resolve("deepseek-v4.1-flash")
-            .expect("国际档关闭时 Intl 专属 id 应恢复 Trae 透传");
-        assert_eq!(r2.pool, TargetPool::Trae);
-        assert_eq!(r2.model, "deepseek-v4.1-flash");
-
-        // CN 目录模型不受 Intl 折入影响：wb 关闭 → WbDisabled 语义保持
-        //（hy4 仅 CN 目录，不在 Intl 17 表/Qoder 目录）
-        let f3 = fixture(&["unrelated-trae"], Some(&["hy4"]), Some(&policy_default()));
-        f3.state.wb_enabled.store(false, Ordering::Relaxed);
-        f3.state.trae_enabled.store(false, Ordering::Relaxed);
-        f3.state.buddy_ai_enabled.store(false, Ordering::Relaxed);
-        match f3.resolve("hy4") {
-            Err(DispatchError::WbDisabled) => {}
-            other => panic!("CN 模型 wb 关闭应报 WbDisabled，实际 {other:?}"),
-        }
-    }
-
-    /// 审查修复（第2项）：国际档开启时 CN 专属模型不静默路由国际池——
-    /// available/available_count 门控（intl_only ‖ in_both）：国际池积分远高于
-    /// CN 池，修复前 Smart 重排会把 hy4 切到 BuddyAi；修复后 BuddyAi 不计入
-    /// 可用源（count=1 不触发重排）→ Buddy 胜出。
-    /// wb 关闭时 CN 专属模型仍报 WbDisabled（第3项：不因国际档开启被静默绕过）
-    #[test]
-    fn t_intl_on_cn_only_model_not_routed_buddy_ai() {
-        use std::sync::atomic::Ordering;
-        let f = fixture(&["unrelated-trae"], Some(&["hy4"]), Some(&policy_default()));
-        f.state.buddy_ai_enabled.store(true, Ordering::Relaxed);
-        f.seed_healthy(true);
-        f.seed_healthy(false);
-        f.state.buddy_ai_pool.sync_from_wb(
-            &[super::super::pool::WbSyncAccount {
-                uid: "g1".into(),
-                name: "intl".into(),
-                token: "tk".into(),
-                domain: "www.workbuddy.ai".into(),
-                enterprise_id: String::new(),
-                global_region: true,
-                credits: Some(100.0),
-                credits_expire_at: None,
-                credits_fetched_at: None,
-                needs_relogin: false,
-                group_id: String::new(),
-            }],
-            &["g1".to_string()],
-        );
-        let r = f.resolve_no_session("hy4").expect("CN 专属模型应可调度");
-        assert_eq!(r.pool, TargetPool::Buddy);
-        // wb 关闭 + 国际档开启：CN 专属模型仍显式报 WbDisabled（不静默走国际池）
-        f.state.wb_enabled.store(false, Ordering::Relaxed);
-        assert_eq!(
-            f.resolve_no_session("hy4").unwrap_err(),
-            DispatchError::WbDisabled
-        );
-    }
-
-    /// 审查修复（第2项）：双收录模型（CN+Intl 同收录）国际档开启时可走国际池
-    #[test]
-    fn t_in_both_model_routes_buddy_ai_when_intl_on() {
-        use std::sync::atomic::Ordering;
-        // glm-5.3 同时收录于 CN 与 Intl 目录；wb 关 + trae 关 + 国际档开
-        let f = fixture(
-            &["unrelated-trae"],
-            Some(&["glm-5.3"]),
-            Some(&policy_default()),
-        );
-        f.state.wb_enabled.store(false, Ordering::Relaxed);
-        f.state.trae_enabled.store(false, Ordering::Relaxed);
-        f.state.buddy_ai_enabled.store(true, Ordering::Relaxed);
-        f.state.buddy_ai_pool.sync_from_wb(
-            &[super::super::pool::WbSyncAccount {
-                uid: "g1".into(),
-                name: "intl".into(),
-                token: "tk".into(),
-                domain: "www.workbuddy.ai".into(),
-                enterprise_id: String::new(),
-                global_region: true,
-                credits: Some(10.0),
-                credits_expire_at: None,
-                credits_fetched_at: None,
-                needs_relogin: false,
-                group_id: String::new(),
-            }],
-            &["g1".to_string()],
-        );
-        let r = f
-            .resolve("glm-5.3")
-            .expect("双收录模型国际档开启应可走国际池");
-        assert_eq!(r.pool, TargetPool::BuddyAi);
-        assert_eq!(r.model, "glm-5.3");
     }
 
     // ---------- 策略加载与合法性 ----------
@@ -3037,28 +2345,6 @@ mod tests {
         assert_eq!(r.fallback_from, None);
         assert_eq!(r.fallback_chain.len(), 1);
         assert_eq!(r.fallback_chain[0].pool, TargetPool::Trae);
-    }
-
-    /// 审查 A-4：Custom 胜出时后续健康池不进链——custom 上游组内自冗余
-    ///（组内熔断/换上游自理），链上候选无人消费，收链纯噪音
-    #[test]
-    fn t81_custom_win_skips_chain_collection() {
-        // per_model 把 custom 排前：custom 胜出（上游健康），Trae 健康 → 门控下不进链
-        let mut p = policy_default();
-        p.per_model
-            .insert("glm-5.3".into(), vec!["custom".into(), "trae".into()]);
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&p));
-        f.seed_healthy(true);
-        let cm: super::super::custom_models::CustomModel = serde_json::from_value(json!({
-            "name": "glm-5.3",
-            "base_url": "https://custom.example.invalid",
-            "enabled": true
-        }))
-        .unwrap();
-        super::super::custom_models::upsert(&f.dir, cm).unwrap();
-        let r = f.resolve_no_session("glm-5.3").unwrap();
-        assert_eq!(r.pool, TargetPool::Custom);
-        assert!(r.fallback_chain.is_empty());
     }
 
     /// 审查 M-1：priority 配置重复池（[buddy, trae, buddy]）且 Buddy 胜出时，
@@ -3606,7 +2892,7 @@ mod tests {
         assert!(!msg2.contains("hint="), "{msg2}");
     }
 
-    /// issue #136 hint 按根因分流（Case A）：混合白名单条目全指向其他池（buddy-ai）
+    /// issue #136 hint 按根因分流（Case A）：混合白名单条目全指向其他池（qoder）
     /// → trae 池被整体排除（whitelist=0），hint 列出约束涉及池并点明「本次请求由
     /// 本池提供」；白名单含本池条目但均不可用的 Case B 文案由 t40 覆盖（前缀不变）
     #[test]
@@ -3614,10 +2900,10 @@ mod tests {
         let f = fixture(&[], None, None);
         f.seed_healthy(true); // trae 池健康账号 t1（healthy=1，在作用域外）
                               // 先种满全部 Key 再断言：constraints_for 首读后走内存缓存，后续直写不可见
-        f.seed_key("k1", "", &["buddy-ai:u1", "buddy-ai:u2"]); // 白名单仅国际版账号
-                                                               // 专一锁他池变体：白名单指向 buddy-ai + 专一指向 qoder → trae 整体排除
-                                                               // （dedicated 不随行，且 dedicated 指向池对约束涉及池列表有可见增量 qoder）
-        f.seed_key_cfg("k2", "", &["buddy-ai:u1"], "dedicated", "qoder:u9");
+        f.seed_key("k1", "", &["qoder:u1", "qoder:u2"]); // 白名单仅其他池账号
+                                                         // 专一锁他池变体：白名单指向 qoder + 专一指向 buddy → trae 整体排除
+                                                         // （dedicated 不随行，且 dedicated 指向池对约束涉及池列表有可见增量 buddy）
+        f.seed_key_cfg("k2", "", &["qoder:u1"], "dedicated", "buddy:u9");
 
         let msg = super::super::routes::no_healthy_detail(&f.state, TargetPool::Trae, "k1");
         assert!(msg.contains("pool=trae healthy=1"), "{msg}");
@@ -3626,7 +2912,7 @@ mod tests {
             "白名单条目全指向其他池 → trae 作用域空集: {msg}"
         );
         assert!(
-            msg.contains("hint=该 Key 的账号约束均指向其他资源池（buddy-ai）"),
+            msg.contains("hint=该 Key 的账号约束均指向其他资源池（qoder）"),
             "{msg}"
         );
         assert!(msg.contains("未包含 trae 池账号"), "{msg}");
@@ -3641,7 +2927,7 @@ mod tests {
             "非归属池排除分支 dedicated 不随行: {msg2}"
         );
         assert!(
-            msg2.contains("hint=该 Key 的账号约束均指向其他资源池（buddy-ai/qoder）"),
+            msg2.contains("hint=该 Key 的账号约束均指向其他资源池（qoder/buddy）"),
             "dedicated 指向池应并入约束涉及池列表: {msg2}"
         );
     }
@@ -3657,12 +2943,9 @@ mod tests {
         let view = super::super::wb_route::WbView::wb(f.state.clone());
         let mk_sources = |m: &str| ModelSources {
             buddy: Some((m.to_string(), None)),
-            buddy_intl_only: false,
-            buddy_in_both: false,
             trae: false,
             trae_final: (m.to_string(), None, false),
             qoder: None,
-            custom: Vec::new(),
         };
         let sources = mk_sources("kimi");
 
@@ -3703,7 +2986,7 @@ mod tests {
     fn t40c_dispatch_exhausted_logs_per_pool_reasons() {
         let f = fixture(&["glm-5.3"], None, None);
         f.seed_healthy(true); // trae 池健康账号 t1（会被 Key 白名单排除）
-        f.seed_key("k1", "", &["buddy-ai:u1"]); // 混合白名单仅国际版账号
+        f.seed_key("k1", "", &["qoder:u1"]); // 混合白名单仅其他池账号
 
         // buddy 无源目录走内置表 → 源存在但 wb_pool 无账号 → no_healthy_account；
         // trae 有源但 Key 作用域空集 → no_healthy_account；qoder 开关关闭 → switch_off
@@ -3833,30 +3116,6 @@ mod tests {
         assert_eq!(
             r.model, "hy4-preview",
             "空白名单不限 → 后台任务降级取目录最低倍率"
-        );
-    }
-
-    /// 审查 #19 Case A 回归锁定：国际档开启 + 双收录模型（glm-5.3 ∈ CN∩Intl），
-    /// 降级候选须限 CN∩Intl 交集（防降级后发往 buddy-ai 池上游模型不存在）——
-    /// CN 专属的 hy4-preview(0.00) 被排除，交集内最低价为 hy3(0.00)。
-    /// 与 t38（国际档关闭不过滤）构成双向口径。
-    #[test]
-    fn t38a_bg_downgrade_intl_filter_requires_intl_enabled() {
-        let f = fixture(&["glm-5.3"], Some(&["glm-5.3"]), Some(&policy_default()));
-        f.seed_healthy(false);
-        f.state
-            .buddy_ai_enabled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        f.state
-            .wb_bg_downgrade
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        super::super::unified_catalog::save_whitelist(&f.dir, &[]).unwrap();
-        let bg = json!({"model": "glm-5.3", "max_tokens": 16,
-               "messages": [{"role": "user", "content": "生成标题"}]});
-        let r = resolve_target(&f.state, "glm-5.3", &bg, None).unwrap();
-        assert_eq!(
-            r.model, "hy3",
-            "国际档开启 + 双收录 → 降级候选限 CN∩Intl 交集最低价（hy4-preview 非 Intl 收录被排除）"
         );
     }
 

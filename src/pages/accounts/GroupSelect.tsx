@@ -1,4 +1,4 @@
-import type { GroupView } from '../../types';
+import type { GroupView } from "../../types";
 
 export function GroupSelect({
   value,
@@ -11,7 +11,7 @@ export function GroupSelect({
 }) {
   return (
     <select
-      value={value ?? ''}
+      value={value ?? ""}
       onChange={(e) => onChange(e.target.value || null)}
       className="input !py-1 !text-xs w-32"
     >

@@ -3,54 +3,38 @@
 
 export type ViewKey =
   // 跨平台总览（侧栏常驻入口，平台无关）
-  | 'overview'
-  | 'dashboard'
-  | 'accounts'
-  | 'checkin'
-  | 'credits'
-  | 'logs'
-  | 'api-service'
-  | 'settings'
-  // 豆包应用页面（侧边栏应用切换 Tab → 豆包）
-  | 'doubao-overview'
-  | 'doubao-accounts'
-  | 'doubao-checkin'
-  | 'doubao-quota'
-  | 'doubao-settings'
+  | "overview"
+  | "dashboard"
+  | "accounts"
+  | "checkin"
+  | "credits"
+  | "logs"
+  | "api-service"
+  | "settings"
   // Buddy 应用页面（侧边栏应用切换 Tab → Buddy，批次1）
-  | 'buddy-overview'
-  | 'buddy-accounts'
-  | 'buddy-checkin'
-  | 'buddy-credits'
-  | 'buddy-api-service'
-  | 'buddy-settings'
+  | "buddy-overview"
+  | "buddy-accounts"
+  | "buddy-checkin"
+  | "buddy-credits"
+  | "buddy-api-service"
+  | "buddy-settings"
   // Qoder 应用页面（F-80：IDE / Work / CLI 三端，单一 Tab 承载）
-  | 'qoder-overview'
-  | 'qoder-accounts'
-  | 'qoder-checkin'
-  | 'qoder-credits'
-  | 'qoder-api-service'
-  | 'qoder-settings'
-  // BuddyAI 应用页面（buddy-ai 国际版独立池；六页子导航对齐国内 Buddy，应用显示默认不展示）
-  | 'buddyai-overview'
-  | 'buddyai-accounts'
-  | 'buddyai-checkin'
-  | 'buddyai-credits'
-  | 'buddyai-api-service'
-  | 'buddyai-settings';
+  | "qoder-overview"
+  | "qoder-accounts"
+  | "qoder-checkin"
+  | "qoder-credits"
+  | "qoder-api-service"
+  | "qoder-settings";
 
-/** 侧边栏应用切换（左下角 Tab）：Trae 当前菜单 / Buddy / Qoder（F-80）/ 豆包 / BuddyAI（buddy-ai 国际版） */
-export type AppKey = 'trae' | 'buddy' | 'qoder' | 'doubao' | 'buddy-ai';
+/** 侧边栏应用切换（左下角 Tab）：Trae 当前菜单 / Buddy / Qoder（F-80） */
+export type AppKey = "trae" | "buddy" | "qoder";
 
 /** 各应用的默认落地页 */
 export const APP_HOME_VIEW: Record<AppKey, ViewKey> = {
-  trae: 'dashboard',
-  buddy: 'buddy-overview',
-  qoder: 'qoder-overview',
-  doubao: 'doubao-overview',
-  'buddy-ai': 'buddyai-overview',
+  trae: "dashboard",
+  buddy: "buddy-overview",
+  qoder: "qoder-overview",
 };
-
 
 export interface EnvStatus {
   installed: boolean;
@@ -272,7 +256,6 @@ export interface AppLocate {
   source: string;
 }
 
-
 export interface DiscoveredAccount {
   user_id: string;
   /** 账户中心（dc）uid —— 与账号池 Cloud-IDE id 体系不同，仅诊断展示 */
@@ -359,7 +342,7 @@ export interface TagView {
   uids: string[];
 }
 
-export type JwtStatus = 'ok' | 'warn' | 'expired' | 'unknown';
+export type JwtStatus = "ok" | "warn" | "expired" | "unknown";
 
 export interface JwtParseResult {
   user_id: string | null;
@@ -391,31 +374,6 @@ export interface Settings {
   retry: number;
   notify: string;
   trae_cn_path: string | null;
-  doubao_path: string | null;
-  /** 豆包会话续期保活端点（null = 用 doubao.com 首页滑动续期） */
-  doubao_renew_url: string | null;
-  /** 豆包会员额度接口（抓包固化后填入；null = 额度查询不可用） */
-  doubao_quota_url: string | null;
-  /** 豆包快照可选纳入 Default/IndexedDB（对话历史等完整状态随账号迁移；体积代价大） */
-  doubao_snapshot_include_idb: boolean;
-  /** issue #147：豆包会话每日续期应用内调度开关（默认开，环境配置页可关） */
-  doubao_keepalive_enabled: boolean;
-  /** issue #147：豆包会员额度每日巡检应用内调度开关（默认开，环境配置页可关） */
-  doubao_quota_enabled: boolean;
-  /** 豆包每日签到调度开关（默认开，环境配置页可关） */
-  doubao_checkin_enabled: boolean;
-  /** 豆包每日签到时刻 HH:MM（默认 09:15，任务配置页可改） */
-  doubao_checkin_hhmm: string;
-  /** 豆包 probe 自动保活（方案 A，默认开）：签到前 probe 缺失/过期时自动开代理+切客户端抓包对齐 */
-  doubao_probe_auto_keepalive: boolean;
-  /** 豆包保活单账号等待抓包秒数（默认 75；0/未配置 = 回退默认；后端读取侧 clamp 1..=600） */
-  doubao_probe_keepalive_wait_secs: number | null;
-  /** 豆包数据同步模式：off/hourly/every_hours/every_days/daily（默认 every_hours） */
-  doubao_sync_mode: string;
-  /** 豆包数据同步 every_hours 间隔小时数（1-24，默认 2） */
-  doubao_sync_hours: string;
-  /** 豆包数据同步 daily 模式时刻 HH:MM（默认 23:50） */
-  doubao_sync_hhmm: string;
   /** WorkBuddy 桌面版 exe 手动路径（环境配置页） */
   workbuddy_path: string | null;
   /** CodeBuddy 桌面版 exe 手动路径（环境配置页） */
@@ -528,45 +486,10 @@ export interface Settings {
    * 未提及的应用由 getOrderedApps 按默认顺序补在末尾——新版本新增应用对老配置天然兼容
    */
   app_order: AppKey[];
-  /**
-   * BuddyAI（buddy-ai 国际版）应用 Tab 显示开关（默认 false = 不展示）。
-   * 独立于 hidden_apps：存量配置 hidden_apps 已持久化为 []，借道隐藏列表无法
-   * 区分「默认隐藏」与「用户显式取消隐藏」，故用 opt-in 字段；
-   * 系统设置-应用显示面板勾选后生效
-   */
-  buddy_ai_visible: boolean;
-  /** buddy-ai 每日活跃打卡调度开关（默认关，国际档显式开启制） */
-  buddy_ai_checkin_enabled: boolean;
-  /** buddy-ai 打卡调度时刻 HH:MM（默认 09:20） */
-  buddy_ai_checkin_hhmm: string;
-  /** buddy-ai 打卡多账号间隔秒（默认 3，0 = 关闭） */
-  buddy_ai_checkin_gap_secs: number | null;
-  /** buddy-ai 凭证兜底续期调度开关（默认开，lazy 48h——AT 到期前 48h 内才真正刷新） */
-  buddy_ai_renew_enabled: boolean;
-  /** buddy-ai 凭证兜底续期时刻 HH:MM（默认 10:35） */
-  buddy_ai_renew_hhmm: string;
-  /** buddy-ai 积分数据每日同步开关（默认开；旧键，新装由 mode 派生） */
-  buddy_ai_credits_sync_enabled: boolean;
-  /** buddy-ai 积分同步时刻 HH:MM（默认 23:45） */
-  buddy_ai_credits_sync_hhmm: string;
-  /** buddy-ai 积分同步模式：off | hourly | every_hours | every_days | daily（空 = 旧数据） */
-  buddy_ai_credits_sync_mode: string;
-  /** buddy-ai 积分同步间隔小时数（every_hours 模式，默认 2，1..24） */
-  buddy_ai_credits_sync_hours: string;
-  /** buddy-ai 积分同步间隔天数（every_days 模式，默认 1，1..30） */
-  buddy_ai_credits_sync_days: string;
-  /** buddy-ai 模型目录每日同步开关（默认开） */
-  buddy_ai_catalog_sync_enabled: boolean;
-  /** buddy-ai 模型目录同步时刻 HH:MM（默认 05:55） */
-  buddy_ai_catalog_sync_hhmm: string;
-  /** WorkBuddy AI 国际版 exe 手动路径（BuddyAI 环境配置页；null = 自动检测） */
-  workbuddy_ai_path: string | null;
-  /** CodeBuddy AI 国际客户端 exe 手动路径（null = 自动检测） */
-  codebuddy_ai_path: string | null;
 }
 
 /** F-74：会话域（WorkBuddy = ~/.workbuddy，CodeBuddy = ~/.codebuddy） */
-export type BuddyChatApp = 'WorkBuddy' | 'CodeBuddy';
+export type BuddyChatApp = "WorkBuddy" | "CodeBuddy";
 
 export interface CheckinOpts {
   scope: string;
@@ -575,9 +498,10 @@ export interface CheckinOpts {
   skip_expired: boolean;
 }
 
-export type CheckinAccountStatus = 'pending' | 'already' | 'success' | 'fail' | 'skip';
+export type CheckinAccountStatus =
+  "pending" | "already" | "success" | "fail" | "skip";
 /** 跳过原因（status=skip 时）：checked_in=已签 / expired=JWT 过期 / cooldown=冷却中 */
-export type CheckinSkipReason = 'checked_in' | 'expired' | 'cooldown';
+export type CheckinSkipReason = "checked_in" | "expired" | "cooldown";
 
 export interface CheckinAccountResult {
   index: number;
@@ -649,7 +573,7 @@ export interface ApiLogEntry {
   path: string;
   /** 网关 API Key 展示名（匿名 = "-"） */
   keyName: string;
-  /** 实际服务池（trae/buddy/buddy-ai/qoder/custom；调度早退行 = "-"） */
+  /** 实际服务池（trae/buddy/qoder；调度早退行 = "-"） */
   pool: string;
   model: string;
   /** 实际服务账号名（未取号 = "-"） */
@@ -713,7 +637,7 @@ export interface ApiServiceStatus {
  *  disabled 为 L1 显式静态禁用（issue #145 渠道内单模型开关，meta.enabled=false），
  *  与运行时 enabled 徽章不同构：disabled 源不参与调度且不对外发布） */
 export interface UnifiedModelSource {
-  pool: 'trae' | 'buddy' | 'buddy-ai' | 'qoder' | 'custom';
+  pool: "trae" | "buddy" | "qoder";
   rate: number | null;
   enabled: boolean;
   /** L1 显式禁用（issue #145）：true = 该源被管理端单模型开关停用 */
@@ -754,7 +678,7 @@ export interface UnifiedModel {
 
 /** 模型同义组成员（某资源池内的真实模型 id） */
 export interface ModelAliasMember {
-  /** 资源池：trae/buddy/buddy-ai/qoder/custom */
+  /** 资源池：trae/buddy/qoder */
   pool: string;
   /** 该池上游真实模型 id */
   model: string;
@@ -782,8 +706,8 @@ export interface ModelAliasFile {
 /** 池间调度策略（data/dispatch_policy.json；dispatch_policy_get/set） */
 export interface DispatchPolicy {
   /** smart = 智能调度（默认：到期→倍率/免费→积分多）；priority = 固定优先级 */
-  strategy: 'smart' | 'priority';
-  /** 池优先级（priority 模式或 smart 并列时生效；取值 trae/buddy/buddy-ai/qoder） */
+  strategy: "smart" | "priority";
+  /** 池优先级（priority 模式或 smart 并列时生效；取值 trae/buddy/qoder） */
   priority: string[];
   /** 模型级覆盖（键 canonical_id；显式覆盖不做智能重排） */
   per_model: Record<string, string[]>;
@@ -794,7 +718,7 @@ export interface DispatchPolicy {
   /** 账号保留剩余积分（issue #91）：剩余 ≤ 该值的账号暂停调度（0 = 关闭），默认 50。
    *  作为未单独配置的池的兜底值（池级覆盖见 reserve_credits_by_pool） */
   reserve_credits: number;
-  /** 按池的保留积分覆盖（池名 trae/buddy/buddy-ai/qoder/custom → 阈值）；
+  /** 按池的保留积分覆盖（池名 trae/buddy/qoder → 阈值）；
    *  缺键 = 沿用 reserve_credits；0 = 该池关闭该过滤 */
   reserve_credits_by_pool?: Record<string, number>;
   updated_at: number;
@@ -816,34 +740,6 @@ export interface LanIfaceIp {
   name: string;
   /** IPv4 地址 */
   ip: string;
-}
-
-/** 自定义模型条目（data/custom_models.json；custom_models_list/save/remove）。
- *  OpenAI 兼容上游直通：请求模型名 canonical 命中组内 enabled 条目，
- *  同名多条 = 上游组（负载均衡轮询） */
-export interface CustomModel {
-  /** 稳定 id（cm-<12hex>，保存时为空则新增） */
-  id: string;
-  /** 请求模型名（路由键） */
-  name: string;
-  /** OpenAI 兼容 API 地址（如 https://api.openai.com 或含 /v1 前缀） */
-  base_url: string;
-  /** API Key（Bearer） */
-  api_key: string;
-  /** 供应商（展示用，如 OpenAI / DeepSeek / 智谱） */
-  vendor: string;
-  enabled: boolean;
-  context_length: number;
-  max_tokens: number;
-  supports_image: boolean;
-  /** 展示倍率（0 = 免费；支持两位小数，如 0.01） */
-  rate: number;
-  note: string;
-  updated_at: number;
-  /** 负载权重（默认 1；0 视为 1）——上游组内加权轮询用 */
-  weight: number;
-  /** 备胎标记（默认 false）：true = 活跃条目全部失败/熔断时才启用 */
-  standby: boolean;
 }
 
 /** Trae 模型元数据 L1 覆盖层（data/trae_model_meta.json；trae_model_meta_set/clear，§6.1）
@@ -931,24 +827,6 @@ export interface ApiPoolFile {
   group_ids?: string[];
   /** WorkBuddy 上游开关（T2.1）：开启后 WB 目录模型路由到 WB 账号池 */
   wb_enabled?: boolean;
-  /** Buddy 国际版（buddy-ai）独立池开关（阶段 2）：开启后 buddy-ai 档参与国际池路由；默认 false（显式开启制） */
-  buddy_ai_enabled?: boolean;
-  /** buddy-ai 显式会话粘性开关（§4.2，独立于国内档粘性）；默认 false */
-  buddy_ai_sticky_enabled?: boolean;
-  /** buddy-ai 池粘性 TTL 秒（per-pool 参数，默认 300） */
-  buddy_ai_pool_sticky_ttl_secs?: number;
-  /** buddy-ai 池账号并发上限（0 = 不限，默认 1） */
-  buddy_ai_account_concurrency_limit?: number;
-  /** buddy-ai 显式会话粘性 TTL 秒（默认 1800） */
-  buddy_ai_sticky_ttl_secs?: number;
-  /** buddy-ai 竞速对冲阈值毫秒（0 = 关闭，默认 8000） */
-  buddy_ai_hedge_threshold_ms?: number;
-  /** buddy-ai 池分组筛选：非空 = 仅所选分组的国际账号参与调度；空 = 不限分组 */
-  buddy_ai_group_ids?: string[];
-  /** buddy-ai 池标签筛选：与分组筛选取交集（D5）；空 = 不限标签 */
-  buddy_ai_tag_ids?: string[];
-  /** buddy-ai 池内调度策略（取值同 strategy）；空 = 跟随 Trae 池（与 qoder_strategy 同语义——wb_strategy 已改公平轮转专属默认，不在此列） */
-  buddy_ai_strategy?: string;
   /** 默认深度思考（T5.3/F-62）：客户端未显式请求 reasoning_effort 时默认 high */
   wb_default_thinking?: boolean;
   /** 工具代执行（T5.5/F-64）：客户端声明 web_search 类工具时代理侧代执行 */
@@ -1130,191 +1008,6 @@ export interface ProfileInfo {
   last_modified: string;
 }
 
-// ---- 豆包账号池（P2：快照槽 + 别名元数据合并视图，对应 Rust doubao.rs DoubaoAccountView）----
-export interface DoubaoAccountView {
-  user_id: string;
-  name: string;
-  note: string;
-  /** 共享分组 id（shg_*；null = 未分组） */
-  group_id: string | null;
-  has_snapshot: boolean;
-  size_bytes: number;
-  file_count: number;
-  last_modified: string;
-  is_current: boolean;
-  added_at: string | null;
-  /** 会话状态（P3）：ok=有效 / expired=已过期 / unknown=未探活 / none=无 sessionid */
-  session_state: 'ok' | 'expired' | 'unknown' | 'none';
-  /** 明文 sessionid（编辑弹框回填用，仅本地） */
-  session_id: string | null;
-  /** sid_guard 原文（编辑弹框回填用） */
-  sid_guard: string | null;
-  /** ttwid 设备 Cookie（对话导出 API 必需；代理抓包或手动录入） */
-  ttwid: string | null;
-  /** 会员等级（null = 免费或未识别；quota_checked_at 非空表示已查询过） */
-  quota_level: string | null;
-  /** 会员到期时间（免费账号为 null） */
-  quota_expire_at: string | null;
-  /** 额度状态一句话（如 "图片 80/100 · 视频 3/10"） */
-  quota_summary: string | null;
-  /** 最近一次额度查询时间 */
-  quota_checked_at: string | null;
-  session_expire_at: string | null;
-  cookies_synced_at: string | null;
-  last_renew_at: string | null;
-  session_source: string | null;
-  /** 池级：最近一次 KeepAlive 保活时间（所有行同值） */
-  last_keepalive_at: string | null;
-  // ── 签到/总额度缓存（tasks/doubao_checkin 巡检回写）──
-  /** 总额度（campaign detail progress.total_amount，签到巡检成功后回写） */
-  quota_total: number | null;
-  /** 连续签到天数 */
-  checkin_continuous_days: number | null;
-  /** 最近一次成功签到日期（YYYY-MM-DD） */
-  checkin_last_date: string | null;
-  /** 最近一次签到巡检运行时间（成功/失败均更新） */
-  checkin_last_run_at: string | null;
-}
-
-/** 签到趋势单日点（doubao_checkin_results 按日聚合；doubao_checkin_results_query / dashboard trend 共用） */
-export interface DoubaoCheckinTrendPoint {
-  date: string;
-  ok: number;
-  already: number;
-  /** 当日确定性不可签到（未投放/task_status≠2）单列计数，不并入 already */
-  skip: number;
-  failed: number;
-  reward_total: number;
-}
-
-/** 额度看板统计（doubao_dashboard_stats：池聚合 + 今日签到 + 近 30 天趋势） */
-export interface DoubaoDashboardStats {
-  account_count: number;
-  quota_total: number;
-  quota_known_count: number;
-  today_reward: number;
-  today_ok: number;
-  today_already: number;
-  today_failed: number;
-  max_continuous_days: number | null;
-  trend: DoubaoCheckinTrendPoint[];
-}
-
-/** 额度趋势明细：单账号某日签到结果（doubao_checkin_results_detail） */
-export interface DoubaoDayAccountResult {
-  user_id: string;
-  name: string;
-  /** success | already | fail */
-  status: string;
-  /** 签到奖励额度（success 时非空） */
-  reward: number | null;
-  /** 失败原因（仅 fail 时非空；旧数据/存量行为 null——失败原因落库后重开仍可排障） */
-  message?: string | null;
-}
-
-/** 额度趋势单日明细（同 uid 同日一条，重试轮覆盖为最终态；日期升序） */
-export interface DoubaoDayDetail {
-  date: string;
-  accounts: DoubaoDayAccountResult[];
-}
-
-/** 续期巡检摘要 JSON（Rust tasks/doubao_session.rs，原 doubao_renew.py） */
-export interface DoubaoRenewSummary {
-  mode: 'full' | 'diagnose';
-  finished_at: string;
-  renew_url?: string;
-  sync: { synced: number; sources: { source: string; decryptable: boolean; cookies?: string[]; ascii_values?: number; note?: string; detail?: string }[] };
-  renew?: { ok: number; expired: number; error: number; skipped: number };
-  accounts?: { user_id: string; status: string; detail?: string; renewed?: boolean }[];
-  logs?: string[];
-}
-
-/** 豆包切换/保存的目标应用参数（与 switch_account / save_current_login 的 target_app 对齐） */
-export type DoubaoTargetApp = 'Doubao';
-
-/** 代理自动抓到的豆包会话凭证（代理 MITM 层写 doubao_captured_credentials.json，Rust doubao.rs 透传） */
-export interface DoubaoCapturedCredential {
-  session_id: string;
-  sid_guard: string;
-  host: string;
-  captured_at: string;
-  /** ttwid 设备 Cookie（对话导出 API 必需） */
-  ttwid: string;
-}
-
-/** D1：对话数据备份/恢复结果（doubao_chatdata_backup / doubao_chatdata_restore） */
-export interface DoubaoChatdataResult {
-  ok: boolean;
-  files: number;
-  /** 备份目录（仅 backup 返回） */
-  path?: string;
-}
-
-/** D1：对话数据备份状态（doubao_chatdata_info） */
-export interface DoubaoChatdataInfo {
-  backed: boolean;
-  files?: number;
-  size_bytes?: number;
-  backed_at?: string | null;
-}
-
-/** D2：对话记录导出结果（Rust tasks/doubao_chats.rs，原 doubao_chats.py stdout 末行 JSON） */
-export interface DoubaoExportResult {
-  ok: boolean;
-  conversations: number;
-  messages: number;
-  md_path: string;
-  json_path: string;
-}
-
-/** 会员额度查询摘要 JSON（字段由宽容解析尽力得到，均可为 null） */
-export interface DoubaoQuotaResult {
-  ok: boolean;
-  http_status: number;
-  url: string;
-  user_id: string;
-  parsed: {
-    level: string | number | null;
-    expire_at: string | null;
-    is_gift?: boolean | null;
-    has_subscription?: boolean | null;
-    /** 订阅记录（对齐客户端「订阅记录」页；免费账号为 null） */
-    subscription: {
-      name: string | null;
-      period_days: number | null;
-      start_at: string | null;
-      expire_at: string | null;
-      is_gift: boolean | null;
-      active: boolean;
-    } | null;
-    items: (
-      | { name: string; total: string | number; left: string | number | null; used: string | number | null }
-      | { name: string; used_percent: number; exhausted: boolean; reset_at: string | null }
-    )[];
-  };
-  finished_at?: string;
-}
-
-/** 豆包运维历史事件（keepalive/renew/quota；doubao_health_history.json） */
-export interface DoubaoHistoryEvent {
-  ts: string;
-  kind: 'keepalive' | 'renew' | 'quota';
-  ok: boolean;
-  uid?: string;
-  level?: string | null;
-  summary?: string | null;
-  windows?: { name: string; used_percent: number; reset_at: string }[];
-  source?: string;
-}
-
-/** 豆包快照版本元数据（C3：snapshot_meta.json + Last Version；schema_version 0 = 旧版快照无元数据） */
-export interface DoubaoSnapshotMeta {
-  schema_version: number;
-  created_at: string;
-  chromium_version: string;
-  include_idb: boolean;
-}
-
 // ---- OAuth 登录 ----
 export interface OAuthLoginUrl {
   url: string;
@@ -1376,9 +1069,8 @@ export interface SanitizeMapView {
   builtin?: boolean;
 }
 
-// 清洗规则档位（issue #129：§4.3 分区清洗）：'wb' = wb 池与 Trae 池共用键；
-// 'buddy-ai' = 国际档独立键（buddy_ai_template_map）
-export type SanitizeTier = 'wb' | 'buddy-ai';
+// 清洗规则档位（issue #129：§4.3 分区清洗）：'wb' = wb 池与 Trae 池共用键
+export type SanitizeTier = "wb";
 
 // 池级指纹清洗开关视图（issue #158 P1-4）：仅内存热切换、重启复位默认开
 // wb = wb_sanitize（wb + Trae 池共用）；qoder = qoder_sanitize（Qoder 池独立）
@@ -1388,16 +1080,14 @@ export interface SanitizeSwitches {
 }
 
 // 池级伪流式开关视图（issue #213 S7）：仅内存热切换、重启复位默认关
-// wb = Buddy CN 档（wb_pool）；buddy_ai = 国际档独立灰度
+// wb = Buddy CN 档（wb_pool）
 export interface PseudoStreamSwitches {
   wb: boolean;
-  buddy_ai: boolean;
 }
 
 // 池级换号重试预算视图（issue #213 阶段2）：0 = 旧行为（重试机会 = 池内账号数）
 export interface RetryBudgets {
   wb: number;
-  buddy_ai: number;
 }
 
 // ---- 工具名别名表（issue #150：tool_alias_map KV；Trae 池 tools 工具集指纹识别治本）----
@@ -1417,7 +1107,7 @@ export interface FingerprintSample {
   /** "11128" = 清洗已启用仍被拦；"11128_cleaned" = 11128 终局同采的清洗后样本
    * （进出对比诊断用，issue #195 第二轮）；"empty" = 空完成影子风控 */
   kind: string;
-  /** 来源池：buddy-ai / buddy / trae / qoder */
+  /** 来源池：buddy / trae / qoder */
   pool: string;
   /** 采集时间（unix 秒） */
   ts: number;
@@ -1428,108 +1118,6 @@ export interface FingerprintSample {
 }
 
 // ---- WorkBuddy 账号池（批次1；对应 Rust workbuddy.rs WorkBuddyAccountView）----
-/** Buddy 国际版（buddy-ai）账号视图（buddy_ai_accounts_list，阶段 3 分区 UI） */
-export interface BuddyAiAccountView {
-  /** 账号 id（池键，wb-<hash> 派生口径同国内） */
-  id: string;
-  /** 真实账号 uuid（JWT sub，可能为空——手工导入无 uid 时为 ''） */
-  uid: string;
-  nickname: string;
-  note: string;
-  group_id: string;
-  access_token_expires_at: number | null;
-  refresh_token_expires_at: number | null;
-  auth_saved_at: number | null;
-  needs_relogin: boolean;
-  relogin_reason: string;
-  /** 启停（P3）：true = 已停用——不参与打卡花名册与网关取号 */
-  disabled: boolean;
-  /** 积分包明细（P9：get-user-resource Accounts[] 分包解析；null = 未取数） */
-  credits_packages: Array<{
-    name: string;
-    code: string;
-    remain: number;
-    size: number;
-    expire_secs: number | null;
-  }> | null;
-  credits_balance: number | null;
-  /** 积分包最近到期时刻（秒级 unix 时间戳；注意与 credits_fetched_at 的 rfc3339 串不同） */
-  credits_expire_at: number | null;
-  credits_fetched_at: string | null;
-  /** 凭证是否存在（vault 回填后有明文 access_token 才算可用） */
-  has_credential: boolean;
-  /** token rec domain（恒含 .workbuddy.ai） */
-  domain: string;
-  /** WorkBuddy AI 端当前账号（国际 auth 文件 workbuddy-desktop-ai.info uid 匹配） */
-  is_current_workbuddy?: boolean;
-  /** CodeBuddy AI 端当前账号（live storage.json genie.uid 匹配） */
-  is_current_codebuddy?: boolean;
-  /** WorkBuddy AI 端快照槽已建立（主槽或 .bak 回退槽） */
-  has_snapshot_workbuddy?: boolean;
-  /** CodeBuddy AI 端快照槽已建立 */
-  has_snapshot_codebuddy?: boolean;
-  /** WorkBuddy AI 快照最近一次保存时间（Unix ms；null = 未保存过，老后端缺省 undefined） */
-  snapshot_saved_at_workbuddy_ms?: number | null;
-  /** CodeBuddy AI 快照最近一次保存时间（Unix ms；null = 未保存过，老后端缺省 undefined） */
-  snapshot_saved_at_codebuddy_ms?: number | null;
-  /** WorkBuddy AI 快照最近一次切换未确认登录时间（Unix ms；null = 健康，老后端缺省 undefined） */
-  snapshot_verify_failed_workbuddy_ms?: number | null;
-  /** CodeBuddy AI 快照最近一次切换未确认登录时间（Unix ms；null = 健康，老后端缺省 undefined） */
-  snapshot_verify_failed_codebuddy_ms?: number | null;
-}
-
-/** BuddyAI 官网按模型用量点（get-user-request-usage 聚合；镜像 WbUsageModelPoint） */
-export interface BuddyAiUsageModelPoint {
-  model: string;
-  request_count: number;
-  credit: number;
-}
-
-/** BuddyAI 全账号官网用量聚合（积分看板「官网」源；31 天零填充；镜像 WbUsageOfficialAll） */
-export interface BuddyAiUsageOfficialAll {
-  status: 'complete';
-  source: 'official_all';
-  accounts_total: number;
-  accounts_ok: number;
-  range_start: string;
-  range_end: string;
-  fetched_at_ms: number;
-  request_count_total: number;
-  /** 全部账号拉取失败时回退的过期聚合缓存（stale-on-error） */
-  stale?: boolean;
-  stale_reason?: string;
-  summary: { usage_today: number; usage_7days: number; usage_this_month: number };
-  daily: { date: string; usage: number; models: BuddyAiUsageModelPoint[] }[];
-  /** 按模型汇总（31 天全窗口、跨账号合并；stale 旧缓存可能缺省） */
-  models?: BuddyAiUsageModelPoint[];
-}
-
-/** BuddyAI 本地 Token 聚合条目（镜像 WbTokenAgg） */
-export interface BuddyAiTokenAgg {
-  total: number;
-  input: number;
-  output: number;
-  cache_read: number;
-  cache_write: number;
-  uncached_input: number;
-  calls: number;
-  cache_hit_rate?: number | null;
-  date?: string;
-  key?: string;
-}
-
-/** BuddyAI 本地 Token 统计（~/.workbuddy-ai/projects 会话 jsonl 扫描；镜像 WbTokenStats） */
-export interface BuddyAiTokenStats {
-  summary: BuddyAiTokenAgg;
-  models: BuddyAiTokenAgg[];
-  projects: BuddyAiTokenAgg[];
-  daily: BuddyAiTokenAgg[];
-  daily_by_model: Record<string, BuddyAiTokenAgg[]>;
-  files_scanned: number;
-  parse_errors: number;
-  generated_at: number;
-  window_days: number;
-}
 
 export interface WorkBuddyAccountView {
   id: string;
@@ -1660,18 +1248,18 @@ export interface WbCliStatus {
   last_switch_at_ms: number | null;
   config: Pick<
     WorkBuddySettings,
-    | 'cli_rotate_enabled'
-    | 'cli_rotate_interval_minutes'
-    | 'cli_cooldown_minutes'
-    | 'cli_min_gap_hours'
-    | 'cli_min_urgency_hours'
-    | 'cli_active_guard_minutes'
-    | 'cli_min_remaining_credits'
+    | "cli_rotate_enabled"
+    | "cli_rotate_interval_minutes"
+    | "cli_cooldown_minutes"
+    | "cli_min_gap_hours"
+    | "cli_min_urgency_hours"
+    | "cli_active_guard_minutes"
+    | "cli_min_remaining_credits"
   >;
 }
 
 export interface WbCliRotateResult {
-  status: 'switched' | 'skipped' | 'error';
+  status: "switched" | "skipped" | "error";
   reason?: string;
   error?: string;
   to?: { id: string; name: string };
@@ -1679,17 +1267,23 @@ export interface WbCliRotateResult {
 
 export interface WbCliRotateLog {
   ts: number;
-  action: 'noop' | 'skipped' | 'switched' | 'error' | 'manual';
+  action: "noop" | "skipped" | "switched" | "error" | "manual";
   reason: string | null;
   from: string | null;
   to: { id: string; name: string } | null;
-  detail?: { name: string; remaining: number; soonest_expire_at: number | null; valid: boolean; error: string | null }[];
+  detail?: {
+    name: string;
+    remaining: number;
+    soonest_expire_at: number | null;
+    valid: boolean;
+    error: string | null;
+  }[];
 }
 
 // ---- OAuth 扫码 + 环境重置（F-50/F-14，批次3）----
 /** OAuth 流程进度事件（wb-oauth-progress） */
 export interface WbOauthProgress {
-  stage: 'init' | 'browser' | 'polling' | 'success' | 'error';
+  stage: "init" | "browser" | "polling" | "success" | "error";
   message: string;
   auth_url?: string | null;
 }
@@ -1757,8 +1351,8 @@ export interface WbUsageModelPoint {
 
 /** 全账号官方用量聚合（Buddy 积分看板近 7 日消耗主数据源；31 天零填充） */
 export interface WbUsageOfficialAll {
-  status: 'complete';
-  source: 'official_all';
+  status: "complete";
+  source: "official_all";
   accounts_total: number;
   accounts_ok: number;
   range_start: string;
@@ -1770,7 +1364,11 @@ export interface WbUsageOfficialAll {
   stale_reason?: string;
   /** SWR 语义：过期缓存先回旧值、后台刷新中（前端据此延迟重取；与 stale-on-error 区分） */
   refreshing?: boolean;
-  summary: { usage_today: number; usage_7days: number; usage_this_month: number };
+  summary: {
+    usage_today: number;
+    usage_7days: number;
+    usage_this_month: number;
+  };
   daily: { date: string; usage: number }[];
   /** 按模型汇总（31 天全窗口、跨账号合并；stale 旧缓存可能缺省） */
   models?: WbUsageModelPoint[];
@@ -1789,16 +1387,26 @@ export interface WbActivityInfo {
   account_id: string | null;
   payment_type: string | null;
   dosage_notify: Record<string, unknown> | null;
-  banners: { title: string; content: string; url: string; start_time: string; end_time: string }[];
+  banners: {
+    title: string;
+    content: string;
+    url: string;
+    start_time: string;
+    end_time: string;
+  }[];
   errors: string[];
   fetched_at_ms: number;
 }
 
 /** 积分用量快照回退（F-27）：官方用量不可用时的本地推导数据源 */
 export interface WbUsageFallback {
-  status: 'snapshot';
+  status: "snapshot";
   snapshot_days: number;
-  summary: { usage_today: number; usage_7days: number; usage_this_month: number };
+  summary: {
+    usage_today: number;
+    usage_7days: number;
+    usage_this_month: number;
+  };
   daily: { date: string; usage: number }[];
   note: string;
   fetched_at_ms: number;
@@ -1947,7 +1555,7 @@ export interface QoderSettings {
 
 /** 账号池导出文件（M4：aiwork-qoder-pool；include_credentials=true 时 accounts[].credential 附带凭证副本，导出文件等同密码） */
 export interface QoderPoolExport {
-  kind: 'aiwork-qoder-pool';
+  kind: "aiwork-qoder-pool";
   version: number;
   exported_at: string;
   include_credentials: boolean;
@@ -1984,7 +1592,7 @@ export interface QoderResetResult {
 /** OAuth 设备流进度事件（qoder-oauth-progress，对齐 WbOauthProgress）：
  *  后端仅发 init/browser/polling 三个 stage，终态（成功/失败）走 qoder-oauth-done 事件 */
 export interface QoderOauthProgress {
-  stage: 'init' | 'browser' | 'polling';
+  stage: "init" | "browser" | "polling";
   message: string;
   auth_url?: string | null;
 }
@@ -2037,7 +1645,12 @@ export interface QoderCheckinRecord {
   message: string;
   reward?: number;
   /** 逐活动明细（F-80-余 v2 档期日历；历史记录无此字段） */
-  campaigns?: { id?: string; name?: string; kind?: string; reward?: number | null }[];
+  campaigns?: {
+    id?: string;
+    name?: string;
+    kind?: string;
+    reward?: number | null;
+  }[];
   /** 失败归因（issue #190）：blocked_need_trust=风控信任未建立（需建信任后手动重试）；
    * 历史记录无此字段 */
   fail_kind?: string;
@@ -2048,7 +1661,7 @@ export interface QoderCheckinLine {
   index: number;
   user_id: string;
   name: string;
-  status: 'success' | 'already' | 'fail' | 'skip';
+  status: "success" | "already" | "fail" | "skip";
   message?: string;
   reward?: number;
 }
@@ -2127,7 +1740,11 @@ export interface QoderWebUsageAccount {
   range_end: string;
   records_total: number;
   billed_total: number;
-  summary: { usage_today: number; usage_7days: number; usage_this_month: number };
+  summary: {
+    usage_today: number;
+    usage_7days: number;
+    usage_this_month: number;
+  };
   /** 逐账号逐日明细（31 天零填充；按账号筛选时前端重算汇总） */
   daily?: {
     date: string;
@@ -2139,8 +1756,8 @@ export interface QoderWebUsageAccount {
 
 /** Qoder 官网用量采集聚合（Webview 同源 fetch；近 31 天零填充，source=official_web） */
 export interface QoderWebUsage {
-  status: 'complete';
-  source: 'official_web';
+  status: "complete";
+  source: "official_web";
   fetched_at_ms: number;
   updated_at_ms?: number;
   range_start: string;
@@ -2148,7 +1765,11 @@ export interface QoderWebUsage {
   records_total: number;
   /** 实际扣费合计（credits 求和） */
   billed_total: number;
-  summary: { usage_today: number; usage_7days: number; usage_this_month: number };
+  summary: {
+    usage_today: number;
+    usage_7days: number;
+    usage_this_month: number;
+  };
   daily: {
     date: string;
     usage: number;

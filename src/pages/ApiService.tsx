@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Activity, Eraser, Save, Layers, Pencil, Download, ToggleLeft, Gauge } from 'lucide-react';
-import PageHeader from '../components/PageHeader';
-import { Badge, Modal, Spinner, StatCard } from '../components/ui';
-import { useAppStore } from '../store';
-import { api } from '../lib/tauri';
-import { withMinDelay } from '../lib/delay';
-import { RefreshTokenBadge } from './accounts/RefreshTokenBadge';
-import { PoolHealthBadges } from '../components/api/PoolHealthBadges';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  RefreshCw,
+  Activity,
+  Eraser,
+  Save,
+  Layers,
+  Pencil,
+  Download,
+  ToggleLeft,
+  Gauge,
+} from "lucide-react";
+import PageHeader from "../components/PageHeader";
+import { Badge, Modal, Spinner, StatCard } from "../components/ui";
+import { useAppStore } from "../store";
+import { api } from "../lib/tauri";
+import { withMinDelay } from "../lib/delay";
+import { RefreshTokenBadge } from "./accounts/RefreshTokenBadge";
+import { PoolHealthBadges } from "../components/api/PoolHealthBadges";
 import type {
   ApiServiceStatus,
   ApiPoolFile,
@@ -17,7 +27,7 @@ import type {
   UnifiedModel,
   UsageDayView,
   GroupView,
-} from '../types';
+} from "../types";
 
 /**
  * Trae · 资源调度（unified-api-gateway-design §6.1，Phase 3）
@@ -29,12 +39,12 @@ import type {
  */
 
 /** 思考档位选项（编辑弹框多选，顺序固定） */
-const EFFORT_OPTIONS = ['low', 'medium', 'high'] as const;
+const EFFORT_OPTIONS = ["low", "medium", "high"] as const;
 
 /** 表单数值解析：空串 → null（未设置）；非法数字或负数返回 NaN 由调用方拦截 */
 const numOrNull = (s: string) => {
   const t = s.trim();
-  if (t === '') return null;
+  if (t === "") return null;
   const n = Number(t);
   // 倍率/上下文/max_tokens 均无负值语义；min="0" 只约束 spinner，需在保存侧拦截
   return Number.isFinite(n) && n >= 0 ? n : NaN;
@@ -56,7 +66,8 @@ export default function ApiService() {
   // Trae 池参与调度开关（每池自管开关；默认开 = 历史恒可用行为）
   const [traeEnabled, setTraeEnabled] = useState(true);
   // per-pool 调度参数（Trae 池专属，与 Buddy/Qoder 互不共享）：并发 0 = 不限、池粘性 0 = 关
-  const [traeAccountConcurrencyLimit, setTraeAccountConcurrencyLimit] = useState(1);
+  const [traeAccountConcurrencyLimit, setTraeAccountConcurrencyLimit] =
+    useState(1);
   const [traePoolStickyTtlSecs, setTraePoolStickyTtlSecs] = useState(300);
   const [traeStickyTtlSecs, setTraeStickyTtlSecs] = useState(1800);
   // Trae 池竞速对冲阈值毫秒（0 = 关闭；缺省对齐后端 serde default 8s）
@@ -79,23 +90,26 @@ export default function ApiService() {
   const [loadingModels, setLoadingModels] = useState(false);
   const [syncingModels, setSyncingModels] = useState(false);
   // 官网模型定时同步配置（trae_models_sync_enabled/hhmm 存 app Settings，独立部分保存）
-  const [modelsSyncCfg, setModelsSyncCfg] = useState({ enabled: true, hhmm: '05:40' });
+  const [modelsSyncCfg, setModelsSyncCfg] = useState({
+    enabled: true,
+    hhmm: "05:40",
+  });
   const [savingModelsSyncCfg, setSavingModelsSyncCfg] = useState(false);
   // 编辑弹框（null = 关闭；表单留空 = 未设置，交由下层自动来源兜底）
   const [editing, setEditing] = useState<UnifiedModel | null>(null);
-  const [fLabel, setFLabel] = useState('');
-  const [fRate, setFRate] = useState('');
+  const [fLabel, setFLabel] = useState("");
+  const [fRate, setFRate] = useState("");
   // 倍率时段规则（闲时折扣）：行级表单，start/end 为 HH:MM，rate 为窗口内倍率。
   // 行值全部保留字符串态，保存时统一解析校验（避免受控数字输入打断小数点输入）
   const [fWindows, setFWindows] = useState<
     { start: string; end: string; rate: string; label: string }[]
   >([]);
   const [fEfforts, setFEfforts] = useState<Set<string>>(new Set());
-  const [fContext, setFContext] = useState('');
-  const [fMaxTokens, setFMaxTokens] = useState('');
-  const [fImage, setFImage] = useState<'' | 'true' | 'false'>('');
+  const [fContext, setFContext] = useState("");
+  const [fMaxTokens, setFMaxTokens] = useState("");
+  const [fImage, setFImage] = useState<"" | "true" | "false">("");
   // 渠道内单模型开关（issue #145）：'' = 默认启用（未设置），'false' = 禁用该模型
-  const [fEnabled, setFEnabled] = useState<'' | 'true' | 'false'>('');
+  const [fEnabled, setFEnabled] = useState<"" | "true" | "false">("");
   const [savingMeta, setSavingMeta] = useState(false);
   const [clearingMeta, setClearingMeta] = useState(false);
   // metaGet 回填中（issue #146）：回填完成前禁用表单与保存/清除按钮，
@@ -139,21 +153,23 @@ export default function ApiService() {
       setLoadingModels(true);
       try {
         const list = await withMinDelay(api.apiServer.unifiedModels(), 250);
-        setModels(list.filter((m) => m.sources.some((s) => s.pool === 'trae')));
+        setModels(list.filter((m) => m.sources.some((s) => s.pool === "trae")));
         // 长上下文开关随目录刷新（失败保留旧值，不影响目录展示）；
         // 在途 toggle 期间跳过整表覆盖（审查修复：防旧快照回退刚勾选的项）；
         // 快照发起时记录序号，返回时若期间已有 toggle 落库则本次快照作废（TOCTOU）
         const lcSeq = longCtxSeq.current;
         const lc = await api.apiServer.traeLongContextList().catch(() => null);
         if (lc && lcSeq === longCtxSeq.current)
-          setLongCtx((prev) => (savingLongCtxRef.current ? prev : new Set(lc.enabled)));
+          setLongCtx((prev) =>
+            savingLongCtxRef.current ? prev : new Set(lc.enabled),
+          );
         else if (lc === null && longCtx === null)
           // 审查 Low：首次加载失败时开关列整列禁用（longCtx===null），静默禁用
           // 让用户无从知晓原因 → 提示一次；已有旧值的手动刷新失败不打扰
-          toast('error', '长上下文开关状态加载失败，开关暂不可用');
+          toast("error", "长上下文开关状态加载失败，开关暂不可用");
       } catch {
         // 初始化失败静默保留空列表；手动点击刷新失败需给出提示
-        if (manual) toast('error', '加载模型目录失败，请重试');
+        if (manual) toast("error", "加载模型目录失败，请重试");
       } finally {
         setLoadingModels(false);
       }
@@ -167,10 +183,10 @@ export default function ApiService() {
     setSyncingModels(true);
     try {
       await withMinDelay(api.apiServer.modelsSync(), 500);
-      toast('success', '官网模型已同步（人工维护值不受影响）');
+      toast("success", "官网模型已同步（人工维护值不受影响）");
       await loadModels();
     } catch (err) {
-      toast('error', `同步官网模型失败：${String(err).slice(0, 120)}`);
+      toast("error", `同步官网模型失败：${String(err).slice(0, 120)}`);
     } finally {
       setSyncingModels(false);
     }
@@ -180,7 +196,12 @@ export default function ApiService() {
   useEffect(() => {
     api.misc
       .settingsGet()
-      .then((s) => setModelsSyncCfg({ enabled: s.trae_models_sync_enabled ?? true, hhmm: s.trae_models_sync_hhmm || '05:40' }))
+      .then((s) =>
+        setModelsSyncCfg({
+          enabled: s.trae_models_sync_enabled ?? true,
+          hhmm: s.trae_models_sync_hhmm || "05:40",
+        }),
+      )
       .catch(() => {});
   }, []);
 
@@ -191,16 +212,18 @@ export default function ApiService() {
       await withMinDelay(
         api.misc.settingsSet({
           trae_models_sync_enabled: modelsSyncCfg.enabled,
-          trae_models_sync_hhmm: modelsSyncCfg.hhmm.trim() || '05:40',
+          trae_models_sync_hhmm: modelsSyncCfg.hhmm.trim() || "05:40",
         }),
         400,
       );
       toast(
-        'success',
-        modelsSyncCfg.enabled ? `已保存：每天 ${modelsSyncCfg.hhmm || '05:40'} 自动同步官网模型` : '已关闭定时同步（仅手动同步）',
+        "success",
+        modelsSyncCfg.enabled
+          ? `已保存：每天 ${modelsSyncCfg.hhmm || "05:40"} 自动同步官网模型`
+          : "已关闭定时同步（仅手动同步）",
       );
     } catch (err) {
-      toast('error', `保存失败：${String(err)}`);
+      toast("error", `保存失败：${String(err)}`);
     } finally {
       setSavingModelsSyncCfg(false);
     }
@@ -253,7 +276,7 @@ export default function ApiService() {
       setTraeHedgeThresholdMs(pool.trae_hedge_threshold_ms ?? 8_000);
     } catch {
       // 初始化加载失败静默保留空列表；手动点击刷新失败需给出提示
-      if (manual) toast('error', '加载账号池失败，请重试');
+      if (manual) toast("error", "加载账号池失败，请重试");
     } finally {
       setRefreshingPool(false);
     }
@@ -286,8 +309,10 @@ export default function ApiService() {
   );
   // 判断账号在当前分组∩标签筛选下是否参与调度（D5：组空=不限组，标签空=不限标签）
   const inPoolFilter = (uid: string) =>
-    (poolGroups.size === 0 || groupUidSets.some((g) => poolGroups.has(g.id) && g.uids.has(uid))) &&
-    (poolTags.size === 0 || tagUidSets.some((t) => poolTags.has(t.id) && t.uids.has(uid)));
+    (poolGroups.size === 0 ||
+      groupUidSets.some((g) => poolGroups.has(g.id) && g.uids.has(uid))) &&
+    (poolTags.size === 0 ||
+      tagUidSets.some((t) => poolTags.has(t.id) && t.uids.has(uid)));
   const poolPreview = useMemo(() => {
     if (poolGroups.size === 0 && poolTags.size === 0) {
       return { inPool: enabledUids.size, excluded: 0 };
@@ -307,13 +332,13 @@ export default function ApiService() {
     try {
       const cleared = await withMinDelay(api.accounts.cooldownClearAll());
       if (cleared > 0) {
-        toast('success', `已清除 ${cleared} 个账号的冷却状态`);
+        toast("success", `已清除 ${cleared} 个账号的冷却状态`);
         void refreshStatus();
       } else {
-        toast('info', '当前无冷却中的账号');
+        toast("info", "当前无冷却中的账号");
       }
     } catch (err) {
-      toast('error', `清除冷却失败：${String(err)}`);
+      toast("error", `清除冷却失败：${String(err)}`);
     } finally {
       setClearingCooldowns(false);
     }
@@ -333,7 +358,7 @@ export default function ApiService() {
     // poolFile=null（加载失败）时 state 保持空集，保存会把 Trae 池成员与
     // 分组/标签筛选全部清空（与 Buddy/Qoder 页同款防护）
     if (!poolFile) {
-      toast('error', '池配置未加载，无法保存（请先刷新重试）');
+      toast("error", "池配置未加载，无法保存（请先刷新重试）");
       return;
     }
     setSavingPool(true);
@@ -350,9 +375,12 @@ export default function ApiService() {
           traeHedgeThresholdMs,
         }),
       );
-      toast('success', `账号池已更新（Trae 池${traeEnabled ? '启用' : '停用'}，服务运行中即时生效）`);
+      toast(
+        "success",
+        `账号池已更新（Trae 池${traeEnabled ? "启用" : "停用"}，服务运行中即时生效）`,
+      );
     } catch (err) {
-      toast('error', `保存账号池失败：${String(err)}`);
+      toast("error", `保存账号池失败：${String(err)}`);
     } finally {
       setSavingPool(false);
     }
@@ -365,7 +393,10 @@ export default function ApiService() {
     setSavingLongCtx(id);
     savingLongCtxRef.current = id;
     try {
-      const on = await withMinDelay(api.apiServer.traeLongContextSet(model, enabled), 250);
+      const on = await withMinDelay(
+        api.apiServer.traeLongContextSet(model, enabled),
+        250,
+      );
       // 快照序号失效（审查修复 TOCTOU）：服务端已按本次 toggle 变更，发出早于
       // 此刻的整表快照不再可信；失败路径不改服务端状态，无需递增
       longCtxSeq.current += 1;
@@ -375,7 +406,10 @@ export default function ApiService() {
         else next.delete(id);
         return next;
       });
-      toast('success', on ? `${model} 已开启长上下文` : `${model} 已恢复跟随上游`);
+      toast(
+        "success",
+        on ? `${model} 已开启长上下文` : `${model} 已恢复跟随上游`,
+      );
       // 快照期其他端变更收敛（审查修复）：本端乐观回填只是瞬时态，后台重拉整表
       // 并按快照序号守卫回填（与 loadModels 同语义），其他端在 toggle 期间的变更
       // 即时收敛；失败静默（乐观回填已生效，下次进入页面/手动刷新仍有兜底）
@@ -384,11 +418,13 @@ export default function ApiService() {
         .traeLongContextList()
         .then((lc) => {
           if (seq === longCtxSeq.current)
-            setLongCtx((prev) => (savingLongCtxRef.current ? prev : new Set(lc.enabled)));
+            setLongCtx((prev) =>
+              savingLongCtxRef.current ? prev : new Set(lc.enabled),
+            );
         })
         .catch(() => {});
     } catch (e) {
-      toast('error', `保存失败：${String(e)}`);
+      toast("error", `保存失败：${String(e)}`);
     } finally {
       setSavingLongCtx(null);
       savingLongCtxRef.current = null;
@@ -410,34 +446,46 @@ export default function ApiService() {
     setEditing(m);
     setLoadingMeta(true);
     // 先同步清空全部表单字段（而非等 metaGet 返回才回填）
-    setFLabel('');
-    setFRate('');
+    setFLabel("");
+    setFRate("");
     setFWindows([]);
     setFEfforts(new Set());
-    setFContext('');
-    setFMaxTokens('');
-    setFImage('');
-    setFEnabled('');
+    setFContext("");
+    setFMaxTokens("");
+    setFImage("");
+    setFEnabled("");
     const known = await api.apiServer.metaGet(m.id).catch(() => null);
     if (editReqRef.current !== reqSeq) return;
     setLoadingMeta(false);
-    setFLabel(known?.label ?? '');
-    setFRate(known?.rate != null ? String(known.rate) : '');
+    setFLabel(known?.label ?? "");
+    setFRate(known?.rate != null ? String(known.rate) : "");
     setFWindows(
       (known?.rate_windows ?? []).map((w) => ({
         start: w.start,
         end: w.end,
         rate: String(w.rate),
-        label: w.label ?? '',
+        label: w.label ?? "",
       })),
     );
     setFEfforts(new Set(known?.efforts ?? []));
-    setFContext(known?.context_length != null ? String(known.context_length) : '');
-    setFMaxTokens(known?.max_tokens != null ? String(known.max_tokens) : '');
-    setFImage(
-      known?.supports_image === true ? 'true' : known?.supports_image === false ? 'false' : '',
+    setFContext(
+      known?.context_length != null ? String(known.context_length) : "",
     );
-    setFEnabled(known?.enabled === true ? 'true' : known?.enabled === false ? 'false' : '');
+    setFMaxTokens(known?.max_tokens != null ? String(known.max_tokens) : "");
+    setFImage(
+      known?.supports_image === true
+        ? "true"
+        : known?.supports_image === false
+          ? "false"
+          : "",
+    );
+    setFEnabled(
+      known?.enabled === true
+        ? "true"
+        : known?.enabled === false
+          ? "false"
+          : "",
+    );
   };
 
   const saveMeta = async () => {
@@ -445,8 +493,12 @@ export default function ApiService() {
     const rate = numOrNull(fRate);
     const context = numOrNull(fContext);
     const maxTokens = numOrNull(fMaxTokens);
-    if (Number.isNaN(rate) || Number.isNaN(context) || Number.isNaN(maxTokens)) {
-      toast('error', '数值字段格式不正确，请检查倍率 / 上下文 / max_tokens');
+    if (
+      Number.isNaN(rate) ||
+      Number.isNaN(context) ||
+      Number.isNaN(maxTokens)
+    ) {
+      toast("error", "数值字段格式不正确，请检查倍率 / 上下文 / max_tokens");
       return;
     }
     // 时段规则：时刻须为合法 HH:MM、倍率须为非负有限数、起止不得相等
@@ -458,15 +510,18 @@ export default function ApiService() {
       const wr = numOrNull(w.rate);
       const validHhmm = (s: string) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(s);
       if (!validHhmm(start) || !validHhmm(end)) {
-        toast('error', `第 ${i + 1} 条时段规则：时刻格式应为 HH:MM（如 12:00）`);
+        toast(
+          "error",
+          `第 ${i + 1} 条时段规则：时刻格式应为 HH:MM（如 12:00）`,
+        );
         return;
       }
       if (start === end) {
-        toast('error', `第 ${i + 1} 条时段规则：起止时刻不能相同`);
+        toast("error", `第 ${i + 1} 条时段规则：起止时刻不能相同`);
         return;
       }
       if (wr == null || Number.isNaN(wr)) {
-        toast('error', `第 ${i + 1} 条时段规则：窗口倍率必填且不能为负`);
+        toast("error", `第 ${i + 1} 条时段规则：窗口倍率必填且不能为负`);
         return;
       }
       windows.push({
@@ -482,20 +537,26 @@ export default function ApiService() {
       // 空列表 = 未设置（不落空数组，交由下层链兜底）
       rate_windows: windows.length > 0 ? windows : null,
       // 未勾选任何档位 = 未设置（交由下层推断），不落空数组
-      efforts: fEfforts.size > 0 ? EFFORT_OPTIONS.filter((e) => fEfforts.has(e)) : null,
+      efforts:
+        fEfforts.size > 0
+          ? EFFORT_OPTIONS.filter((e) => fEfforts.has(e))
+          : null,
       context_length: context,
       max_tokens: maxTokens,
-      supports_image: fImage === '' ? null : fImage === 'true',
-      enabled: fEnabled === '' ? null : fEnabled === 'true',
+      supports_image: fImage === "" ? null : fImage === "true",
+      enabled: fEnabled === "" ? null : fEnabled === "true",
     };
     setSavingMeta(true);
     try {
       await withMinDelay(api.apiServer.metaSet(editing.id, meta), 300);
-      toast('success', `已保存 ${editing.id} 人工元数据（L1 覆盖，聚合即时生效）`);
+      toast(
+        "success",
+        `已保存 ${editing.id} 人工元数据（L1 覆盖，聚合即时生效）`,
+      );
       setEditing(null);
       await loadModels();
     } catch (err) {
-      toast('error', `保存失败：${String(err)}`);
+      toast("error", `保存失败：${String(err)}`);
     } finally {
       setSavingMeta(false);
     }
@@ -507,11 +568,11 @@ export default function ApiService() {
     setClearingMeta(true);
     try {
       await withMinDelay(api.apiServer.metaClear(editing.id), 300);
-      toast('success', `已清除 ${editing.id} 人工元数据，恢复自动来源`);
+      toast("success", `已清除 ${editing.id} 人工元数据，恢复自动来源`);
       setEditing(null);
       await loadModels();
     } catch (err) {
-      toast('error', `清除失败：${String(err)}`);
+      toast("error", `清除失败：${String(err)}`);
     } finally {
       setClearingMeta(false);
     }
@@ -521,12 +582,14 @@ export default function ApiService() {
   const poolCount = enabledUids.size;
 
   // 池指标（§6.1）：可用 = 健康且未冷却（仅运行中可得实时值）；活跃 = 当日被调度使用；池内 = enabled_uids
-  const todayKey = new Date().toLocaleDateString('sv-SE');
+  const todayKey = new Date().toLocaleDateString("sv-SE");
   const availableCount = running
     ? poolStatus.filter((p) => !p.cooling && !p.disabled).length
     : null;
   const activeToday =
-    usage.find((d) => d.date === todayKey)?.accounts.filter((a) => a.requests > 0).length ?? 0;
+    usage
+      .find((d) => d.date === todayKey)
+      ?.accounts.filter((a) => a.requests > 0).length ?? 0;
 
   // 账号池仅展示/可选有通用积分的账号（本服务消耗通用积分，零积分账号无法服务请求）
   const poolAccounts = useMemo(
@@ -540,7 +603,7 @@ export default function ApiService() {
 
   // 输入框通用样式（沿用页面表单惯例）
   const inputCls =
-    'h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200';
+    "h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200";
   // 元数据编辑弹框专用：metaGet 回填期间输入禁用并降透明度提示（issue #146）
   const metaInputCls = loadingMeta ? `${inputCls} opacity-60` : inputCls;
 
@@ -559,18 +622,28 @@ export default function ApiService() {
       {/* 积分体系说明（资源级） */}
       <div className="rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 dark:border-amber-700/40 dark:bg-amber-900/10">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-amber-800 dark:text-amber-200">积分体系说明</span>
-          <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-700/50 dark:text-amber-100">本服务消耗通用积分</span>
+          <span className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+            积分体系说明
+          </span>
+          <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-700/50 dark:text-amber-100">
+            本服务消耗通用积分
+          </span>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-zinc-400">
           <span>
-            Trae 通用积分（product_id 208）：签到 / 活动获取，各模型按倍率消耗；账号池轮换消耗各账号积分，冷却与禁用规则同现有实现。上游接口{' '}
-            <code className="font-mono text-amber-700 dark:text-amber-300">llm_utils_chat</code>，明文 JSON。
+            Trae 通用积分（product_id 208）：签到 /
+            活动获取，各模型按倍率消耗；账号池轮换消耗各账号积分，冷却与禁用规则同现有实现。上游接口{" "}
+            <code className="font-mono text-amber-700 dark:text-amber-300">
+              llm_utils_chat
+            </code>
+            ，明文 JSON。
           </span>
           <span className="ml-auto">
             当前全部账号通用积分总余额：
             <span className="font-bold tabular-nums text-amber-700 dark:text-amber-300">
-              {totalGeneral.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}
+              {totalGeneral.toLocaleString("zh-CN", {
+                maximumFractionDigits: 0,
+              })}
             </span>
           </span>
         </div>
@@ -580,9 +653,13 @@ export default function ApiService() {
       <div className="mt-5 grid grid-cols-3 gap-3">
         <StatCard
           label="可用账号数"
-          value={availableCount ?? '—'}
+          value={availableCount ?? "—"}
           tone="green"
-          hint={running ? '健康且未冷却，可被调度选中' : 'API 服务未运行，无实时池状态'}
+          hint={
+            running
+              ? "健康且未冷却，可被调度选中"
+              : "API 服务未运行，无实时池状态"
+          }
         />
         <StatCard
           label="活跃账号"
@@ -616,8 +693,11 @@ export default function ApiService() {
                   disabled={clearingCooldowns}
                   title="清除所有账号的冷却状态"
                 >
-                  <Eraser size={13} className={clearingCooldowns ? 'animate-pulse' : ''} />
-                  {clearingCooldowns ? '清除中…' : '清除冷却'}
+                  <Eraser
+                    size={13}
+                    className={clearingCooldowns ? "animate-pulse" : ""}
+                  />
+                  {clearingCooldowns ? "清除中…" : "清除冷却"}
                 </button>
               )}
               <button
@@ -625,8 +705,11 @@ export default function ApiService() {
                 onClick={() => void loadPool(true)}
                 disabled={refreshingPool}
               >
-                <RefreshCw size={13} className={refreshingPool ? 'animate-spin' : ''} />
-                {refreshingPool ? '刷新中…' : '刷新'}
+                <RefreshCw
+                  size={13}
+                  className={refreshingPool ? "animate-spin" : ""}
+                />
+                {refreshingPool ? "刷新中…" : "刷新"}
               </button>
               {poolAccounts.length > 0 && (
                 <button
@@ -635,8 +718,11 @@ export default function ApiService() {
                   disabled={savingPool}
                   title="保存账号池"
                 >
-                  <Save size={13} className={savingPool ? 'animate-pulse' : ''} />
-                  {savingPool ? '保存中…' : '保存'}
+                  <Save
+                    size={13}
+                    className={savingPool ? "animate-pulse" : ""}
+                  />
+                  {savingPool ? "保存中…" : "保存"}
                 </button>
               )}
             </div>
@@ -665,8 +751,8 @@ export default function ApiService() {
                             type="button"
                             className={`rounded-full border px-2 py-0.5 text-xs transition ${
                               active
-                                ? 'border-brand-400 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-500/15 dark:text-brand-300'
-                                : 'border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600'
+                                ? "border-brand-400 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-500/15 dark:text-brand-300"
+                                : "border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600"
                             }`}
                             onClick={() =>
                               setPoolGroups((prev) => {
@@ -699,13 +785,16 @@ export default function ApiService() {
                   </div>
                 )}
                 <p className="text-xs text-slate-400 dark:text-zinc-500">
-                  分组筛选作用于网关取号范围，保存后即时生效；不选分组 = 全部参与。
-                  调度策略（池间 / 池内）请在全局 API 管理「资源总览 → 调度策略中心」配置。
+                  分组筛选作用于网关取号范围，保存后即时生效；不选分组 =
+                  全部参与。 调度策略（池间 / 池内）请在全局 API 管理「资源总览
+                  → 调度策略中心」配置。
                 </p>
                 {/* 标签筛选（P2 需求④）：与分组合取交集（D5）；标签在「账号管理 → 标签管理」维护 */}
                 {(tagDefs.length > 0 || poolTags.size > 0) && (
                   <div className="flex items-start gap-2">
-                    <label className="shrink-0 pt-1 text-xs text-slate-500 dark:text-zinc-400">标签筛选</label>
+                    <label className="shrink-0 pt-1 text-xs text-slate-500 dark:text-zinc-400">
+                      标签筛选
+                    </label>
                     <div className="flex flex-1 flex-wrap gap-1">
                       {tagDefs.map((t) => {
                         const active = poolTags.has(t.id);
@@ -715,8 +804,8 @@ export default function ApiService() {
                             type="button"
                             className={`rounded-full border px-2 py-0.5 text-xs transition ${
                               active
-                                ? 'border-teal-400 bg-teal-50 text-teal-700 dark:border-teal-500 dark:bg-teal-500/15 dark:text-teal-300'
-                                : 'border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600'
+                                ? "border-teal-400 bg-teal-50 text-teal-700 dark:border-teal-500 dark:bg-teal-500/15 dark:text-teal-300"
+                                : "border-slate-200 text-slate-500 hover:border-slate-300 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600"
                             }`}
                             onClick={() =>
                               setPoolTags((prev) => {
@@ -774,7 +863,7 @@ export default function ApiService() {
                     <label
                       key={a.user_id}
                       className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 transition hover:bg-slate-50 dark:hover:bg-zinc-800/50 ${
-                        filteredOut ? 'opacity-50' : ''
+                        filteredOut ? "opacity-50" : ""
                       }`}
                     >
                       <input
@@ -821,13 +910,17 @@ export default function ApiService() {
               <div className="mt-4 border-t border-slate-100 pt-3 dark:border-zinc-800">
                 <div className="mb-2 flex items-center gap-2">
                   <ToggleLeft size={16} className="text-brand-500" />
-                  <span className="text-sm font-medium">资源开关与调度参数</span>
+                  <span className="text-sm font-medium">
+                    资源开关与调度参数
+                  </span>
                 </div>
                 <div className="mb-2">
                   {traeEnabled ? (
                     <Badge tone="green">上游已启用</Badge>
                   ) : (
-                    <Badge tone="amber">上游未启用 — Trae 源模型将显式报错</Badge>
+                    <Badge tone="amber">
+                      上游未启用 — Trae 源模型将显式报错
+                    </Badge>
                   )}
                 </div>
                 <div className="space-y-1.5">
@@ -840,7 +933,9 @@ export default function ApiService() {
                       onChange={(e) => setTraeEnabled(e.target.checked)}
                     />
                     <span className="min-w-0">
-                      <span className="block text-xs text-slate-700 dark:text-zinc-200">启用 Trae 上游</span>
+                      <span className="block text-xs text-slate-700 dark:text-zinc-200">
+                        启用 Trae 上游
+                      </span>
                       <span className="block text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
                         Trae 目录模型路由到 Trae 账号池，消耗各账号通用积分；
                         关闭后仅 Trae 源模型显式报错，Buddy/Qoder 不受影响
@@ -853,7 +948,9 @@ export default function ApiService() {
                   <div className="mb-2 flex items-center gap-2">
                     <Gauge size={15} className="text-brand-500" />
                     <span className="text-sm font-medium">调度参数</span>
-                    <span className="text-xs text-slate-400">Trae 池专属 · 保存即热生效</span>
+                    <span className="text-xs text-slate-400">
+                      Trae 池专属 · 保存即热生效
+                    </span>
                   </div>
                   <div className="space-y-3 rounded-lg bg-slate-50 p-3 dark:bg-zinc-800/50">
                     <div className="flex items-center justify-between gap-3">
@@ -862,8 +959,8 @@ export default function ApiService() {
                           账号并发上限
                         </span>
                         <span className="block text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
-                          单账号在途请求数达到上限即让位其他账号（全部 busy 时取负载最小者）；
-                          0 = 不限
+                          单账号在途请求数达到上限即让位其他账号（全部 busy
+                          时取负载最小者）； 0 = 不限
                         </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5">
@@ -875,7 +972,10 @@ export default function ApiService() {
                           value={traeAccountConcurrencyLimit}
                           onChange={(e) =>
                             setTraeAccountConcurrencyLimit(
-                              Math.max(0, Math.min(32, Number(e.target.value) || 0)),
+                              Math.max(
+                                0,
+                                Math.min(32, Number(e.target.value) || 0),
+                              ),
                             )
                           }
                           className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right text-xs tabular-nums text-slate-700 focus:border-brand-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
@@ -901,7 +1001,10 @@ export default function ApiService() {
                           value={traePoolStickyTtlSecs}
                           onChange={(e) =>
                             setTraePoolStickyTtlSecs(
-                              Math.max(0, Math.min(3600, Number(e.target.value) || 0)),
+                              Math.max(
+                                0,
+                                Math.min(3600, Number(e.target.value) || 0),
+                              ),
                             )
                           }
                           className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right text-xs tabular-nums text-slate-700 focus:border-brand-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
@@ -927,7 +1030,10 @@ export default function ApiService() {
                           value={traeStickyTtlSecs}
                           onChange={(e) =>
                             setTraeStickyTtlSecs(
-                              Math.max(0, Math.min(86400, Number(e.target.value) || 0)),
+                              Math.max(
+                                0,
+                                Math.min(86400, Number(e.target.value) || 0),
+                              ),
                             )
                           }
                           className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right text-xs tabular-nums text-slate-700 focus:border-brand-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
@@ -942,8 +1048,8 @@ export default function ApiService() {
                         </span>
                         <span className="block text-[11px] leading-4 text-slate-400 dark:text-zinc-500">
                           流式首字节超过该时长即向第二账号发对冲请求，先出首字者胜；
-                          0 = 关闭（上限 8s，更长的阈值等不到对冲；小于 1s 会频繁双发、
-                          第二账号多消耗一次积分）
+                          0 = 关闭（上限 8s，更长的阈值等不到对冲；小于 1s
+                          会频繁双发、 第二账号多消耗一次积分）
                         </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5">
@@ -955,7 +1061,10 @@ export default function ApiService() {
                           value={traeHedgeThresholdMs}
                           onChange={(e) =>
                             setTraeHedgeThresholdMs(
-                              Math.max(0, Math.min(8000, Number(e.target.value) || 0)),
+                              Math.max(
+                                0,
+                                Math.min(8000, Number(e.target.value) || 0),
+                              ),
                             )
                           }
                           className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right text-xs tabular-nums text-slate-700 focus:border-brand-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
@@ -982,7 +1091,9 @@ export default function ApiService() {
               <h2 className="text-sm font-semibold text-slate-800 dark:text-zinc-100">
                 模型目录（Trae）
               </h2>
-              <span className="text-xs text-slate-400">{models.length} 个模型</span>
+              <span className="text-xs text-slate-400">
+                {models.length} 个模型
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -990,23 +1101,31 @@ export default function ApiService() {
                 onClick={() => void syncModels()}
                 disabled={syncingModels}
               >
-                <Download size={13} className={syncingModels ? 'animate-spin' : ''} />
-                {syncingModels ? '同步中…' : '同步官网模型'}
+                <Download
+                  size={13}
+                  className={syncingModels ? "animate-spin" : ""}
+                />
+                {syncingModels ? "同步中…" : "同步官网模型"}
               </button>
               <button
                 className="btn-ghost flex items-center gap-1 text-xs"
                 onClick={() => void loadModels(true)}
                 disabled={loadingModels}
               >
-                <RefreshCw size={13} className={loadingModels ? 'animate-spin' : ''} />
-                {loadingModels ? '刷新中…' : '刷新'}
+                <RefreshCw
+                  size={13}
+                  className={loadingModels ? "animate-spin" : ""}
+                />
+                {loadingModels ? "刷新中…" : "刷新"}
               </button>
             </div>
           </div>
 
           <p className="mb-3 text-xs text-slate-400 dark:text-zinc-500">
-            四层来源聚合：人工维护 &gt; 官网同步 &gt; 内置参考 &gt; 名称推断；未确定字段显示 —，名称带{' '}
-            <span className="font-bold text-amber-500">*</span> 表示已人工维护（官网同步不覆盖）。
+            四层来源聚合：人工维护 &gt; 官网同步 &gt; 内置参考 &gt;
+            名称推断；未确定字段显示 —，名称带{" "}
+            <span className="font-bold text-amber-500">*</span>{" "}
+            表示已人工维护（官网同步不覆盖）。
           </p>
 
           {/* 定时同步（app Settings）：应用内置调度器每日到点自动执行，无账号时静默跳过 */}
@@ -1015,14 +1134,21 @@ export default function ApiService() {
               <input
                 type="checkbox"
                 checked={modelsSyncCfg.enabled}
-                onChange={(e) => setModelsSyncCfg((f) => ({ ...f, enabled: e.target.checked }))}
+                onChange={(e) =>
+                  setModelsSyncCfg((f) => ({ ...f, enabled: e.target.checked }))
+                }
               />
               每日定时同步
             </label>
             <input
               type="time"
               value={modelsSyncCfg.hhmm}
-              onChange={(e) => setModelsSyncCfg((f) => ({ ...f, hhmm: e.target.value || '05:40' }))}
+              onChange={(e) =>
+                setModelsSyncCfg((f) => ({
+                  ...f,
+                  hhmm: e.target.value || "05:40",
+                }))
+              }
               disabled={!modelsSyncCfg.enabled}
               className="input h-8 !w-28 text-xs"
             />
@@ -1035,8 +1161,8 @@ export default function ApiService() {
             </button>
             <span className="text-slate-400 dark:text-zinc-500">
               {modelsSyncCfg.enabled
-                ? `应用运行期间每天 ${modelsSyncCfg.hhmm || '05:40'} 自动同步（无账号时静默跳过）`
-                : '已关闭定时同步，仅手动同步'}
+                ? `应用运行期间每天 ${modelsSyncCfg.hhmm || "05:40"} 自动同步（无账号时静默跳过）`
+                : "已关闭定时同步，仅手动同步"}
             </span>
           </div>
 
@@ -1072,7 +1198,7 @@ export default function ApiService() {
                 </thead>
                 <tbody>
                   {models.map((m) => {
-                    const traeSrc = m.sources.find((s) => s.pool === 'trae');
+                    const traeSrc = m.sources.find((s) => s.pool === "trae");
                     const traeDisabled = traeSrc?.disabled === true;
                     const ctxId = m.id.trim().toLowerCase();
                     const ctxOn = longCtx?.has(ctxId) === true;
@@ -1082,112 +1208,130 @@ export default function ApiService() {
                     // 闲时折扣只看 Trae 源自身（traeSrc.rate_window/rate_base）——
                     // 顶层 m.rate_window 是「调度命中侧」口径，多源同名时会串用其他池的窗口
                     const inDiscount =
-                      traeSrc?.rate_window != null && traeSrc?.rate_base != null && tRate != null;
+                      traeSrc?.rate_window != null &&
+                      traeSrc?.rate_base != null &&
+                      tRate != null;
                     return (
-                    <tr
-                      key={m.id}
-                      className="border-b border-slate-100 last:border-0 dark:border-zinc-800"
-                    >
-                      <td className="py-2 pr-3 font-mono text-xs font-medium text-slate-700 dark:text-zinc-200">
-                        {m.id}
-                        {traeDisabled && (
-                          <sup
-                            className="ml-0.5 font-sans text-[9px] font-bold leading-none text-slate-400 dark:text-zinc-500"
-                            title="L1 已禁用：请求不再路由 Trae 源（可在编辑弹框重新启用）"
-                          >
-                            已禁
-                          </sup>
-                        )}
-                        {m.max_mode && (
-                          <sup
-                            className="ml-0.5 font-sans text-[9px] font-bold leading-none text-amber-500 dark:text-amber-400"
-                            title="支持 Max Mode（1M 上下文）——默认请求不启用：需模型 ID 加 -max 后缀，或勾选「长上下文」"
-                          >
-                            Max
-                          </sup>
-                        )}
-                      </td>
-                      <td className="py-2 pr-3 text-slate-600 dark:text-zinc-300">
-                        {m.display || '—'}
-                        {m.manual && (
-                          <span
-                            className="ml-0.5 font-bold text-amber-500"
-                            title="已人工维护（L1 覆盖层）"
-                          >
-                            *
-                          </span>
-                        )}
-                      </td>
-                      {/* §6.2 厂商列：条目标注优先（如 Step 5 Preview → 阶跃星辰），未命中显示 — */}
-                      <td className="py-2 pr-3 text-xs text-slate-500 dark:text-zinc-400">
-                        {m.vendor || '—'}
-                      </td>
-                      {/* 倍率：窗口内显示折后价 + 闲时徽标 + 基准值对照（rate_base 仅在命中
+                      <tr
+                        key={m.id}
+                        className="border-b border-slate-100 last:border-0 dark:border-zinc-800"
+                      >
+                        <td className="py-2 pr-3 font-mono text-xs font-medium text-slate-700 dark:text-zinc-200">
+                          {m.id}
+                          {traeDisabled && (
+                            <sup
+                              className="ml-0.5 font-sans text-[9px] font-bold leading-none text-slate-400 dark:text-zinc-500"
+                              title="L1 已禁用：请求不再路由 Trae 源（可在编辑弹框重新启用）"
+                            >
+                              已禁
+                            </sup>
+                          )}
+                          {m.max_mode && (
+                            <sup
+                              className="ml-0.5 font-sans text-[9px] font-bold leading-none text-amber-500 dark:text-amber-400"
+                              title="支持 Max Mode（1M 上下文）——默认请求不启用：需模型 ID 加 -max 后缀，或勾选「长上下文」"
+                            >
+                              Max
+                            </sup>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 text-slate-600 dark:text-zinc-300">
+                          {m.display || "—"}
+                          {m.manual && (
+                            <span
+                              className="ml-0.5 font-bold text-amber-500"
+                              title="已人工维护（L1 覆盖层）"
+                            >
+                              *
+                            </span>
+                          )}
+                        </td>
+                        {/* §6.2 厂商列：条目标注优先（如 Step 5 Preview → 阶跃星辰），未命中显示 — */}
+                        <td className="py-2 pr-3 text-xs text-slate-500 dark:text-zinc-400">
+                          {m.vendor || "—"}
+                        </td>
+                        {/* 倍率：窗口内显示折后价 + 闲时徽标 + 基准值对照（rate_base 仅在命中
                           折扣窗口时下发，未命中时后端已清空，此处不用额外判断时区） */}
-                      <td className="py-2 pr-3 text-right tabular-nums text-amber-600 dark:text-amber-400">
-                        {tRate != null ? tRate.toFixed(2) : '—'}
-                        {inDiscount && (
-                          <span
-                            className="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
-                            title={`闲时折扣生效中（${traeSrc?.rate_window}）：当前按 ${tRate?.toFixed(2)}x 调度，窗口外为 ${traeSrc?.rate_base?.toFixed(2)}x`}
-                          >
-                            闲时
-                          </span>
-                        )}
-                        {inDiscount && (
-                          <span className="ml-1 text-[10px] text-slate-400 line-through dark:text-zinc-500">
-                            {traeSrc?.rate_base?.toFixed(2)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 pr-3 text-xs text-slate-500 dark:text-zinc-400">
-                        {m.efforts.length > 0 ? m.efforts.join(' / ') : '—'}
-                      </td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-xs text-slate-500 dark:text-zinc-400">
-                        {m.context_length != null ? `${Math.round(m.context_length / 1000)}k` : '—'}
-                      </td>
-                      <td className="py-2 pr-3 text-center text-xs">
-                        {m.max_mode ? (
-                          savingLongCtx === ctxId ? (
-                            <Spinner />
+                        <td className="py-2 pr-3 text-right tabular-nums text-amber-600 dark:text-amber-400">
+                          {tRate != null ? tRate.toFixed(2) : "—"}
+                          {inDiscount && (
+                            <span
+                              className="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                              title={`闲时折扣生效中（${traeSrc?.rate_window}）：当前按 ${tRate?.toFixed(2)}x 调度，窗口外为 ${traeSrc?.rate_base?.toFixed(2)}x`}
+                            >
+                              闲时
+                            </span>
+                          )}
+                          {inDiscount && (
+                            <span className="ml-1 text-[10px] text-slate-400 line-through dark:text-zinc-500">
+                              {traeSrc?.rate_base?.toFixed(2)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 text-xs text-slate-500 dark:text-zinc-400">
+                          {m.efforts.length > 0 ? m.efforts.join(" / ") : "—"}
+                        </td>
+                        <td className="py-2 pr-3 text-right tabular-nums text-xs text-slate-500 dark:text-zinc-400">
+                          {m.context_length != null
+                            ? `${Math.round(m.context_length / 1000)}k`
+                            : "—"}
+                        </td>
+                        <td className="py-2 pr-3 text-center text-xs">
+                          {m.max_mode ? (
+                            savingLongCtx === ctxId ? (
+                              <Spinner />
+                            ) : (
+                              <input
+                                type="checkbox"
+                                className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:cursor-not-allowed"
+                                checked={ctxOn}
+                                disabled={
+                                  longCtx === null || savingLongCtx !== null
+                                }
+                                title={
+                                  ctxOn
+                                    ? "已开启长上下文（取消勾选 = 跟随上游）"
+                                    : "跟随上游（勾选开启长上下文）"
+                                }
+                                onChange={(e) =>
+                                  void toggleLongCtx(m.id, e.target.checked)
+                                }
+                              />
+                            )
                           ) : (
-                            <input
-                              type="checkbox"
-                              className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:cursor-not-allowed"
-                              checked={ctxOn}
-                              disabled={longCtx === null || savingLongCtx !== null}
-                              title={ctxOn ? '已开启长上下文（取消勾选 = 跟随上游）' : '跟随上游（勾选开启长上下文）'}
-                              onChange={(e) => void toggleLongCtx(m.id, e.target.checked)}
-                            />
-                          )
-                        ) : (
-                          <span
-                            className="text-slate-300 dark:text-zinc-600"
-                            title="该模型不支持长上下文，始终跟随上游"
+                            <span
+                              className="text-slate-300 dark:text-zinc-600"
+                              title="该模型不支持长上下文，始终跟随上游"
+                            >
+                              —
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 text-center text-xs">
+                          {m.supports_image === true ? (
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              ✓
+                            </span>
+                          ) : m.supports_image === false ? (
+                            <span className="text-slate-400 dark:text-zinc-500">
+                              ✗
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 dark:text-zinc-600">
+                              —
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 text-right">
+                          <button
+                            className="btn-ghost !p-2"
+                            title="编辑模型元数据"
+                            onClick={() => void openEdit(m)}
                           >
-                            —
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 pr-3 text-center text-xs">
-                        {m.supports_image === true ? (
-                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">✓</span>
-                        ) : m.supports_image === false ? (
-                          <span className="text-slate-400 dark:text-zinc-500">✗</span>
-                        ) : (
-                          <span className="text-slate-300 dark:text-zinc-600">—</span>
-                        )}
-                      </td>
-                      <td className="py-2 text-right">
-                        <button
-                          className="btn-ghost !p-2"
-                          title="编辑模型元数据"
-                          onClick={() => void openEdit(m)}
-                        >
-                          <Pencil size={14} />
-                        </button>
-                      </td>
-                    </tr>
+                            <Pencil size={14} />
+                          </button>
+                        </td>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -1207,7 +1351,7 @@ export default function ApiService() {
           if (metaClearConfirm || savingMeta || clearingMeta) return;
           setEditing(null);
         }}
-        title={`编辑模型元数据 · ${editing?.id ?? ''}`}
+        title={`编辑模型元数据 · ${editing?.id ?? ""}`}
         footer={
           <>
             {editing?.manual && (
@@ -1218,7 +1362,7 @@ export default function ApiService() {
                 title="清除 L1 人工覆盖，恢复自动来源链（官网同步 > 内置参考 > 名称推断）"
               >
                 <Eraser size={14} />
-                {clearingMeta ? '清除中…' : '清除人工值'}
+                {clearingMeta ? "清除中…" : "清除人工值"}
               </button>
             )}
             <button
@@ -1233,18 +1377,25 @@ export default function ApiService() {
               onClick={() => void saveMeta()}
               disabled={savingMeta || loadingMeta || clearingMeta}
             >
-              {savingMeta ? <Spinner className="text-white" /> : <Save size={15} />}
-              {savingMeta ? '保存中…' : '保存'}
+              {savingMeta ? (
+                <Spinner className="text-white" />
+              ) : (
+                <Save size={15} />
+              )}
+              {savingMeta ? "保存中…" : "保存"}
             </button>
           </>
         }
       >
         <p className="mb-3 text-xs text-slate-400 dark:text-zinc-500">
-          人工维护为最高优先级（L1），官网同步不覆盖；<b>留空 = 未设置</b>，交由下层自动来源兜底。
+          人工维护为最高优先级（L1），官网同步不覆盖；<b>留空 = 未设置</b>
+          ，交由下层自动来源兜底。
         </p>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">展示名</label>
+            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">
+              展示名
+            </label>
             <input
               className={metaInputCls}
               value={fLabel}
@@ -1283,7 +1434,10 @@ export default function ApiService() {
                 className="btn-ghost !px-1.5 !py-0.5 text-[11px]"
                 disabled={loadingMeta}
                 onClick={() =>
-                  setFWindows((prev) => [...prev, { start: '12:00', end: '14:00', rate: '', label: '' }])
+                  setFWindows((prev) => [
+                    ...prev,
+                    { start: "12:00", end: "14:00", rate: "", label: "" },
+                  ])
                 }
               >
                 + 添加时段
@@ -1304,7 +1458,9 @@ export default function ApiService() {
                       disabled={loadingMeta}
                       onChange={(e) =>
                         setFWindows((prev) =>
-                          prev.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)),
+                          prev.map((x, j) =>
+                            j === i ? { ...x, start: e.target.value } : x,
+                          ),
                         )
                       }
                     />
@@ -1316,7 +1472,9 @@ export default function ApiService() {
                       disabled={loadingMeta}
                       onChange={(e) =>
                         setFWindows((prev) =>
-                          prev.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)),
+                          prev.map((x, j) =>
+                            j === i ? { ...x, end: e.target.value } : x,
+                          ),
                         )
                       }
                     />
@@ -1330,7 +1488,9 @@ export default function ApiService() {
                       disabled={loadingMeta}
                       onChange={(e) =>
                         setFWindows((prev) =>
-                          prev.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)),
+                          prev.map((x, j) =>
+                            j === i ? { ...x, rate: e.target.value } : x,
+                          ),
                         )
                       }
                     />
@@ -1341,7 +1501,9 @@ export default function ApiService() {
                       disabled={loadingMeta}
                       onChange={(e) =>
                         setFWindows((prev) =>
-                          prev.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)),
+                          prev.map((x, j) =>
+                            j === i ? { ...x, label: e.target.value } : x,
+                          ),
                         )
                       }
                     />
@@ -1350,7 +1512,9 @@ export default function ApiService() {
                       className="btn-ghost !px-1.5 !py-0.5 text-[11px] text-rose-500"
                       disabled={loadingMeta}
                       title="删除该时段"
-                      onClick={() => setFWindows((prev) => prev.filter((_, j) => j !== i))}
+                      onClick={() =>
+                        setFWindows((prev) => prev.filter((_, j) => j !== i))
+                      }
                     >
                       删除
                     </button>
@@ -1369,7 +1533,10 @@ export default function ApiService() {
             </label>
             <div className="flex items-center gap-4">
               {EFFORT_OPTIONS.map((e) => (
-                <label key={e} className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-300">
+                <label
+                  key={e}
+                  className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-300"
+                >
                   <input
                     type="checkbox"
                     className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
@@ -1411,7 +1578,9 @@ export default function ApiService() {
             </p>
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">max_tokens</label>
+            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">
+              max_tokens
+            </label>
             <input
               className={metaInputCls}
               type="number"
@@ -1424,11 +1593,15 @@ export default function ApiService() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">图片支持</label>
+            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">
+              图片支持
+            </label>
             <select
               className={metaInputCls}
               value={fImage}
-              onChange={(e) => setFImage(e.target.value as '' | 'true' | 'false')}
+              onChange={(e) =>
+                setFImage(e.target.value as "" | "true" | "false")
+              }
               disabled={loadingMeta}
             >
               <option value="">未设置（自动来源）</option>
@@ -1437,11 +1610,15 @@ export default function ApiService() {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">模型启用</label>
+            <label className="mb-1 block text-xs text-slate-500 dark:text-zinc-400">
+              模型启用
+            </label>
             <select
               className={metaInputCls}
               value={fEnabled}
-              onChange={(e) => setFEnabled(e.target.value as '' | 'true' | 'false')}
+              onChange={(e) =>
+                setFEnabled(e.target.value as "" | "true" | "false")
+              }
               disabled={loadingMeta}
             >
               <option value="">未设置（默认启用）</option>
@@ -1459,7 +1636,10 @@ export default function ApiService() {
         title="清除全部账号冷却"
         footer={
           <>
-            <button className="btn-outline" onClick={() => setCooldownConfirm(false)}>
+            <button
+              className="btn-outline"
+              onClick={() => setCooldownConfirm(false)}
+            >
               取消
             </button>
             <button
@@ -1470,7 +1650,7 @@ export default function ApiService() {
               }}
               disabled={clearingCooldowns}
             >
-              {clearingCooldowns ? '清除中…' : '确认清除'}
+              {clearingCooldowns ? "清除中…" : "确认清除"}
             </button>
           </>
         }
@@ -1487,10 +1667,13 @@ export default function ApiService() {
       <Modal
         open={metaClearConfirm}
         onClose={() => setMetaClearConfirm(false)}
-        title={`清除人工元数据 · ${editing?.id ?? ''}`}
+        title={`清除人工元数据 · ${editing?.id ?? ""}`}
         footer={
           <>
-            <button className="btn-outline" onClick={() => setMetaClearConfirm(false)}>
+            <button
+              className="btn-outline"
+              onClick={() => setMetaClearConfirm(false)}
+            >
               取消
             </button>
             <button
@@ -1501,7 +1684,7 @@ export default function ApiService() {
               }}
               disabled={clearingMeta}
             >
-              {clearingMeta ? '清除中…' : '确认清除'}
+              {clearingMeta ? "清除中…" : "确认清除"}
             </button>
           </>
         }
@@ -1509,7 +1692,8 @@ export default function ApiService() {
         <div className="text-sm">
           确认清除模型「{editing?.id}」的 L1 人工覆盖？
           <div className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-            清除后恢复自动来源链（官网同步 &gt; 内置参考 &gt; 名称推断），人工值不可恢复。
+            清除后恢复自动来源链（官网同步 &gt; 内置参考 &gt;
+            名称推断），人工值不可恢复。
           </div>
         </div>
       </Modal>

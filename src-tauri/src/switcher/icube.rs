@@ -501,17 +501,15 @@ mod tests {
                 .subsec_nanos()
         ));
         let _ = std::fs::remove_dir_all(&data);
-        let mut args = RunArgs {
+        let args = RunArgs {
             action: Action::Switch,
             target_app: TargetApp::Trae,
             user_id: Some("2117003799429594".into()),
             proxy_port: None,
-            include_indexeddb: false,
             expected_current_uid: String::new(),
             machine_id_override: None,
             data_dir: data.clone(),
         };
-        args.include_indexeddb = false;
         std::fs::create_dir_all(data.join("conf")).unwrap();
         let mut sess = Session::new(&args);
         // 关键隔离：profile_for 的应用数据目录来自环境变量（真实 %APPDATA%），

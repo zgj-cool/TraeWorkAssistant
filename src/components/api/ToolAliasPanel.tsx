@@ -14,12 +14,12 @@
  * 注意与「指纹清洗」不同：别名不支持留空剥离（to=""），别名必须
  * 非空且请求/响应双向一致，不支持多候选。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Plus, RotateCcw, Save } from 'lucide-react';
-import { Badge, Spinner } from '../ui';
-import { api } from '../../lib/tauri';
-import { useAppStore } from '../../store';
-import type { SanitizeRule } from '../../types';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftRight, Plus, RotateCcw, Save } from "lucide-react";
+import { Badge, Spinner } from "../ui";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../store";
+import type { SanitizeRule } from "../../types";
 
 /** 时间戳 → 本地时间展示；null/0 = 从未自定义 */
 const fmtTs = (ts: number | null) =>
@@ -59,7 +59,7 @@ export default function ToolAliasPanel() {
       setBuiltin(view.builtin ?? false);
       setSavedAt(view.updated_at);
     } catch (e) {
-      toast('error', `加载工具别名失败：${e}`);
+      toast("error", `加载工具别名失败：${e}`);
     } finally {
       setLoading(false);
     }
@@ -71,7 +71,8 @@ export default function ToolAliasPanel() {
   }, []);
 
   const dirty = useMemo(
-    () => JSON.stringify(rows.map((r) => r.rule)) !== JSON.stringify(savedRules),
+    () =>
+      JSON.stringify(rows.map((r) => r.rule)) !== JSON.stringify(savedRules),
     [rows, savedRules],
   );
 
@@ -84,11 +85,12 @@ export default function ToolAliasPanel() {
       const r = rows[i].rule;
       const from = r.from.trim();
       if (!from) return `第 ${i + 1} 条规则的「原工具名」不能为空`;
-      if (from === '*')
+      if (from === "*")
         return `第 ${i + 1} 条规则不支持裸「*」：通配请写「前缀*」（如 acp_*），精确匹配请写完整工具名`;
       if (seen.has(from)) return `「原工具名」重复：${from}`;
       seen.add(from);
-      if (r.to !== null && !r.to.trim()) return `「${from}」的别名不能为空（停用请勾选停用）`;
+      if (r.to !== null && !r.to.trim())
+        return `「${from}」的别名不能为空（停用请勾选停用）`;
     }
     return null;
   };
@@ -96,7 +98,7 @@ export default function ToolAliasPanel() {
   const save = async () => {
     const err = validate();
     if (err) {
-      toast('warn', err);
+      toast("warn", err);
       return;
     }
     setSaving(true);
@@ -108,9 +110,9 @@ export default function ToolAliasPanel() {
         })),
       );
       await load();
-      toast('success', '工具别名已保存，下一条请求即生效');
+      toast("success", "工具别名已保存，下一条请求即生效");
     } catch (e) {
-      toast('error', `保存失败：${e}`);
+      toast("error", `保存失败：${e}`);
     } finally {
       setSaving(false);
     }
@@ -123,9 +125,9 @@ export default function ToolAliasPanel() {
     try {
       await api.apiServer.toolAliasMapSet([]);
       await load();
-      toast('success', '已恢复内置默认别名，下一条请求即生效');
+      toast("success", "已恢复内置默认别名，下一条请求即生效");
     } catch (e) {
-      toast('error', `恢复默认失败：${e}`);
+      toast("error", `恢复默认失败：${e}`);
     } finally {
       setSaving(false);
     }
@@ -133,7 +135,9 @@ export default function ToolAliasPanel() {
 
   const updateRow = (i: number, patch: Partial<SanitizeRule>) => {
     setRows((rs) =>
-      rs.map((row, k) => (k === i ? { ...row, rule: { ...row.rule, ...patch } } : row)),
+      rs.map((row, k) =>
+        k === i ? { ...row, rule: { ...row.rule, ...patch } } : row,
+      ),
     );
   };
 
@@ -152,23 +156,28 @@ export default function ToolAliasPanel() {
         <ArrowLeftRight size={16} className="mt-0.5 shrink-0" />
         <div>
           <p>
-            上游风控会按请求 tools 中的工具名集合识别 agent 客户端（换账号无效）。此处把特征工具名
-            （如 ask_user_question、TodoWrite、write_to_file）改写为语义保持的别名
-            （如 ask_user、task_notes、file_edit），响应侧自动回改原名，对客户端透明。
-            内置默认表已按指纹清洗布防客户端补齐各家独家工具名（Trae SOLO / Claude Code /
-            Cline·Roo / Codex / DSH / CodeBuddy / Qoder）。
+            上游风控会按请求 tools 中的工具名集合识别 agent
+            客户端（换账号无效）。此处把特征工具名 （如
+            ask_user_question、TodoWrite、write_to_file）改写为语义保持的别名
+            （如
+            ask_user、task_notes、file_edit），响应侧自动回改原名，对客户端透明。
+            内置默认表已按指纹清洗布防客户端补齐各家独家工具名（Trae SOLO /
+            Claude Code / Cline·Roo / Codex / DSH / CodeBuddy / Qoder）。
           </p>
           <p className="mt-1 opacity-80">
-            仅收特定客户端独家命名，glob/grep 等通用名不改。规则为逐字精确匹配（无正则），
-            支持「前缀*」通配（如 acp_* 匹配全部 acp_ 前缀工具名，精确规则优先）；
+            仅收特定客户端独家命名，glob/grep
+            等通用名不改。规则为逐字精确匹配（无正则）， 支持「前缀*」通配（如
+            acp_* 匹配全部 acp_ 前缀工具名，精确规则优先）；
             别名必须非空且请求/响应双向一致，不支持留空剥离与多候选；别名不得与请求中
-            其他真实工具名重名（重名时该规则自动跳过、原名透传）。生效面：Trae 池
-            （SOLO 管线）、Qoder 池（issue #158）与 WB 族池（Buddy CN / BuddyAI Intl），
-            三者均受「指纹清洗」tab 对应池级开关门控（默认开）。规则表为增量覆盖：
+            其他真实工具名重名（重名时该规则自动跳过、原名透传）。生效面：Trae
+            池 （SOLO 管线）、Qoder 池（issue #158）与 WB 族池（Buddy CN /
+            BuddyAI Intl）， 三者均受「指纹清洗」tab
+            对应池级开关门控（默认开）。规则表为增量覆盖：
             内置默认表始终生效，此处可覆盖、追加或停用（停用 = 原名透传，且不被
-            通配规则接管）。保存即对下一条请求生效，
-            无需重启网关；
-            {builtin ? '当前生效内置默认表，保存后成为自定义覆盖副本。' : '当前为自定义覆盖副本（默认表仍在其下生效）。'}
+            通配规则接管）。保存即对下一条请求生效， 无需重启网关；
+            {builtin
+              ? "当前生效内置默认表，保存后成为自定义覆盖副本。"
+              : "当前为自定义覆盖副本（默认表仍在其下生效）。"}
             {savedAt && !builtin && ` 最近保存：${fmtTs(savedAt)}`}
           </p>
         </div>
@@ -177,7 +186,9 @@ export default function ToolAliasPanel() {
       {/* 操作条 */}
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium">别名规则</span>
-        <Badge tone={builtin ? 'slate' : 'blue'}>{builtin ? '内置默认' : '自定义'}</Badge>
+        <Badge tone={builtin ? "slate" : "blue"}>
+          {builtin ? "内置默认" : "自定义"}
+        </Badge>
         <span className="text-xs text-slate-400">{rows.length} 条</span>
         <div className="ml-auto flex items-center gap-2">
           <button
@@ -198,7 +209,7 @@ export default function ToolAliasPanel() {
             className="flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             <RotateCcw size={13} />
-            {confirmReset ? '确认恢复？' : '恢复内置默认'}
+            {confirmReset ? "确认恢复？" : "恢复内置默认"}
           </button>
           <button
             onClick={() => void save()}
@@ -216,8 +227,13 @@ export default function ToolAliasPanel() {
         {rows.map(({ key, rule: r }, i) => {
           const disabled = r.to === null;
           return (
-            <div key={key} className={`flex items-center gap-2 ${disabled ? 'opacity-60' : ''}`}>
-              <span className="w-6 shrink-0 text-right text-xs tabular-nums text-slate-400">{i + 1}</span>
+            <div
+              key={key}
+              className={`flex items-center gap-2 ${disabled ? "opacity-60" : ""}`}
+            >
+              <span className="w-6 shrink-0 text-right text-xs tabular-nums text-slate-400">
+                {i + 1}
+              </span>
               <input
                 value={r.from}
                 onChange={(e) => updateRow(i, { from: e.target.value })}
@@ -227,21 +243,31 @@ export default function ToolAliasPanel() {
               />
               <span className="shrink-0 text-xs text-slate-400">→</span>
               <input
-                value={disabled ? '' : (r.to ?? '')}
+                value={disabled ? "" : (r.to ?? "")}
                 onChange={(e) => updateRow(i, { to: e.target.value })}
-                placeholder={disabled ? '已停用（原名透传，不做改写）' : '通用别名（如 ask_user）'}
+                placeholder={
+                  disabled
+                    ? "已停用（原名透传，不做改写）"
+                    : "通用别名（如 ask_user）"
+                }
                 disabled={disabled}
                 spellCheck={false}
                 className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs text-slate-700 outline-none focus:border-brand-400 disabled:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:disabled:bg-zinc-800"
               />
               <label
                 className="flex shrink-0 cursor-pointer select-none items-center gap-1 text-xs text-slate-500 dark:text-zinc-400"
-                title={disabled ? '停用：该名不再改写（原名透传，通配规则不接管）' : '停用该规则'}
+                title={
+                  disabled
+                    ? "停用：该名不再改写（原名透传，通配规则不接管）"
+                    : "停用该规则"
+                }
               >
                 <input
                   type="checkbox"
                   checked={disabled}
-                  onChange={(e) => updateRow(i, { to: e.target.checked ? null : '' })}
+                  onChange={(e) =>
+                    updateRow(i, { to: e.target.checked ? null : "" })
+                  }
                   className="accent-rose-500"
                 />
                 停用
@@ -257,7 +283,10 @@ export default function ToolAliasPanel() {
         })}
         <button
           onClick={() =>
-            setRows((rs) => [...rs, { key: ++rowSeq.current, rule: { from: '', to: '' } }])
+            setRows((rs) => [
+              ...rs,
+              { key: ++rowSeq.current, rule: { from: "", to: "" } },
+            ])
           }
           className="flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 py-2 text-xs text-slate-500 transition hover:border-brand-400 hover:text-brand-500 dark:border-zinc-700 dark:text-zinc-400"
         >

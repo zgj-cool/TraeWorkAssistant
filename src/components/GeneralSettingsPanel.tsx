@@ -1,24 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Save, RotateCcw, Bell, Send, GripVertical } from 'lucide-react';
-import { useAppStore } from '../store';
-import { withMinDelay } from '../lib/delay';
-import { api } from '../lib/tauri';
-import { APP_TABS } from './Sidebar';
-import { ICON_CHOICES, resolveAppIcon } from '../lib/appIcons';
-import { APP_LOGOS } from '../lib/appLogos';
-import { getOrderedApps } from '../lib/appVisibility';
-import { CREDITS_EXPIRY_DAYS_OPTIONS, normalizeCreditsExpiryDays } from '../lib/creditsExpiry';
-import { cn } from '../lib/cn';
-import type { AppKey, Settings as SettingsType } from '../types';
-import { listen } from '@tauri-apps/api/event';
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Save, RotateCcw, Bell, Send, GripVertical } from "lucide-react";
+import { useAppStore } from "../store";
+import { withMinDelay } from "../lib/delay";
+import { api } from "../lib/tauri";
+import { APP_TABS } from "./Sidebar";
+import { ICON_CHOICES, resolveAppIcon } from "../lib/appIcons";
+import { APP_LOGOS } from "../lib/appLogos";
+import { getOrderedApps } from "../lib/appVisibility";
+import {
+  CREDITS_EXPIRY_DAYS_OPTIONS,
+  normalizeCreditsExpiryDays,
+} from "../lib/creditsExpiry";
+import { cn } from "../lib/cn";
+import type { AppKey, Settings as SettingsType } from "../types";
+import { listen } from "@tauri-apps/api/event";
 
 /** 通知渠道 kv key → 面板展示名（最近推送回显用，issue #222） */
 const NOTIFY_CHANNEL_LABELS: Record<string, string> = {
-  bark: 'Bark',
-  wechat: 'Webhook',
-  serverchan: 'Server酱',
-  pushplus: 'PushPlus',
+  bark: "Bark",
+  wechat: "Webhook",
+  serverchan: "Server酱",
+  pushplus: "PushPlus",
 };
 
 /**
@@ -53,7 +56,7 @@ export default function GeneralSettingsPanel() {
   };
   useEffect(loadLastNotifyResult, []);
   useEffect(() => {
-    const un = listen('notify-result-updated', () => loadLastNotifyResult());
+    const un = listen("notify-result-updated", () => loadLastNotifyResult());
     return () => {
       void un.then((fn) => fn());
     };
@@ -74,9 +77,9 @@ export default function GeneralSettingsPanel() {
     setTesting(true);
     try {
       const msg = await api.misc.notifyTest();
-      toast('success', msg);
+      toast("success", msg);
     } catch (e) {
-      toast('error', String(e));
+      toast("error", String(e));
     } finally {
       setTesting(false);
       loadLastNotifyResult();
@@ -98,9 +101,9 @@ export default function GeneralSettingsPanel() {
     try {
       await api.misc.autostartSet(next);
       setAutostart(next);
-      toast('success', next ? '已开启开机自启' : '已关闭开机自启');
+      toast("success", next ? "已开启开机自启" : "已关闭开机自启");
     } catch (e) {
-      toast('error', `设置开机自启失败：${String(e)}`);
+      toast("error", `设置开机自启失败：${String(e)}`);
     } finally {
       setAutostartBusy(false);
     }
@@ -109,21 +112,38 @@ export default function GeneralSettingsPanel() {
   useEffect(() => {
     if (settings && !form) {
       // 兼容旧主题值：light→graphite、dark→charcoal
-      const theme = settings.theme === 'light' ? 'graphite' : settings.theme === 'dark' ? 'charcoal' : settings.theme;
+      const theme =
+        settings.theme === "light"
+          ? "graphite"
+          : settings.theme === "dark"
+            ? "charcoal"
+            : settings.theme;
       setForm({ ...settings, theme });
     }
   }, [settings, form]);
 
-  const dirty = form != null && settings != null && JSON.stringify(form) !== JSON.stringify(settings);
+  const dirty =
+    form != null &&
+    settings != null &&
+    JSON.stringify(form) !== JSON.stringify(settings);
 
-  const update = <K extends keyof SettingsType>(key: K, val: SettingsType[K]) => {
+  const update = <K extends keyof SettingsType>(
+    key: K,
+    val: SettingsType[K],
+  ) => {
     setForm((prev) => (prev ? { ...prev, [key]: val } : prev));
   };
 
   // 切换固定应用：新固定项强制从隐藏列表移除（始终可见、不可取消）
   const setPinned = (key: AppKey) => {
     setForm((prev) =>
-      prev ? { ...prev, pinned_app: key, hidden_apps: prev.hidden_apps.filter((a) => a !== key) } : prev,
+      prev
+        ? {
+            ...prev,
+            pinned_app: key,
+            hidden_apps: prev.hidden_apps.filter((a) => a !== key),
+          }
+        : prev,
     );
   };
 
@@ -173,7 +193,8 @@ export default function GeneralSettingsPanel() {
         onUp();
         return;
       }
-      const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-app-key]');
+      const rows =
+        listRef.current?.querySelectorAll<HTMLElement>("[data-app-key]");
       if (!rows) return;
       rows.forEach((el) => {
         const r = el.getBoundingClientRect();
@@ -189,25 +210,25 @@ export default function GeneralSettingsPanel() {
     };
     const onUp = () => {
       setDragKey(null);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       dragCleanupRef.current = null;
     };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     dragCleanupRef.current = onUp;
   };
 
   // C1：键盘替代拖拽——抓手聚焦后 ↑/↓ 与相邻行换位（纯拖拽对键盘用户不可达；
   // 与拖拽同走 reorderApps，保存语义一致）
   const moveByKeyboard = (key: AppKey) => (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     if (!form) return;
     const order = getOrderedApps(form);
     const i = order.indexOf(key);
-    const j = e.key === 'ArrowUp' ? i - 1 : i + 1;
+    const j = e.key === "ArrowUp" ? i - 1 : i + 1;
     if (i < 0 || j < 0 || j >= order.length) return;
     e.preventDefault();
     reorderApps(order[i], order[j]);
@@ -231,12 +252,15 @@ export default function GeneralSettingsPanel() {
       // 审查修复（L35）：逐字段 diff，只把与已保存值不同的字段提交（saveSettings 即 patch 语义），不回传整份表单快照
       const patch: Partial<SettingsType> = {};
       (Object.keys(form) as (keyof SettingsType)[]).forEach((k) => {
-        if (JSON.stringify(form[k] ?? null) !== JSON.stringify(settings[k] ?? null)) {
+        if (
+          JSON.stringify(form[k] ?? null) !==
+          JSON.stringify(settings[k] ?? null)
+        ) {
           (patch as Record<string, unknown>)[k] = form[k];
         }
       });
       await withMinDelay(saveSettings(patch));
-      toast('success', '设置已保存');
+      toast("success", "设置已保存");
     } catch {
       /* toast 已发出 */
     } finally {
@@ -249,7 +273,9 @@ export default function GeneralSettingsPanel() {
   };
 
   if (!form) {
-    return <div className="py-6 text-center text-sm text-slate-400">加载中…</div>;
+    return (
+      <div className="py-6 text-center text-sm text-slate-400">加载中…</div>
+    );
   }
 
   return (
@@ -264,35 +290,49 @@ export default function GeneralSettingsPanel() {
         {dirty ? (
           <span className="mr-auto text-xs text-amber-500">有未保存的更改</span>
         ) : (
-          <span className="mr-auto text-xs text-slate-400 dark:text-zinc-500">所有更改已保存</span>
+          <span className="mr-auto text-xs text-slate-400 dark:text-zinc-500">
+            所有更改已保存
+          </span>
         )}
-        <button onClick={reset} disabled={!dirty} className="btn-outline disabled:opacity-40">
+        <button
+          onClick={reset}
+          disabled={!dirty}
+          className="btn-outline disabled:opacity-40"
+        >
           <RotateCcw size={15} /> 撤销
         </button>
-        <button onClick={save} disabled={saving || !dirty} className="btn-outline disabled:opacity-40">
-          <Save size={15} /> {saving ? '保存中…' : '保存设置'}
+        <button
+          onClick={save}
+          disabled={saving || !dirty}
+          className="btn-outline disabled:opacity-40"
+        >
+          <Save size={15} /> {saving ? "保存中…" : "保存设置"}
         </button>
       </div>
 
       {/* 可滚动内容区 */}
       <div className="-mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="flex flex-col gap-4">
-
           {/* 应用显示（侧边栏应用 Tab：固定应用单选 + 显示勾选 + 拖拽排序 + 行首图标点击换图标） */}
           <section className="card p-5">
-            <h3 className="mb-1.5 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">应用显示</h3>
+            <h3 className="mb-1.5 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">
+              应用显示
+            </h3>
             <p className="mb-4 text-[12.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-              控制左下角侧边栏显示哪些应用。「固定应用」始终显示且不可隐藏（默认 Trae）；其余应用可自由勾选。
-              「侧边栏显示」行可上下拖动调整展示顺序（保存后侧边栏应用 Tab 按新顺序排列）；
-              隐藏仅收起入口，<b>不删除账号数据、不影响签到 / 保活等定时任务</b>，重新勾选即可恢复；
+              控制左下角侧边栏显示哪些应用。「固定应用」始终显示且不可隐藏（默认
+              Trae）；其余应用可自由勾选。
+              「侧边栏显示」行可上下拖动调整展示顺序（保存后侧边栏应用 Tab
+              按新顺序排列）； 隐藏仅收起入口，
+              <b>不删除账号数据、不影响签到 / 保活等定时任务</b>
+              ，重新勾选即可恢复；
+              被隐藏的平台同时从「全平台总览」的卡片与顶部合计中移除。
               若当前正在浏览的应用被隐藏，会自动跳回固定应用。按住行首抓手上下拖动调整顺序（触屏/触笔同样支持），
               或聚焦抓手后按 ↑/↓ 键与相邻行换位；图标可点击更换应用图标。
             </p>
             <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
               <div className="space-y-2">
                 <label className="label">固定应用（始终显示）</label>
-                {/* buddy-ai（国际版）默认隐藏、不参与固定应用（Sidebar 同口径；后端 state.rs 脏值回落 trae） */}
-                {APP_TABS.filter((t) => t.key !== 'buddy-ai').map((tab) => (
+                {APP_TABS.map((tab) => (
                   <label key={tab.key} className="flex items-center gap-2">
                     <input
                       type="radio"
@@ -301,7 +341,11 @@ export default function GeneralSettingsPanel() {
                       onChange={() => setPinned(tab.key)}
                     />
                     {tab.label}
-                    {tab.title ? <span className="text-xs text-slate-400">（{tab.title}）</span> : null}
+                    {tab.title ? (
+                      <span className="text-xs text-slate-400">
+                        （{tab.title}）
+                      </span>
+                    ) : null}
                   </label>
                 ))}
               </div>
@@ -310,10 +354,8 @@ export default function GeneralSettingsPanel() {
                 {/* 行序即侧边栏应用 Tab 展示顺序：按住行首抓手上下拖动实时换位（getOrderedApps 渲染，未提及项默认顺序补尾） */}
                 {getOrderedApps(form).map((appKey) => {
                   const tab = APP_TABS.find((t) => t.key === appKey)!;
-                  const isBuddyAi = tab.key === 'buddy-ai';
                   const pinned = form.pinned_app === tab.key;
-                  // buddy-ai 可见性走独立 opt-in 开关（默认 false = 不展示），不进 hidden_apps
-                  const visible = isBuddyAi ? form.buddy_ai_visible === true : pinned || !form.hidden_apps.includes(tab.key);
+                  const visible = pinned || !form.hidden_apps.includes(tab.key);
                   const customizedName = form.app_icons[tab.key];
                   const CurrentIcon = resolveAppIcon(customizedName);
                   const dragging = dragKey === tab.key;
@@ -322,10 +364,10 @@ export default function GeneralSettingsPanel() {
                       key={tab.key}
                       data-app-key={tab.key}
                       className={cn(
-                        'flex items-center gap-1.5 rounded-md px-0.5 transition-opacity',
+                        "flex items-center gap-1.5 rounded-md px-0.5 transition-opacity",
                         // 互斥：拖拽中优先显示拖拽反馈（cn 为纯 clsx，无 tailwind-merge，
                         // 同组 opacity 类共存时生效值取决于样式表顺序，不能依赖覆盖）
-                        dragging ? 'opacity-40' : pinned && 'opacity-60',
+                        dragging ? "opacity-40" : pinned && "opacity-60",
                       )}
                     >
                       {/* 拖拽抓手（button）：按住上下拖动实时换位，或聚焦后按 ↑/↓ 与相邻行换位
@@ -348,7 +390,7 @@ export default function GeneralSettingsPanel() {
                       {/* 行首图标：点击弹出候选表更换该应用在侧边栏的显示图标（仅 UI 偏好） */}
                       <button
                         type="button"
-                        title={`更换「${tab.label}」图标${customizedName ? `（当前：${customizedName}）` : '（当前：默认）'}`}
+                        title={`更换「${tab.label}」图标${customizedName ? `（当前：${customizedName}）` : "（当前：默认）"}`}
                         onClick={() => setIconPickerFor(tab.key)}
                         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:border-zinc-400 hover:text-zinc-800 active:scale-95 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-100"
                       >
@@ -368,13 +410,14 @@ export default function GeneralSettingsPanel() {
                           type="checkbox"
                           checked={visible}
                           disabled={pinned}
-                          onChange={() =>
-                            isBuddyAi ? update('buddy_ai_visible', !(form.buddy_ai_visible === true)) : toggleAppVisible(tab.key)
-                          }
+                          onChange={() => toggleAppVisible(tab.key)}
                         />
                         {tab.label}
-                        {pinned ? <span className="text-xs text-slate-400">（固定应用，不可隐藏）</span> : null}
-                        {isBuddyAi ? <span className="text-xs text-slate-400">（国际版，默认不展示）</span> : null}
+                        {pinned ? (
+                          <span className="text-xs text-slate-400">
+                            （固定应用，不可隐藏）
+                          </span>
+                        ) : null}
                       </label>
                     </div>
                   );
@@ -382,7 +425,7 @@ export default function GeneralSettingsPanel() {
               </div>
             </div>
           </section>
-    
+
           {/* 图标选择弹框：点「侧边栏显示」行首图标弹出，在候选表内选择；选后需点顶部「保存设置」生效 */}
           {iconPickerFor
             ? (() => {
@@ -405,7 +448,8 @@ export default function GeneralSettingsPanel() {
                         更换「{tab.label}」图标
                       </h3>
                       <p className="mb-4 text-[12.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                        选择侧边栏显示图标，点顶部「保存设置」生效；未设置时显示该应用官方 logo。
+                        选择侧边栏显示图标，点顶部「保存设置」生效；未设置时显示该应用官方
+                        logo。
                       </p>
                       <div className="grid grid-cols-8 gap-1">
                         {ICON_CHOICES.map((c) => {
@@ -422,8 +466,8 @@ export default function GeneralSettingsPanel() {
                               }}
                               className={`flex h-8 items-center justify-center rounded-md transition ${
                                 selected
-                                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                                  : 'text-slate-600 hover:bg-slate-200 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                                  : "text-slate-600 hover:bg-slate-200 dark:text-zinc-400 dark:hover:bg-zinc-800"
                               }`}
                             >
                               <Choice size={16} />
@@ -443,9 +487,14 @@ export default function GeneralSettingsPanel() {
                             <RotateCcw size={12} /> 恢复默认
                           </button>
                         ) : (
-                          <span className="text-xs text-slate-400">当前使用默认图标</span>
+                          <span className="text-xs text-slate-400">
+                            当前使用默认图标
+                          </span>
                         )}
-                        <button className="btn-outline !px-2.5 !py-1 text-xs" onClick={() => setIconPickerFor(null)}>
+                        <button
+                          className="btn-outline !px-2.5 !py-1 text-xs"
+                          onClick={() => setIconPickerFor(null)}
+                        >
                           取消
                         </button>
                       </div>
@@ -455,15 +504,21 @@ export default function GeneralSettingsPanel() {
                 );
               })()
             : null}
-    
+
           {/* 通用与通知（两列布局：左选项/右开关组） */}
           <section className="card p-5">
-            <h3 className="mb-3 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">通用与通知</h3>
+            <h3 className="mb-3 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">
+              通用与通知
+            </h3>
             <div className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
               <div className="space-y-3">
                 <div>
                   <label className="label">通知方式</label>
-                  <select value={form.notify} onChange={(e) => update('notify', e.target.value)} className="input">
+                  <select
+                    value={form.notify}
+                    onChange={(e) => update("notify", e.target.value)}
+                    className="input"
+                  >
                     <option value="toast">应用内 Toast</option>
                     <option value="system">系统通知</option>
                     <option value="both">Toast + 系统通知</option>
@@ -475,13 +530,22 @@ export default function GeneralSettingsPanel() {
                   <input
                     type="number"
                     value={form.log_retention_days}
-                    onChange={(e) => update('log_retention_days', Math.min(365, Math.max(1, Number(e.target.value) || 30)))}
+                    onChange={(e) =>
+                      update(
+                        "log_retention_days",
+                        Math.min(
+                          365,
+                          Math.max(1, Number(e.target.value) || 30),
+                        ),
+                      )
+                    }
                     className="input w-28"
                     min={1}
                     max={365}
                   />
                   <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                    应用启动时自动清理超过保留天数的运行日志（代理 / 签到 / 切换日志）。
+                    应用启动时自动清理超过保留天数的运行日志（代理 / 签到 /
+                    切换日志）。
                   </p>
                 </div>
                 <div>
@@ -489,7 +553,10 @@ export default function GeneralSettingsPanel() {
                   <select
                     value={String(form.credits_expiry_days)}
                     onChange={(e) =>
-                      update('credits_expiry_days', normalizeCreditsExpiryDays(Number(e.target.value)))
+                      update(
+                        "credits_expiry_days",
+                        normalizeCreditsExpiryDays(Number(e.target.value)),
+                      )
                     }
                     className="input w-28"
                   >
@@ -500,7 +567,8 @@ export default function GeneralSettingsPanel() {
                     ))}
                   </select>
                   <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                    影响全平台所有积分到期提示（总览到期明细、积分看板 KPI、各平台概述告警、账号页到期徽标、到期日历高亮）。
+                    影响全平台所有积分到期提示（总览到期明细、积分看板
+                    KPI、各平台概述告警、账号页到期徽标、到期日历高亮）。
                   </p>
                 </div>
               </div>
@@ -509,12 +577,18 @@ export default function GeneralSettingsPanel() {
                   <input
                     type="checkbox"
                     checked={form.launch_minimized}
-                    onChange={(e) => update('launch_minimized', e.target.checked)}
+                    onChange={(e) =>
+                      update("launch_minimized", e.target.checked)
+                    }
                   />
                   启动时最小化到托盘
                 </label>
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={form.tray} onChange={(e) => update('tray', e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={form.tray}
+                    onChange={(e) => update("tray", e.target.checked)}
+                  />
                   启用系统托盘图标
                 </label>
                 <label className="flex items-center gap-2">
@@ -525,61 +599,81 @@ export default function GeneralSettingsPanel() {
                     disabled={autostartBusy}
                   />
                   开机自启
-                  <span className="text-xs text-slate-400">（开关即时生效，无需保存）</span>
+                  <span className="text-xs text-slate-400">
+                    （开关即时生效，无需保存）
+                  </span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={form.silent_checkin}
-                    onChange={(e) => update('silent_checkin', e.target.checked)}
+                    onChange={(e) => update("silent_checkin", e.target.checked)}
                   />
                   启动静默签到
-                  <span className="text-xs text-slate-400">（启动 60 秒后自动为未签到账号签到）</span>
+                  <span className="text-xs text-slate-400">
+                    （启动 60 秒后自动为未签到账号签到）
+                  </span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={form.auto_start_api}
-                    onChange={(e) => update('auto_start_api', e.target.checked)}
+                    onChange={(e) => update("auto_start_api", e.target.checked)}
                   />
                   启动时自动开启 API 网关
-                  <span className="text-xs text-slate-400">（网关监听所有网卡，局域网设备可访问）</span>
+                  <span className="text-xs text-slate-400">
+                    （网关监听所有网卡，局域网设备可访问）
+                  </span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={form.sessions_preview_enabled}
-                    onChange={(e) => update('sessions_preview_enabled', e.target.checked)}
+                    onChange={(e) =>
+                      update("sessions_preview_enabled", e.target.checked)
+                    }
                   />
                   会话明细显示首条消息概述
                   <span className="text-xs text-slate-400">
                     （用量看板「会话说明」列；关闭仅隐藏展示，不删除缓存）
                   </span>
                 </label>
-                <p className="text-xs text-slate-400">托盘与最小化设置变更后需重启应用生效。</p>
+                <p className="text-xs text-slate-400">
+                  托盘与最小化设置变更后需重启应用生效。
+                </p>
               </div>
             </div>
           </section>
-    
+
           {/* 通知渠道（F-19，全部应用共用） */}
           <section className="card p-5">
             <div className="mb-1 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Bell size={16} className="text-amber-500" />
-                <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">通知渠道</h3>
+                <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">
+                  通知渠道
+                </h3>
               </div>
               <button
                 className="btn-outline !px-2.5 !py-1 text-xs"
                 disabled={testing || dirty}
-                title={dirty ? '表单有未保存的修改，请先点顶部「保存设置」再测试' : '按已保存的配置向全部渠道发送测试消息'}
+                title={
+                  dirty
+                    ? "表单有未保存的修改，请先点顶部「保存设置」再测试"
+                    : "按已保存的配置向全部渠道发送测试消息"
+                }
                 onClick={() => void sendTest()}
               >
-                <Send size={13} /> {testing ? '发送中…' : '发送测试'}
+                <Send size={13} /> {testing ? "发送中…" : "发送测试"}
               </button>
             </div>
             <p className="mb-4 text-[12.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-              签到完成 / 调度任务失败 / 定时任务完成（默认关，仅签到/成长类奖励任务，快照/续期/同步类高频任务不推；注意 Server酱 免费档每日仅 5 条）时推送到手机（Bark / Server酱 / PushPlus）或自建
-              Webhook，对全部应用（Trae、WorkBuddy、Qoder、豆包、Buddy 国际版）共用，未配置的渠道自动跳过；修改后点顶部「保存设置」生效。
+              签到完成 / 调度任务失败 /
+              定时任务完成（默认关，仅签到/成长类奖励任务，快照/续期/同步类高频任务不推；注意
+              Server酱 免费档每日仅 5 条）时推送到手机（Bark / Server酱 /
+              PushPlus）或自建
+              Webhook，对全部应用（Trae、WorkBuddy、Qoder、豆包、Buddy
+              国际版）共用，未配置的渠道自动跳过；修改后点顶部「保存设置」生效。
             </p>
             {/* 事件开关组：横排一条，与下方渠道输入视觉分离 */}
             <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-slate-200/70 bg-slate-50/60 px-3.5 py-2.5 text-sm dark:border-zinc-700/50 dark:bg-zinc-800/30">
@@ -587,7 +681,7 @@ export default function GeneralSettingsPanel() {
                 <input
                   type="checkbox"
                   checked={form.notify_enabled}
-                  onChange={(e) => update('notify_enabled', e.target.checked)}
+                  onChange={(e) => update("notify_enabled", e.target.checked)}
                 />
                 启用通知推送（总开关）
               </label>
@@ -595,7 +689,9 @@ export default function GeneralSettingsPanel() {
                 <input
                   type="checkbox"
                   checked={form.notify_on_checkin}
-                  onChange={(e) => update('notify_on_checkin', e.target.checked)}
+                  onChange={(e) =>
+                    update("notify_on_checkin", e.target.checked)
+                  }
                 />
                 签到完成时通知
               </label>
@@ -603,7 +699,9 @@ export default function GeneralSettingsPanel() {
                 <input
                   type="checkbox"
                   checked={form.notify_on_task_fail}
-                  onChange={(e) => update('notify_on_task_fail', e.target.checked)}
+                  onChange={(e) =>
+                    update("notify_on_task_fail", e.target.checked)
+                  }
                 />
                 调度任务失败时通知
               </label>
@@ -614,7 +712,9 @@ export default function GeneralSettingsPanel() {
                 <input
                   type="checkbox"
                   checked={form.notify_on_task_success}
-                  onChange={(e) => update('notify_on_task_success', e.target.checked)}
+                  onChange={(e) =>
+                    update("notify_on_task_success", e.target.checked)
+                  }
                 />
                 定时任务完成时通知
               </label>
@@ -624,8 +724,10 @@ export default function GeneralSettingsPanel() {
                 <label className="label">Bark 推送地址</label>
                 <input
                   type="text"
-                  value={form.notify_bark_url ?? ''}
-                  onChange={(e) => update('notify_bark_url', e.target.value.trim() || null)}
+                  value={form.notify_bark_url ?? ""}
+                  onChange={(e) =>
+                    update("notify_bark_url", e.target.value.trim() || null)
+                  }
                   placeholder="https://api.day.app/你的Key"
                   className="input"
                 />
@@ -634,8 +736,13 @@ export default function GeneralSettingsPanel() {
                 <label className="label">Server酱 SendKey</label>
                 <input
                   type="text"
-                  value={form.notify_serverchan_sendkey ?? ''}
-                  onChange={(e) => update('notify_serverchan_sendkey', e.target.value.trim() || null)}
+                  value={form.notify_serverchan_sendkey ?? ""}
+                  onChange={(e) =>
+                    update(
+                      "notify_serverchan_sendkey",
+                      e.target.value.trim() || null,
+                    )
+                  }
                   placeholder="SCT...（sct.ftqq.com 获取）"
                   className="input"
                 />
@@ -643,7 +750,9 @@ export default function GeneralSettingsPanel() {
               {/* PushPlus 子面板：三控件（Token / 模板 / 群组编码）收拢为一组，issue #157 */}
               <div className="rounded-lg border border-slate-200/70 bg-slate-50/60 p-3.5 dark:border-zinc-700/50 dark:bg-zinc-800/30 sm:col-span-2">
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">PushPlus 微信推送</span>
+                  <span className="text-xs font-medium text-slate-600 dark:text-zinc-300">
+                    PushPlus 微信推送
+                  </span>
                   <a
                     href="https://www.pushplus.plus/"
                     target="_blank"
@@ -658,8 +767,13 @@ export default function GeneralSettingsPanel() {
                     <label className="label">Token</label>
                     <input
                       type="text"
-                      value={form.notify_pushplus_token ?? ''}
-                      onChange={(e) => update('notify_pushplus_token', e.target.value.trim() || null)}
+                      value={form.notify_pushplus_token ?? ""}
+                      onChange={(e) =>
+                        update(
+                          "notify_pushplus_token",
+                          e.target.value.trim() || null,
+                        )
+                      }
                       placeholder="PushPlus Token（留空 = 关闭该渠道）"
                       className="input"
                     />
@@ -668,8 +782,13 @@ export default function GeneralSettingsPanel() {
                     <div>
                       <label className="label">推送模板</label>
                       <select
-                        value={form.notify_pushplus_template ?? ''}
-                        onChange={(e) => update('notify_pushplus_template', e.target.value || null)}
+                        value={form.notify_pushplus_template ?? ""}
+                        onChange={(e) =>
+                          update(
+                            "notify_pushplus_template",
+                            e.target.value || null,
+                          )
+                        }
                         className="input"
                       >
                         <option value="">默认（txt，保留换行）</option>
@@ -682,8 +801,13 @@ export default function GeneralSettingsPanel() {
                       <label className="label">群组编码（可选）</label>
                       <input
                         type="text"
-                        value={form.notify_pushplus_topic ?? ''}
-                        onChange={(e) => update('notify_pushplus_topic', e.target.value.trim() || null)}
+                        value={form.notify_pushplus_topic ?? ""}
+                        onChange={(e) =>
+                          update(
+                            "notify_pushplus_topic",
+                            e.target.value.trim() || null,
+                          )
+                        }
                         placeholder="一对多群发；留空 = 仅发给自己"
                         className="input"
                       />
@@ -695,8 +819,10 @@ export default function GeneralSettingsPanel() {
                 <label className="label">通用 Webhook 地址</label>
                 <input
                   type="text"
-                  value={form.notify_webhook_url ?? ''}
-                  onChange={(e) => update('notify_webhook_url', e.target.value.trim() || null)}
+                  value={form.notify_webhook_url ?? ""}
+                  onChange={(e) =>
+                    update("notify_webhook_url", e.target.value.trim() || null)
+                  }
                   placeholder="https://...（POST JSON，兼容企业微信机器人等自建端）"
                   className="input"
                 />
@@ -707,37 +833,61 @@ export default function GeneralSettingsPanel() {
                 标记区分来源（审查修复 #7，src="test" 由 notify_test 写入） */}
             {Object.keys(lastNotifyResult).length > 0 && (
               <div className="mt-3 rounded-lg border border-slate-200/70 bg-slate-50/60 px-3.5 py-2.5 text-xs dark:border-zinc-700/50 dark:bg-zinc-800/30">
-                <div className="mb-1 font-medium text-slate-500 dark:text-zinc-400">最近推送</div>
+                <div className="mb-1 font-medium text-slate-500 dark:text-zinc-400">
+                  最近推送
+                </div>
                 <div className="space-y-1">
                   {Object.entries(lastNotifyResult)
                     .filter(([k]) => {
                       const configured: Record<string, boolean> = {
                         bark: Boolean(form.notify_bark_url?.trim()),
                         wechat: Boolean(form.notify_webhook_url?.trim()),
-                        serverchan: Boolean(form.notify_serverchan_sendkey?.trim()),
+                        serverchan: Boolean(
+                          form.notify_serverchan_sendkey?.trim(),
+                        ),
                         pushplus: Boolean(form.notify_pushplus_token?.trim()),
                       };
                       return configured[k];
                     })
                     .map(([k, v]) => (
-                      <div key={k} className="flex flex-wrap items-baseline gap-x-2">
-                        <span className={v.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>
+                      <div
+                        key={k}
+                        className="flex flex-wrap items-baseline gap-x-2"
+                      >
+                        <span
+                          className={
+                            v.ok
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-red-600 dark:text-red-400"
+                          }
+                        >
                           {NOTIFY_CHANNEL_LABELS[k] ?? k}
-                          {v.src === 'test' ? '（测试）' : ''} · {v.ok ? '成功' : '失败'}
+                          {v.src === "test" ? "（测试）" : ""} ·{" "}
+                          {v.ok ? "成功" : "失败"}
                         </span>
-                        <span className="text-slate-400 dark:text-zinc-500">{new Date(v.ts).toLocaleString()}</span>
-                        {!v.ok && v.err && <span className="text-slate-400 dark:text-zinc-500">{v.err}</span>}
+                        <span className="text-slate-400 dark:text-zinc-500">
+                          {new Date(v.ts).toLocaleString()}
+                        </span>
+                        {!v.ok && v.err && (
+                          <span className="text-slate-400 dark:text-zinc-500">
+                            {v.err}
+                          </span>
+                        )}
                       </div>
                     ))}
                 </div>
               </div>
             )}
           </section>
-    
+
           {/* 代理相关 */}
           <section className="card p-5">
-            <h3 className="mb-1.5 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">代理</h3>
-            <p className="mb-4 text-[12.5px] leading-relaxed text-slate-500 dark:text-zinc-400">本地 MITM 代理的端口与抓包行为，修改后需重启代理生效。</p>
+            <h3 className="mb-1.5 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">
+              代理
+            </h3>
+            <p className="mb-4 text-[12.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
+              本地 MITM 代理的端口与抓包行为，修改后需重启代理生效。
+            </p>
             <div className="space-y-3.5 text-sm">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -745,7 +895,15 @@ export default function GeneralSettingsPanel() {
                   <input
                     type="number"
                     value={form.proxy_port}
-                    onChange={(e) => update('proxy_port', Math.min(65535, Math.max(1, Number(e.target.value) || 8899)))}
+                    onChange={(e) =>
+                      update(
+                        "proxy_port",
+                        Math.min(
+                          65535,
+                          Math.max(1, Number(e.target.value) || 8899),
+                        ),
+                      )
+                    }
                     className="input w-32"
                     min={1}
                     max={65535}
@@ -755,7 +913,9 @@ export default function GeneralSettingsPanel() {
                   <input
                     type="checkbox"
                     checked={form.auto_start_proxy}
-                    onChange={(e) => update('auto_start_proxy', e.target.checked)}
+                    onChange={(e) =>
+                      update("auto_start_proxy", e.target.checked)
+                    }
                   />
                   启动时自动开启代理
                 </label>
@@ -764,23 +924,27 @@ export default function GeneralSettingsPanel() {
                 <label className="label">代理监听域名列表</label>
                 <textarea
                   value={form.proxy_domains}
-                  onChange={(e) => update('proxy_domains', e.target.value)}
+                  onChange={(e) => update("proxy_domains", e.target.value)}
                   className="input min-h-[60px] text-xs"
                   placeholder="trae.cn,trae.com.cn,mchost.guru,zijieapi.com,bytedance.com,volcengine.com,volces.com,treecode.com,doubao.com"
                 />
                 <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                  逗号分隔的域名后缀列表，即 <b>解密白名单</b>（同 Charles SSL Proxying）：列表内域名走
-                  MITM 解密并记录日志；未列出的域名透明直通、不记录。注意：做证书锁定（cert pinning）的客户端
-                  （如豆包 ttnet 原生栈）对其 API 域解密会被拒，应只列入需要抓取凭证/流量的具体域名
-                  （如 www.doubao.com），不要配宽后缀。留空则使用默认值。
+                  逗号分隔的域名后缀列表，即 <b>解密白名单</b>（同 Charles SSL
+                  Proxying）：列表内域名走 MITM
+                  解密并记录日志；未列出的域名透明直通、不记录。注意：做证书锁定（cert
+                  pinning）的客户端 （如豆包 ttnet 原生栈）对其 API
+                  域解密会被拒，应只列入需要抓取凭证/流量的具体域名 （如
+                  www.doubao.com），不要配宽后缀。留空则使用默认值。
                 </p>
               </div>
               <div>
                 <label className="label">代理抓取日志路径</label>
                 <input
                   type="text"
-                  value={form.proxy_log_path ?? ''}
-                  onChange={(e) => update('proxy_log_path', e.target.value.trim() || null)}
+                  value={form.proxy_log_path ?? ""}
+                  onChange={(e) =>
+                    update("proxy_log_path", e.target.value.trim() || null)
+                  }
                   placeholder="留空则默认 %APPDATA%\AIWorkAssistant\logs"
                   className="input"
                 />

@@ -1,111 +1,78 @@
-import { useEffect } from 'react';
-import TitleBar from './components/TitleBar';
-import Sidebar from './components/Sidebar';
-import TopBar from './components/TopBar';
-import Toaster from './components/Toaster';
-import SplashScreen from './components/SplashScreen';
-import { useAppStore } from './store';
-import { resolveTheme } from './lib/themes';
-import Dashboard from './pages/Dashboard';
-import Overview from './pages/Overview';
-import Accounts from './pages/Accounts';
-import Checkin from './pages/Checkin';
-import Logs from './pages/Logs';
-import Settings from './pages/Settings';
-import ApiService from './pages/ApiService';
-import DoubaoOverview from './pages/doubao/DoubaoOverview';
-import DoubaoAccounts from './pages/doubao/DoubaoAccounts';
-import DoubaoCheckin from './pages/doubao/DoubaoCheckin';
-import DoubaoQuotaDashboard from './pages/doubao/DoubaoQuotaDashboard';
-import DoubaoSettings from './pages/doubao/DoubaoSettings';
-import BuddyOverview from './pages/buddy/BuddyOverview';
-import BuddyAccounts from './pages/buddy/BuddyAccounts';
-import BuddyCheckin from './pages/buddy/BuddyCheckin';
+import { useEffect } from "react";
+import TitleBar from "./components/TitleBar";
+import Sidebar from "./components/Sidebar";
+import TopBar from "./components/TopBar";
+import Toaster from "./components/Toaster";
+import SplashScreen from "./components/SplashScreen";
+import { useAppStore } from "./store";
+import { resolveTheme } from "./lib/themes";
+import Dashboard from "./pages/Dashboard";
+import Overview from "./pages/Overview";
+import Accounts from "./pages/Accounts";
+import Checkin from "./pages/Checkin";
+import Logs from "./pages/Logs";
+import Settings from "./pages/Settings";
+import ApiService from "./pages/ApiService";
+import BuddyOverview from "./pages/buddy/BuddyOverview";
+import BuddyAccounts from "./pages/buddy/BuddyAccounts";
+import BuddyCheckin from "./pages/buddy/BuddyCheckin";
 // 积分看板（credits-dashboard-plan.md；平台拆分）：同一组件按 platform 渲染
 // Trae 页（credits 视图）、Buddy 页（buddy-credits 视图）、Qoder 页（qoder-credits 视图，替换旧 QoderCredits.tsx）
-import CreditsDashboard from './pages/dashboard/Dashboard';
-import BuddyApiService from './pages/buddy/BuddyApiService';
-import BuddySettings from './pages/buddy/BuddySettings';
-import QoderOverview from './pages/qoder/QoderOverview';
-import QoderAccounts from './pages/qoder/QoderAccounts';
-import QoderCheckin from './pages/qoder/QoderCheckin';
-import QoderApiService from './pages/qoder/QoderApiService';
-import QoderSettings from './pages/qoder/QoderSettings';
-import BuddyAiOverview from './pages/buddyai/BuddyAiOverview';
-import BuddyAiAccounts from './pages/buddyai/BuddyAiAccounts';
-import BuddyAiCheckin from './pages/buddyai/BuddyAiCheckin';
-import BuddyAiCredits from './pages/buddyai/BuddyAiCredits';
-import BuddyAiApiService from './pages/buddyai/BuddyAiApiService';
-import BuddyAiSettings from './pages/buddyai/BuddyAiSettings';
-import ApiManagerModal from './components/api/ApiManagerModal';
-import TraeWorkMigrationGuide from './components/TraeWorkMigrationGuide';
+import CreditsDashboard from "./pages/dashboard/Dashboard";
+import BuddyApiService from "./pages/buddy/BuddyApiService";
+import BuddySettings from "./pages/buddy/BuddySettings";
+import QoderOverview from "./pages/qoder/QoderOverview";
+import QoderAccounts from "./pages/qoder/QoderAccounts";
+import QoderCheckin from "./pages/qoder/QoderCheckin";
+import QoderApiService from "./pages/qoder/QoderApiService";
+import QoderSettings from "./pages/qoder/QoderSettings";
+import ApiManagerModal from "./components/api/ApiManagerModal";
+import TraeWorkMigrationGuide from "./components/TraeWorkMigrationGuide";
 
 function renderView(view: string) {
   switch (view) {
-    case 'overview':
+    case "overview":
       return <Overview />;
-    case 'dashboard':
+    case "dashboard":
       return <Dashboard />;
-    case 'accounts':
+    case "accounts":
       return <Accounts />;
-    case 'checkin':
+    case "checkin":
       return <Checkin />;
-    case 'credits':
+    case "credits":
       // key 强制按平台重挂载：两视图共用同一组件类型，缺 key 时 React 复用实例仅更新 props，
       // 挂载数据加载 useEffect 不重跑，切换平台后另一平台数据全空
       return <CreditsDashboard key="trae" platform="trae" />;
-    case 'logs':
+    case "logs":
       return <Logs />;
-    case 'api-service':
+    case "api-service":
       return <ApiService />;
-    case 'settings':
+    case "settings":
       return <Settings />;
-    case 'doubao-overview':
-      return <DoubaoOverview />;
-    case 'doubao-accounts':
-      return <DoubaoAccounts />;
-    case 'doubao-checkin':
-      return <DoubaoCheckin />;
-    case 'doubao-quota':
-      return <DoubaoQuotaDashboard />;
-    case 'doubao-settings':
-      return <DoubaoSettings />;
-    case 'buddy-overview':
+    case "buddy-overview":
       return <BuddyOverview />;
-    case 'buddy-accounts':
+    case "buddy-accounts":
       return <BuddyAccounts />;
-    case 'buddy-checkin':
+    case "buddy-checkin":
       return <BuddyCheckin />;
-    case 'buddy-credits':
+    case "buddy-credits":
       return <CreditsDashboard key="buddy" platform="buddy" />;
-    case 'buddy-api-service':
+    case "buddy-api-service":
       return <BuddyApiService />;
-    case 'buddy-settings':
+    case "buddy-settings":
       return <BuddySettings />;
-    case 'qoder-overview':
+    case "qoder-overview":
       return <QoderOverview />;
-    case 'qoder-accounts':
+    case "qoder-accounts":
       return <QoderAccounts />;
-    case 'qoder-checkin':
+    case "qoder-checkin":
       return <QoderCheckin />;
-    case 'qoder-credits':
+    case "qoder-credits":
       return <CreditsDashboard key="qoder" platform="qoder" />;
-    case 'qoder-api-service':
+    case "qoder-api-service":
       return <QoderApiService key="qoder-api-service" />;
-    case 'qoder-settings':
+    case "qoder-settings":
       return <QoderSettings />;
-    case 'buddyai-overview':
-      return <BuddyAiOverview />;
-    case 'buddyai-accounts':
-      return <BuddyAiAccounts />;
-    case 'buddyai-checkin':
-      return <BuddyAiCheckin />;
-    case 'buddyai-credits':
-      return <BuddyAiCredits />;
-    case 'buddyai-api-service':
-      return <BuddyAiApiService />;
-    case 'buddyai-settings':
-      return <BuddyAiSettings />;
     default:
       return <Dashboard />;
   }
@@ -120,12 +87,12 @@ export default function App() {
 
   useEffect(() => {
     void init().catch((err) => {
-      console.error('初始化失败:', err);
+      console.error("初始化失败:", err);
     });
   }, [init]);
 
   useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const cur = useAppStore.getState().settings;
       // settings 未就绪时不改主题：此时首帧明暗已由 Rust 建窗时注入的初始化脚本
@@ -133,12 +100,12 @@ export default function App() {
       // 会把正确的首帧改错，表现为启动页跳色；settings 到位后本 effect 重跑再对齐。
       if (!cur) return;
       const t = resolveTheme(cur.theme, mq.matches);
-      document.documentElement.classList.toggle('dark', t.dark);
+      document.documentElement.classList.toggle("dark", t.dark);
       document.documentElement.dataset.theme = t.id;
     };
     apply();
-    mq.addEventListener('change', apply);
-    return () => mq.removeEventListener('change', apply);
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
   }, [settings?.theme]);
 
   // 启动加载页：原实现用 border-3（Tailwind 无此宽度类）导致 spinner 不可见，
@@ -158,7 +125,9 @@ export default function App() {
           <Sidebar view={view} onNav={setView} />
           <main className="relative flex min-w-0 flex-1 flex-col">
             <TopBar />
-            <div className="app-main relative min-h-0 flex-1 overflow-auto p-6">{renderView(view)}</div>
+            <div className="app-main relative min-h-0 flex-1 overflow-auto p-6">
+              {renderView(view)}
+            </div>
           </main>
         </div>
       </div>

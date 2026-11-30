@@ -1,26 +1,32 @@
-import { useEffect, useState } from 'react';
-import { Settings2, ScrollText } from 'lucide-react';
-import { Modal } from './ui';
-import GeneralSettingsPanel from './GeneralSettingsPanel';
-import Logs from '../pages/Logs';
-import { cn } from '../lib/cn';
+import { useEffect, useState } from "react";
+import { Settings2, ScrollText } from "lucide-react";
+import { Modal } from "./ui";
+import GeneralSettingsPanel from "./GeneralSettingsPanel";
+import Logs from "../pages/Logs";
+import { cn } from "../lib/cn";
 
 /**
  * 系统设置与系统日志弹框（侧边栏左下角系统图标入口）。
  * Tab 1 系统设置：外观 / 语言 / 通用与通知 / 代理配置。
  * Tab 2 系统日志：复用系统日志页面（运行日志 / 代理日志 / API 请求日志）。
  */
-export default function SystemDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [tab, setTab] = useState<'settings' | 'logs'>('settings');
+export default function SystemDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<"settings" | "logs">("settings");
 
   // 每次打开重置到第一个 tab
   useEffect(() => {
-    if (open) setTab('settings');
+    if (open) setTab("settings");
   }, [open]);
 
   const TABS = [
-    { key: 'settings' as const, label: '系统设置', icon: Settings2 },
-    { key: 'logs' as const, label: '系统日志', icon: ScrollText },
+    { key: "settings" as const, label: "系统设置", icon: Settings2 },
+    { key: "logs" as const, label: "系统日志", icon: ScrollText },
   ];
 
   return (
@@ -33,10 +39,10 @@ export default function SystemDialog({ open, onClose }: { open: boolean; onClose
               key={key}
               onClick={() => setTab(key)}
               className={cn(
-                'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all duration-200',
+                "flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all duration-200",
                 tab === key
-                  ? 'bg-white text-zinc-800 shadow-soft dark:bg-zinc-700 dark:text-zinc-50'
-                  : 'text-slate-500 hover:text-slate-700 dark:text-zinc-400 dark:hover:text-zinc-200',
+                  ? "bg-white text-zinc-800 shadow-soft dark:bg-zinc-700 dark:text-zinc-50"
+                  : "text-slate-500 hover:text-slate-700 dark:text-zinc-400 dark:hover:text-zinc-200",
               )}
             >
               <Icon size={15} />
@@ -46,7 +52,7 @@ export default function SystemDialog({ open, onClose }: { open: boolean; onClose
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col">
-          {tab === 'settings' ? (
+          {tab === "settings" ? (
             /* 滚动交给 GeneralSettingsPanel 自己管：它的保存栏要固定在滚动区之外，
                若在这里再包一层 overflow-auto，保存栏只能 sticky，而 sticky 的
                半透明底色会在滚动时透出下方内容、出现一条灰带 */

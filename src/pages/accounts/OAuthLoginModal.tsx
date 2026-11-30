@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ExternalLink } from 'lucide-react';
-import { open as shellOpen } from '@tauri-apps/plugin-shell';
-import { Modal } from '../../components/ui';
-import { api } from '../../lib/tauri';
-import { useAppStore } from '../../store';
-import type { GroupView } from '../../types';
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
+import { Modal } from "../../components/ui";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../store";
+import type { GroupView } from "../../types";
 
 /** 重新登录模式目标：为指定已有账号重新 OAuth 获取凭证 */
 export interface ReloginTarget {
@@ -32,9 +32,9 @@ export function OAuthLoginModal({
   relogin?: ReloginTarget | null;
 }) {
   const [step, setStep] = useState(1);
-  const [callbackUrl, setCallbackUrl] = useState('');
-  const [accountName, setAccountName] = useState('');
-  const [gid, setGid] = useState('');
+  const [callbackUrl, setCallbackUrl] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [gid, setGid] = useState("");
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState(false);
   /** 回环监听是否可用（端口被占用等场景降级为手动粘贴兜底） */
@@ -52,18 +52,18 @@ export function OAuthLoginModal({
   useEffect(() => {
     if (!open) {
       setStep(1);
-      setCallbackUrl('');
-      setAccountName('');
-      setGid('');
+      setCallbackUrl("");
+      setAccountName("");
+      setGid("");
       setBusy(false);
       setOpening(false);
       setAutoReady(true);
     } else if (relogin) {
       // 重新登录模式：账号名预填为目标账号（只读展示），不带分组
       setStep(1);
-      setCallbackUrl('');
+      setCallbackUrl("");
       setAccountName(relogin.accountName);
-      setGid('');
+      setGid("");
       setBusy(false);
       setOpening(false);
       setAutoReady(true);
@@ -85,13 +85,16 @@ export function OAuthLoginModal({
           void refreshGroups();
           // 同 uid 合并场景下后端 message 已如实描述「更新已有账号而非新增」，直接透传（issue #80）
           if (e.merged) {
-            toast('success', e.message);
+            toast("success", e.message);
           } else {
-            toast('success', e.account ? `账号已添加：${e.account}` : '账号已添加');
+            toast(
+              "success",
+              e.account ? `账号已添加：${e.account}` : "账号已添加",
+            );
           }
           onCloseRef.current();
         } else {
-          toast('error', `自动登录失败：${e.message}，可改用下方手动粘贴兜底`);
+          toast("error", `自动登录失败：${e.message}，可改用下方手动粘贴兜底`);
         }
       })
       .then((fn) => {
@@ -121,13 +124,13 @@ export function OAuthLoginModal({
         setAutoReady(true);
       } catch (err) {
         setAutoReady(false);
-        toast('warn', `自动回调不可用：${String(err)}`);
+        toast("warn", `自动回调不可用：${String(err)}`);
       }
       const { url } = await api.oauth.getLoginUrl();
       await shellOpen(url);
       setStep(2);
     } catch (err) {
-      toast('error', `获取登录 URL 失败：${String(err)}`);
+      toast("error", `获取登录 URL 失败：${String(err)}`);
     } finally {
       setOpening(false);
     }
@@ -153,7 +156,7 @@ export function OAuthLoginModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={relogin ? '重新登录（更新凭证）' : 'OAuth 登录'}
+      title={relogin ? "重新登录（更新凭证）" : "OAuth 登录"}
       footer={
         <>
           {step > 1 && (
@@ -165,7 +168,11 @@ export function OAuthLoginModal({
               上一步
             </button>
           )}
-          <button onClick={onClose} className="btn-ghost" disabled={busy || opening}>
+          <button
+            onClick={onClose}
+            className="btn-ghost"
+            disabled={busy || opening}
+          >
             取消
           </button>
           {step === 1 && (
@@ -174,7 +181,11 @@ export function OAuthLoginModal({
               disabled={opening}
               className="btn-primary"
             >
-              {opening ? '正在打开...' : relogin ? '打开授权页重新登录' : '打开登录页'}
+              {opening
+                ? "正在打开..."
+                : relogin
+                  ? "打开授权页重新登录"
+                  : "打开登录页"}
               {!opening && <ExternalLink size={14} />}
             </button>
           )}
@@ -184,7 +195,7 @@ export function OAuthLoginModal({
               disabled={busy || !callbackUrl.trim()}
               className="btn-primary"
             >
-              {busy ? '登录中...' : '手动完成登录'}
+              {busy ? "登录中..." : "手动完成登录"}
             </button>
           )}
         </>
@@ -196,20 +207,20 @@ export function OAuthLoginModal({
           <div
             className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold ${
               step >= 1
-                ? 'bg-brand-500 text-white'
-                : 'bg-slate-200 text-slate-500 dark:bg-zinc-700'
+                ? "bg-brand-500 text-white"
+                : "bg-slate-200 text-slate-500 dark:bg-zinc-700"
             }`}
           >
             1
           </div>
           <div
-            className={`h-0.5 w-8 ${step > 1 ? 'bg-brand-500' : 'bg-slate-200 dark:bg-zinc-700'}`}
+            className={`h-0.5 w-8 ${step > 1 ? "bg-brand-500" : "bg-slate-200 dark:bg-zinc-700"}`}
           />
           <div
             className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold ${
               step >= 2
-                ? 'bg-brand-500 text-white'
-                : 'bg-slate-200 text-slate-500 dark:bg-zinc-700'
+                ? "bg-brand-500 text-white"
+                : "bg-slate-200 text-slate-500 dark:bg-zinc-700"
             }`}
           >
             2
@@ -223,27 +234,35 @@ export function OAuthLoginModal({
                 <div className="flex items-start gap-2 rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-700 dark:bg-sky-500/10 dark:text-sky-300">
                   <AlertTriangle size={16} className="mt-0.5 shrink-0" />
                   <span>
-                    将为账号「<b>{relogin.accountName}</b>」（uid 尾号 {relogin.userId.slice(-6)}）
-                    重新获取 JWT 与 refresh_token。请在打开的页面中登录<b>同一个账号</b>，
-                    授权成功后自动更新该账号凭证，<b>不会新增账号</b>、分组与备注不变。
+                    将为账号「<b>{relogin.accountName}</b>」（uid 尾号{" "}
+                    {relogin.userId.slice(-6)}） 重新获取 JWT 与
+                    refresh_token。请在打开的页面中登录<b>同一个账号</b>，
+                    授权成功后自动更新该账号凭证，<b>不会新增账号</b>
+                    、分组与备注不变。
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
                   若浏览器当前登录的是其他账号，请先在页面里退出后再登录目标账号；
                   登错账号会被自动拦截（uid 不一致直接取消，不改动任何数据）。
-                  浏览器仍有 Trae 登录态时通常只需点一下「确认授权」，无需重新扫码。
+                  浏览器仍有 Trae
+                  登录态时通常只需点一下「确认授权」，无需重新扫码。
                 </p>
               </div>
             ) : (
               <p className="text-sm text-slate-600 dark:text-zinc-300">
-                在浏览器完成 Trae 账号登录授权后，账号将自动添加并关闭本窗口（也可在下一步手动粘贴回调 URL 兜底）。
+                在浏览器完成 Trae
+                账号登录授权后，账号将自动添加并关闭本窗口（也可在下一步手动粘贴回调
+                URL 兜底）。
               </p>
             )}
             <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
-              OAuth 登录不走 MITM 代理（已自动直连豁免），浏览器不会出现证书告警。
+              OAuth 登录不走 MITM
+              代理（已自动直连豁免），浏览器不会出现证书告警。
             </p>
             <div>
-              <label className="label">账号备注名{relogin ? '' : '（可选）'}</label>
+              <label className="label">
+                账号备注名{relogin ? "" : "（可选）"}
+              </label>
               <input
                 value={accountName}
                 onChange={(e) => setAccountName(e.target.value)}
@@ -280,13 +299,14 @@ export function OAuthLoginModal({
                 <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
                 <span>
                   {relogin
-                    ? '已在浏览器打开授权页，完成同一账号授权后将自动更新其凭证并关闭本窗口，无需手动操作。'
-                    : '已在浏览器打开登录页，完成授权后账号将自动添加并关闭本窗口，无需手动操作。'}
+                    ? "已在浏览器打开授权页，完成同一账号授权后将自动更新其凭证并关闭本窗口，无需手动操作。"
+                    : "已在浏览器打开登录页，完成授权后账号将自动添加并关闭本窗口，无需手动操作。"}
                 </span>
               </div>
             ) : (
               <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
-                自动回调不可用（监听端口被占用），请在浏览器完成登录后，将地址栏完整 URL 粘贴到下方手动完成。
+                自动回调不可用（监听端口被占用），请在浏览器完成登录后，将地址栏完整
+                URL 粘贴到下方手动完成。
               </div>
             )}
             <div>
@@ -298,7 +318,8 @@ export function OAuthLoginModal({
                 placeholder="http://127.0.0.1:17388/authorize?refreshToken=..."
               />
               <p className="mt-2 text-xs text-slate-400">
-                若自动收尾失败（或浏览器跳转页面未自动完成），复制浏览器地址栏完整 URL 粘贴到此处，点击「手动完成登录」兜底
+                若自动收尾失败（或浏览器跳转页面未自动完成），复制浏览器地址栏完整
+                URL 粘贴到此处，点击「手动完成登录」兜底
               </p>
             </div>
           </div>

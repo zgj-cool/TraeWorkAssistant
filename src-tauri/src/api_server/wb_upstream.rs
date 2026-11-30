@@ -18,7 +18,6 @@ use crate::tasks::wb_common;
 
 /// 对话上游 base（按区域）
 pub const WB_CHAT_HOST_CN: &str = "https://copilot.tencent.com";
-pub const WB_CHAT_HOST_GLOBAL: &str = "https://www.workbuddy.ai";
 pub const WB_CHAT_PATH: &str = "/v2/chat/completions";
 /// UA 伪装（F-28）
 pub const WB_UA: &str = "CLI/2.63.2 CodeBuddy/2.63.2";
@@ -33,14 +32,13 @@ pub const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const HEDGE_DELAY_MS_MAX: u64 = 8_000;
 
 /// 动态客户端指纹（issue #123）：UA/X-IDE-Version 从本机已安装客户端解析，
-/// 解析失败回落编译期常量（零行为变化）。每进程每区域仅解析一次。
+/// 解析失败回落编译期常量（零行为变化）。每进程仅解析一次。
 pub struct WbClientFingerprint {
     pub ua: String,
     pub version: String,
 }
 
 static FP_CN: OnceLock<WbClientFingerprint> = OnceLock::new();
-static FP_INTL: OnceLock<WbClientFingerprint> = OnceLock::new();
 /// 指纹解析用 data_dir（settings 自定义路径读取需要；api_server 启动时注册）
 static FP_DATA_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
 
@@ -52,20 +50,17 @@ fn fingerprint_data_dir() -> Option<&'static std::path::Path> {
     FP_DATA_DIR.get().map(|p| p.as_path())
 }
 
-pub fn wb_client_fingerprint(global_region: bool) -> &'static WbClientFingerprint {
-    let cell = if global_region { &FP_INTL } else { &FP_CN };
-    cell.get_or_init(|| resolve_client_fingerprint(global_region))
+pub fn wb_client_fingerprint() -> &'static WbClientFingerprint {
+    FP_CN.get_or_init(resolve_client_fingerprint)
 }
 
-fn resolve_client_fingerprint(global_region: bool) -> WbClientFingerprint {
-    let resolved = locate_client_exe(global_region)
-        .and_then(|exe| crate::pe_version::product_or_file_version(&exe));
+fn resolve_client_fingerprint() -> WbClientFingerprint {
+    let resolved =
+        locate_client_exe().and_then(|exe| crate::pe_version::product_or_file_version(&exe));
     match resolved {
         Some(v) if !v.is_empty() => WbClientFingerprint {
-            // Intl 实证格式（issue #123 BuddySwitch 对照）：
-            //   WorkBuddy/5.8.4 WorkBuddy AI/5.8.4
-            // CN 沿用既有常量模板仅换版本：CLI/5.8.4 CodeBuddy/5.8.4
-            ua: ua_template(global_region, &v),
+            // CN 模板：CLI/<版本> CodeBuddy/<版本>
+            ua: ua_template(&v),
             version: v,
         },
         _ => WbClientFingerprint {
@@ -75,23 +70,15 @@ fn resolve_client_fingerprint(global_region: bool) -> WbClientFingerprint {
     }
 }
 
-/// 区域 UA 模板（纯函数，测试用独立字面量锁定格式，防 Intl/CN 模板拼错）
-fn ua_template(global_region: bool, v: &str) -> String {
-    if global_region {
-        format!("WorkBuddy/{v} WorkBuddy AI/{v}", v = v)
-    } else {
-        format!("CLI/{v} CodeBuddy/{v}", v = v)
-    }
+/// UA 模板（纯函数，测试用独立字面量锁定格式，防模板拼错）
+fn ua_template(v: &str) -> String {
+    format!("CLI/{v} CodeBuddy/{v}", v = v)
 }
 
 /// 定位本机客户端 exe（口径同 commands::env app_locate：settings 自定义路径
 /// → 默认路径候选 → 注册表卸载键兜底；process 探测对指纹场景无意义不复制）
-fn locate_client_exe(global_region: bool) -> Option<String> {
-    let app = if global_region {
-        "workbuddy_ai"
-    } else {
-        "workbuddy"
-    };
+fn locate_client_exe() -> Option<String> {
+    let app = "workbuddy";
     // 1) settings 自定义路径（用户在设置页手动指定的 exe）
     if let Some(dir) = fingerprint_data_dir() {
         if let Some(p) = crate::commands::env::custom_path_kv(dir, app) {
@@ -99,7 +86,7 @@ fn locate_client_exe(global_region: bool) -> Option<String> {
         }
     }
     // 2) 默认路径候选
-    if let Some(p) = default_exe_candidates(global_region) {
+    if let Some(p) = default_exe_candidates() {
         return Some(p);
     }
     // 3) 注册表卸载键兜底
@@ -107,27 +94,15 @@ fn locate_client_exe(global_region: bool) -> Option<String> {
 }
 
 /// 默认路径候选（LOCALAPPDATA Programs 布局 + Program Files 系统级安装兜底）
-fn default_exe_candidates(global_region: bool) -> Option<String> {
+fn default_exe_candidates() -> Option<String> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let mut cands: Vec<String> = if global_region {
-        vec![
-            format!(r"{}\Programs\WorkBuddyAI\WorkBuddyAI.exe", local),
-            format!(r"{}\Programs\WorkBuddyAI\WorkBuddy AI.exe", local),
-            format!(r"{}\Programs\WorkBuddy\WorkBuddyAI.exe", local),
-        ]
-    } else {
-        vec![format!(r"{}\Programs\WorkBuddy\WorkBuddy.exe", local)]
-    };
+    let mut cands: Vec<String> = vec![format!(r"{}\Programs\WorkBuddy\WorkBuddy.exe", local)];
     // Program Files 系统级安装兜底
     for pf in ["ProgramFiles", "ProgramFiles(x86)"]
         .into_iter()
         .filter_map(|k| std::env::var(k).ok())
     {
-        if global_region {
-            cands.push(format!(r"{}\WorkBuddyAI\WorkBuddyAI.exe", pf));
-        } else {
-            cands.push(format!(r"{}\WorkBuddy\WorkBuddy.exe", pf));
-        }
+        cands.push(format!(r"{}\WorkBuddy\WorkBuddy.exe", pf));
     }
     cands
         .into_iter()
@@ -147,17 +122,11 @@ pub struct WbCreds {
     pub domain: String,
     /// 企业 id（可空 → X-No-Enterprise-Id: 1）
     pub enterprise_id: String,
-    /// Global 区：domain 含 `.workbuddy.ai`（F-36 域名路由 §5.2）
-    pub global_region: bool,
 }
 
 impl WbCreds {
     pub fn chat_base(&self) -> &'static str {
-        if self.global_region {
-            WB_CHAT_HOST_GLOBAL
-        } else {
-            WB_CHAT_HOST_CN
-        }
+        WB_CHAT_HOST_CN
     }
 }
 
@@ -188,7 +157,7 @@ fn build_chat_headers_with_request_id(
     let referer = format!("{}{}", base, WB_CHAT_PATH);
     // UA/X-IDE-Version 动态解析（issue #123）：优先本机客户端真实版本，
     // 解析失败回落常量（WB_UA/WB_CLI_VERSION）
-    let fp = wb_client_fingerprint(c.global_region);
+    let fp = wb_client_fingerprint();
     let mut h: Vec<(&'static str, String)> = vec![
         ("content-type", "application/json".into()),
         ("accept", "text/event-stream".into()),
@@ -1015,186 +984,12 @@ pub fn refresh_access_token(
     Ok(new_access)
 }
 
-/// 池感知续期入口（审查 H1 修复）：CN 池走 [`refresh_access_token`]（wb_tokens 表 +
-/// CN 刷新端点），buddy-ai 国际池走 buddy_ai_tokens 表 + workbuddy.ai 刷新端点。
-/// 原实现 wb_route 三处执行路径统一调 CN 版：buddy-ai 账号 401 时查 wb_tokens
-/// 必然无凭证（同 token 双池导入时更会用国内侧 rt 打 CN 端点——跨池凭证串扰），
-/// 刷新永不成功 → 账号被错误冷却/禁用
-pub fn refresh_access_token_for(
-    data_dir: &std::path::Path,
-    account_id: &str,
-    stale_access: Option<&str>,
-    intl: bool,
-) -> Result<String, String> {
-    if intl {
-        refresh_access_token_intl(data_dir, account_id, stale_access)
-    } else {
-        refresh_access_token(data_dir, account_id, stale_access)
-    }
-}
-
-/// buddy-ai（国际池）网关 401 续期：镜像 [`refresh_access_token`] 的锁序与二次检查，
-/// 表（buddy_ai_tokens + buddy-ai vault ns）/ 端点 / UA 全部国际档。
-/// 回写为合并式（保留 rec 其他字段——`last_daily_chat` 打卡幂等戳 / uid 兜底不得抹除）
-fn refresh_access_token_intl(
-    data_dir: &std::path::Path,
-    account_id: &str,
-    stale_access: Option<&str>,
-) -> Result<String, String> {
-    use crate::tasks::wb_common::{buddy_ai_token_store_load, buddy_ai_token_store_upsert};
-    // 与 CN 版同款：进程内每账号刷新锁 → 跨进程命名互斥体（GUI/CLI 双进程）
-    let lock = wb_common::refresh_lock_for(account_id);
-    let _refresh_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(_cross) = crate::tasks::qoder_common::CrossProcLock::try_acquire_ns(
-        data_dir, "buddy-ai", account_id, 5000,
-    )
-    .0
-    else {
-        return Err(ERR_PEER_REFRESHING.to_string());
-    };
-    let (store_access, refresh) = {
-        let rec = buddy_ai_token_store_load(data_dir)
-            .get("tokens")
-            .and_then(|t| t.get(account_id))
-            .cloned()
-            .unwrap_or(serde_json::json!({}));
-        let access = rec
-            .get("access_token")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let refresh = rec
-            .get("refresh_token")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .ok_or("该账号无 refreshToken（不可刷新，需重新登录）")?
-            .to_string();
-        (access, refresh)
-    };
-    // 持锁二次检查：他人已刷新落库（store access ≠ 调用方失效凭证）→ 直接复用
-    if let Some(stale) = stale_access {
-        if !store_access.is_empty() && store_access != stale {
-            return Ok(store_access);
-        }
-    }
-    // 红线：X-Refresh-Token 仅出现在 refresh 端点；国际端点经 region_refresh_url 解析
-    let resp = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .post(wb_common::region_refresh_url(
-            wb_common::REGION_GLOBAL.chat_base,
-        ))
-        .set("Authorization", "Bearer")
-        .set("User-Agent", wb_common::REGION_GLOBAL.ua)
-        .set("X-Refresh-Token", &refresh)
-        .set("X-Auth-Refresh-Source", "workbuddy")
-        .set("Content-Type", "application/json")
-        .send_string("{}");
-    let body: serde_json::Value = match resp {
-        // intl 版对齐 CN 版：传输层故障如实上抛，不伪装「刷新响应中无 accessToken」
-        Ok(r) => r
-            .into_json()
-            .map_err(|e| format!("刷新响应读取失败: {e}"))?,
-        Err(ureq::Error::Status(code, r)) => {
-            // issue #118：读错误响应体透传上游 error/error_description，便于区分会话失效与账号封禁
-            return Err(wb_common::refresh_fail_msg(
-                code,
-                r,
-                &format!("刷新失败（HTTP {code}）：refresh token 可能已失效，需重新登录"),
-            ));
-        }
-        Err(e) => return Err(format!("刷新请求失败: {e}")),
-    };
-    let dig_str = |v: &serde_json::Value, keys: &[&str]| -> Option<String> {
-        keys.iter()
-            .find_map(|k| v.get(k).and_then(|x| x.as_str()))
-            .map(str::to_string)
-    };
-    let new_access = dig_str(&body, &["accessToken"])
-        .or_else(|| body.get("data").and_then(|d| dig_str(d, &["accessToken"])))
-        .ok_or("刷新响应中无 accessToken")?;
-    let new_refresh = dig_str(&body, &["refreshToken"])
-        .or_else(|| body.get("data").and_then(|d| dig_str(d, &["refreshToken"])));
-    // 审查修复（第五/六轮收敛）：expires_in_secs 过滤 0/负值/数字串漂移（口径同 CN 版）
-    let expires_in = body
-        .pointer("/expiresIn")
-        .or_else(|| body.pointer("/data/expiresIn"))
-        .and_then(crate::tasks::wb_common::expires_in_secs);
-    let refresh_expires_in = body
-        .pointer("/refreshExpiresIn")
-        .or_else(|| body.pointer("/data/refreshExpiresIn"))
-        .and_then(crate::tasks::wb_common::expires_in_secs);
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    // 合并写回：锁外重读最新 store，在其上更新四键（并发刷新/打卡幂等戳互不覆盖），
-    // rt 轮换响应缺失时保留旧值
-    {
-        let mut r = buddy_ai_token_store_load(data_dir)
-            .get("tokens")
-            .and_then(|t| t.get(account_id))
-            .cloned()
-            .unwrap_or(serde_json::json!({}));
-        if let Some(rm) = r.as_object_mut() {
-            rm.insert("access_token".into(), serde_json::json!(new_access));
-            if let Some(nr) = &new_refresh {
-                if !nr.is_empty() {
-                    rm.insert("refresh_token".into(), serde_json::json!(nr));
-                }
-            }
-            if let Some(s) = expires_in {
-                rm.insert("expires_at_ms".into(), serde_json::json!(now_ms + s * 1000));
-            }
-            if let Some(s) = refresh_expires_in {
-                rm.insert(
-                    "refresh_expires_at_ms".into(),
-                    serde_json::json!(now_ms + s * 1000),
-                );
-            }
-            rm.insert("updated_at".into(), serde_json::json!(fs_utils::now_iso()));
-        }
-        // secure upsert（敏感字段进 buddy-ai vault 命名空间、DB 占位）。
-        // 审查修复（M10）：同 CN 版——回写失败不能仅日志后照常返回新 token，
-        // rt 被服务端轮换且未落盘时新 rt 随栈帧丢失、账号被迫重登；先退避重试，
-        // 重试耗尽后按 rt 是否轮换分流（已轮换上抛 Err，未轮换仅日志可自愈）
-        let mut upsert_err: Option<String> = None;
-        for attempt in 0..3u32 {
-            if attempt > 0 {
-                std::thread::sleep(Duration::from_millis(200 * attempt as u64));
-            }
-            match buddy_ai_token_store_upsert(data_dir, account_id, &r) {
-                Ok(()) => {
-                    upsert_err = None;
-                    break;
-                }
-                Err(e) => upsert_err = Some(e),
-            }
-        }
-        if let Some(e) = upsert_err {
-            let rt_rotated = new_refresh
-                .as_deref()
-                .is_some_and(|nr| !nr.is_empty() && nr != refresh);
-            let msg = format!("buddy-ai 网关刷新回写失败（重试 3 次后）: {e}");
-            if rt_rotated {
-                let fatal =
-                    format!("{msg}；refresh token 已被服务端轮换且无法持久化，账号需重新登录");
-                fs_utils::app_log(data_dir, &fatal);
-                return Err(fatal);
-            }
-            fs_utils::app_log(data_dir, &msg);
-        }
-    }
-    Ok(new_access)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
 
-    fn creds(global: bool, uid: &str, eid: &str, domain: &str) -> WbCreds {
+    fn creds(uid: &str, eid: &str, domain: &str) -> WbCreds {
         WbCreds {
             id: "wb-test".into(),
             uid: uid.into(),
@@ -1202,13 +997,12 @@ mod tests {
             token: "tk".into(),
             domain: domain.into(),
             enterprise_id: eid.into(),
-            global_region: global,
         }
     }
 
     #[test]
-    fn headers_origin_referer_follow_region() {
-        let cn = build_chat_headers(&creds(false, "u", "", ""));
+    fn headers_origin_referer_cn() {
+        let cn = build_chat_headers(&creds("u", "", ""));
         let base = |h: &[(&str, String)], k: &str| {
             h.iter()
                 .find(|(hk, _)| hk.eq_ignore_ascii_case(k))
@@ -1217,13 +1011,11 @@ mod tests {
         };
         assert_eq!(base(&cn, "origin"), "https://copilot.tencent.com");
         assert!(base(&cn, "referer").starts_with("https://copilot.tencent.com/v2/chat/completions"));
-        let g = build_chat_headers(&creds(true, "u", "", ""));
-        assert_eq!(base(&g, "origin"), "https://www.workbuddy.ai");
     }
 
     #[test]
     fn headers_no_placeholders_when_missing() {
-        let h = build_chat_headers(&creds(false, "", "", ""));
+        let h = build_chat_headers(&creds("", "", ""));
         let get = |k: &str| {
             h.iter()
                 .find(|(hk, _)| hk.eq_ignore_ascii_case(k))
@@ -1238,7 +1030,7 @@ mod tests {
         assert!(get("X-Machine-ID").is_none());
         assert!(get("X-Session-ID").is_none());
         // 完整字段时走正头
-        let h = build_chat_headers(&creds(false, "u1", "e1", "d1"));
+        let h = build_chat_headers(&creds("u1", "e1", "d1"));
         let get = |k: &str| {
             h.iter()
                 .find(|(hk, _)| hk.eq_ignore_ascii_case(k))
@@ -1250,7 +1042,7 @@ mod tests {
         assert_eq!(get("X-Product").as_deref(), Some("SaaS"));
         // UA 指纹（issue #123）：与动态解析器输出自洽（解析成功 = 真实客户端
         // 版本；解析失败 = 回落常量），不再断言硬编码 WB_UA
-        let fp = wb_client_fingerprint(false);
+        let fp = wb_client_fingerprint();
         assert_eq!(get("user-agent").as_deref(), Some(fp.ua.as_str()));
         // CLI 身份指纹（issue #48）：与 UA 版本一致
         assert_eq!(get("X-IDE-Type").as_deref(), Some("CLI"));
@@ -1264,7 +1056,7 @@ mod tests {
         assert_ne!(mid, sid);
         assert_ne!(
             mid,
-            build_chat_headers(&creds(false, "u2", "", ""))
+            build_chat_headers(&creds("u2", "", ""))
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case("X-Machine-ID"))
                 .map(|(_, v)| v.clone())
@@ -1275,52 +1067,44 @@ mod tests {
 
     #[test]
     fn fingerprint_ua_template_invariants() {
-        // 模板格式不变量（独立字面量断言，防 Intl/CN 模板拼错，issue #123）
-        assert_eq!(ua_template(false, "5.8.4"), "CLI/5.8.4 CodeBuddy/5.8.4");
-        assert_eq!(
-            ua_template(true, "5.8.4"),
-            "WorkBuddy/5.8.4 WorkBuddy AI/5.8.4"
-        );
-        // 回落常量必须 = CN 模板 + 编译期版本（模板与常量不同步即爆）
-        assert_eq!(ua_template(false, WB_CLI_VERSION), WB_UA);
+        // 模板格式不变量（独立字面量断言，防模板拼错，issue #123）
+        assert_eq!(ua_template("5.8.4"), "CLI/5.8.4 CodeBuddy/5.8.4");
+        // 回落常量必须 = 模板 + 编译期版本（模板与常量不同步即爆）
+        assert_eq!(ua_template(WB_CLI_VERSION), WB_UA);
         // 任意版本：ua 必含版本串（X-IDE-Version 与 UA 一致性的前提）
         for v in ["2.63.2", "5.8.4", "9.9.9"] {
-            for g in [false, true] {
-                assert!(ua_template(g, v).contains(v));
-            }
+            assert!(ua_template(v).contains(v));
         }
     }
 
     #[test]
     fn fingerprint_wiring_consistent() {
-        // 接线不变量：build_chat_headers 的 UA 必须来自动态解析链且区域模板
-        // 正确（复刻解析链推断期望分支，防接线回归；模板格式由上一测试锁定）
+        // 接线不变量：build_chat_headers 的 UA 必须来自动态解析链且模板正确
+        //（复刻解析链推断期望分支，防接线回归；模板格式由上一测试锁定）
         let get_ua = |h: &[(&'static str, String)]| {
             h.iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
                 .map(|(_, v)| v.clone())
                 .unwrap()
         };
-        for g in [false, true] {
-            let expect = match locate_client_exe(g)
-                .and_then(|exe| crate::pe_version::product_or_file_version(&exe))
-            {
-                Some(v) if !v.is_empty() => ua_template(g, &v),
-                _ => WB_UA.to_string(),
-            };
-            let h = build_chat_headers(&creds(g, "u", "", ""));
-            assert_eq!(get_ua(&h), expect, "区域 {} UA 接线不一致", g);
-            let fp = wb_client_fingerprint(g);
-            assert_eq!(fp.ua, expect);
-            // 版本一致性：UA 内嵌版本 == X-IDE-Version 来源（两分支均成立）
-            assert!(expect.contains(&fp.version));
-        }
+        let expect = match locate_client_exe()
+            .and_then(|exe| crate::pe_version::product_or_file_version(&exe))
+        {
+            Some(v) if !v.is_empty() => ua_template(&v),
+            _ => WB_UA.to_string(),
+        };
+        let h = build_chat_headers(&creds("u", "", ""));
+        assert_eq!(get_ua(&h), expect, "UA 接线不一致");
+        let fp = wb_client_fingerprint();
+        assert_eq!(fp.ua, expect);
+        // 版本一致性：UA 内嵌版本 == X-IDE-Version 来源（两分支均成立）
+        assert!(expect.contains(&fp.version));
     }
 
     #[test]
     fn request_id_varies_per_call() {
         // X-Request-ID 每次请求随机（uuid4 hex，32 位）
-        let c = creds(false, "u", "", "");
+        let c = creds("u", "", "");
         let rid = |h: &[(&'static str, String)]| {
             h.iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case("X-Request-ID"))
@@ -1371,7 +1155,7 @@ mod tests {
     fn chat_headers_can_pin_request_id() {
         // X-Request-ID 必须与 X-Conversation-Message-ID 同源；否则上游会把
         // 标题/主消息当成两个不同请求，或把工具轮拆成多条记录。
-        let c = creds(false, "u", "", "");
+        let c = creds("u", "", "");
         let h = build_chat_headers_with_request_id(&c, Some("msg-1"));
         let rid = h
             .iter()
@@ -1392,7 +1176,7 @@ mod tests {
     #[test]
     fn redline_no_refresh_token_header_in_chat() {
         // 铁律 3：chat 头里绝不出现 X-Refresh-Token
-        let c = creds(true, "u", "e", "d");
+        let c = creds("u", "e", "d");
         let h = build_chat_headers(&c);
         assert!(!h
             .iter()

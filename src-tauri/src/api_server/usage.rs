@@ -263,21 +263,18 @@ impl DayStats {
 }
 
 /// 用量分桶（资源池维度分账）：Trae = Trae 模型请求；Wb = WB 上游请求；
-/// Custom = 自定义模型（custom_models.json 命中直达）请求；Qoder = Qoder 上游请求；
-/// BuddyAi = Buddy 国际版（buddy-ai 独立池）请求（§3.1 记账分区，与国内混计禁止）
+/// Qoder = Qoder 上游请求
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UsageBucket {
     Trae,
     Wb,
-    Custom,
     Qoder,
-    BuddyAi,
 }
 
 /// 用量数据根结构：日期 → 单日统计。
-/// 按资源池分桶：days = Trae 模型请求；wb_days = WB 上游请求；custom_days = 自定义模型请求；
-/// qoder_days = Qoder 上游请求；buddy_ai_days = buddy-ai 国际池请求
-/// （serde default，旧文件无对应桶时视为空——历史混入数据无法追溯分离，从启用时点起分账）。
+/// 按资源池分桶：days = Trae 模型请求；wb_days = WB 上游请求；
+/// qoder_days = Qoder 上游请求
+/// （serde default，旧文件无对应桶时视为空）。
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 pub struct UsageFile {
     #[serde(default)]
@@ -285,11 +282,7 @@ pub struct UsageFile {
     #[serde(default)]
     pub wb_days: HashMap<String, DayStats>,
     #[serde(default)]
-    pub custom_days: HashMap<String, DayStats>,
-    #[serde(default)]
     pub qoder_days: HashMap<String, DayStats>,
-    #[serde(default)]
-    pub buddy_ai_days: HashMap<String, DayStats>,
 }
 
 impl UsageFile {
@@ -297,9 +290,7 @@ impl UsageFile {
         match b {
             UsageBucket::Trae => &mut self.days,
             UsageBucket::Wb => &mut self.wb_days,
-            UsageBucket::Custom => &mut self.custom_days,
             UsageBucket::Qoder => &mut self.qoder_days,
-            UsageBucket::BuddyAi => &mut self.buddy_ai_days,
         }
     }
 
@@ -308,9 +299,7 @@ impl UsageFile {
         let b = match bucket {
             UsageBucket::Trae => &self.days,
             UsageBucket::Wb => &self.wb_days,
-            UsageBucket::Custom => &self.custom_days,
             UsageBucket::Qoder => &self.qoder_days,
-            UsageBucket::BuddyAi => &self.buddy_ai_days,
         };
         b.get(day)
     }
@@ -377,7 +366,7 @@ impl UsageFile {
         );
     }
 
-    /// 按桶记录一次请求（custom_route 自定义池路径使用）
+    /// 按桶记录一次请求（跨池回退移交路径使用）
     #[allow(clippy::too_many_arguments)]
     pub fn record_in(
         &mut self,
@@ -500,13 +489,7 @@ impl UsageFile {
     pub fn trim(&mut self, keep_days: i64) {
         let cutoff = chrono::Local::now().date_naive() - chrono::Duration::days(keep_days);
         let cutoff_str = cutoff.format("%Y-%m-%d").to_string();
-        for bucket in [
-            &mut self.days,
-            &mut self.wb_days,
-            &mut self.custom_days,
-            &mut self.qoder_days,
-            &mut self.buddy_ai_days,
-        ] {
+        for bucket in [&mut self.days, &mut self.wb_days, &mut self.qoder_days] {
             bucket.retain(|d, _| d.as_str() >= cutoff_str.as_str());
         }
     }
@@ -519,9 +502,7 @@ impl UsageFile {
         let b = match bucket {
             UsageBucket::Trae => &self.days,
             UsageBucket::Wb => &self.wb_days,
-            UsageBucket::Custom => &self.custom_days,
             UsageBucket::Qoder => &self.qoder_days,
-            UsageBucket::BuddyAi => &self.buddy_ai_days,
         };
         // 窗口含今日：days=7 → 今日与此前 6 个日历天（字符串比较口径对齐 trim）
         let cutoff = (chrono::Local::now().date_naive()
@@ -568,19 +549,6 @@ impl QoderSessionCtx {
     }
 }
 
-/// Custom 网关请求级会话上下文（issue #149 P2：custom_sessions 流水行）。
-/// request_id 由记账入口内部生成 uuid（custom 上游无信封可取，纯 INSERT 无幂等诉求）；
-/// session_id = conversation_key（前 2 条消息指纹，"cv|" 前缀，跨轮稳定）；
-/// stage = 请求阶段（main_first / main / tool / unknown）。
-pub struct CustomSessionCtx {
-    pub session_id: String,
-    pub stage: &'static str,
-    /// 请求所用 API Key 的 key_id（custom 桶用量 uid 固定 "custom"，流水行落真实 key_id）
-    pub uid: String,
-    pub key_name: String,
-    pub preview: String,
-}
-
 /// 从存储加载用量数据（缺失/损坏回退空结构），并裁剪过期日期。
 /// SQLite 化 P3：api_usage 表；P7 修订：记账改为当日单行 upsert 后，
 /// 存储侧保留期裁剪在启动 load 时一次性执行。
@@ -590,8 +558,6 @@ pub fn load(data_dir: &Path) -> UsageFile {
     let _ = crate::store::docs::api_usage_prune(&crate::store::db(data_dir), RETENTION_DAYS);
     // issue #82 问题5：Qoder 会话流水与 api_usage 同口径保留期裁剪（启动一次）
     let _ = crate::store::docs::qoder_sessions_prune(&crate::store::db(data_dir), RETENTION_DAYS);
-    // issue #149 P2：Custom 会话流水同口径保留期裁剪（启动一次）
-    let _ = crate::store::docs::custom_sessions_prune(&crate::store::db(data_dir), RETENTION_DAYS);
     f
 }
 
@@ -606,9 +572,7 @@ pub fn save_day(data_dir: &Path, bucket: UsageBucket, day: &str, stats: &DayStat
     let b = match bucket {
         UsageBucket::Trae => "trae",
         UsageBucket::Wb => "wb",
-        UsageBucket::Custom => "custom",
         UsageBucket::Qoder => "qoder",
-        UsageBucket::BuddyAi => "buddy-ai",
     };
     crate::store::docs::api_usage_upsert_day(&crate::store::db(data_dir), b, day, &text).is_ok()
 }
@@ -1018,42 +982,6 @@ mod tests {
         assert_eq!(wb.models.get("hy4").unwrap().requests, 1);
         assert_eq!(f.recent_in(7, UsageBucket::Trae).len(), 1);
         assert_eq!(f.recent_in(7, UsageBucket::Wb).len(), 1);
-    }
-
-    #[test]
-    fn custom_requests_go_to_custom_bucket() {
-        let mut f = UsageFile::default();
-        f.record(false, "glm-5.3", "u1", "k", true, true, 100, 10, 20);
-        f.record(true, "hy4", "wb-1", "k", true, true, 90, 7, 8);
-        f.record_in(
-            UsageBucket::Custom,
-            "my-model",
-            "custom",
-            "k",
-            true,
-            true,
-            80,
-            5,
-            6,
-        );
-        let today = today_key();
-        // 三桶各记各的：custom 请求不串入 Trae/WB 桶
-        assert_eq!(f.days.get(&today).map(|d| d.total.requests), Some(1));
-        assert_eq!(f.wb_days.get(&today).map(|d| d.total.requests), Some(1));
-        let custom = f.custom_days.get(&today).expect("自定义当日统计应存在");
-        assert_eq!(custom.total.requests, 1);
-        assert_eq!(custom.models.get("my-model").unwrap().requests, 1);
-        assert_eq!(custom.accounts.get("custom").unwrap().requests, 1);
-        assert_eq!(f.recent_in(7, UsageBucket::Custom).len(), 1);
-        assert_eq!(f.recent_in(7, UsageBucket::Trae).len(), 1);
-        assert_eq!(f.recent_in(7, UsageBucket::Wb).len(), 1);
-        // 裁剪覆盖 custom_days
-        let old = (chrono::Local::now().date_naive() - chrono::Duration::days(120))
-            .format("%Y-%m-%d")
-            .to_string();
-        f.custom_days.insert(old, DayStats::default());
-        f.trim(RETENTION_DAYS);
-        assert_eq!(f.custom_days.len(), 1);
     }
 
     #[test]

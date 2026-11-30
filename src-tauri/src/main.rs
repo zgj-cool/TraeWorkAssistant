@@ -5,7 +5,6 @@ mod api_server;
 mod checkin_results;
 mod commands;
 mod device_proxy;
-mod doubao_checkin_results;
 mod events;
 mod fs_utils;
 mod icube_auth;
@@ -602,6 +601,9 @@ fn main() {
     // OAuth 代理直连豁免崩溃残留清理（F-78 批次 2/缺陷13）：上次进程异常退出
     // 未还原 ProxyOverride 时，按标记文件只移除本软件追加的条目（无标记幂等空操作）
     device_proxy::bypass::cleanup_residual_bypass(&state.data_dir);
+    // IDE settings.json 代理注入崩溃残留清理：旧版停止代理时不回滚 http.proxy，
+    // 残留值指向已停止的本地端口会让 Qoder/Trae 会话、登录全部不可用
+    commands::proxy::cleanup_stale_ide_proxy(&state.data_dir);
 
     // 单实例防护（仅正式版）：第二个进程启动时，本回调在首个实例中执行——把主窗口
     // 还原/显示/聚焦后，第二进程由插件自动退出。必须第一个注册（在创建窗口前持有互斥锁）。
@@ -641,14 +643,11 @@ fn main() {
         .manage(commands::checkin::CheckinGuard(tokio::sync::Mutex::new(())))
         .invoke_handler(tauri::generate_handler![
             commands::env::app_locate,
-            commands::env::open_doubao_app,
             commands::env::open_trae_website,
             commands::env::env_check_trae_cn,
             commands::env::open_trae_cn_app,
             commands::env::open_workbuddy_app,
             commands::env::open_codebuddy_app,
-            commands::env::open_workbuddy_ai_app,
-            commands::env::open_codebuddy_ai_app,
             commands::env::codebuddy_env_check,
             commands::cert::cert_status,
             commands::cert::cert_install,
@@ -726,7 +725,6 @@ fn main() {
             commands::api_server::pool_status,
             commands::api_server::wb_pool_status,
             commands::api_server::qoder_pool_status,
-            commands::api_server::buddy_ai_pool_status,
             commands::api_server::qoder_catalog_sync,
             commands::api_server::api_logs_list,
             commands::api_server::api_logs_detail,
@@ -738,15 +736,11 @@ fn main() {
             commands::api_server::api_models_sync,
             commands::api_server::api_usage_stats,
             commands::api_server::api_wb_usage_stats,
-            commands::api_server::api_buddy_ai_usage_stats,
-            commands::api_server::api_custom_usage_stats,
             commands::api_server::api_qoder_usage_stats,
             commands::api_server::api_keys_list,
             commands::api_server::api_keys_save,
             commands::api_server::api_wb_catalog_sync,
             commands::api_server::api_wb_catalog_list,
-            // Buddy 国际版（buddy-ai）模型目录（阶段 3：静态配置）
-            commands::api_server::api_buddy_ai_catalog_list,
             commands::wb_config::wb_route_config_get,
             commands::wb_config::wb_route_config_set,
             commands::wb_config::wb_template_map_get,
@@ -775,11 +769,6 @@ fn main() {
             commands::api_server::gateway_settings_get,
             commands::api_server::gateway_settings_set,
             commands::api_server::lan_iface_ips,
-            commands::api_server::custom_models_list,
-            commands::api_server::custom_models_save,
-            commands::api_server::custom_models_remove,
-            commands::api_server::custom_model_test,
-            commands::api_server::custom_lb_status,
             commands::api_server::trae_model_meta_set,
             commands::api_server::trae_model_meta_get,
             commands::api_server::trae_model_meta_clear,
@@ -797,36 +786,6 @@ fn main() {
             commands::profile::profile_restore,
             commands::profile::profile_delete,
             commands::profile::profile_format_size,
-            commands::doubao::doubao_accounts_list,
-            commands::doubao::doubao_account_save,
-            commands::doubao::doubao_account_remove,
-            commands::doubao::doubao_detect_uid,
-            commands::doubao::doubao_quota_fetch,
-            commands::doubao::doubao_captured_credential,
-            commands::doubao::doubao_credential_auto_apply,
-            commands::doubao::doubao_renew_run,
-            commands::doubao::doubao_keepalive_run,
-            commands::doubao::doubao_account_set_credential,
-            commands::doubao::doubao_account_get_credential,
-            commands::doubao::doubao_renew_task_register,
-            commands::doubao::doubao_renew_task_status,
-            commands::doubao::doubao_renew_task_unregister,
-            commands::doubao::doubao_history,
-            commands::doubao::doubao_quota_task_register,
-            commands::doubao::doubao_quota_task_status,
-            commands::doubao::doubao_quota_task_unregister,
-            commands::doubao::doubao_checkin_run,
-            commands::doubao::doubao_dashboard_stats,
-            commands::doubao::doubao_checkin_results_detail,
-            commands::doubao::doubao_checkin_task_register,
-            commands::doubao::doubao_checkin_task_status,
-            commands::doubao::doubao_checkin_task_unregister,
-            commands::doubao::doubao_open_as_account,
-            commands::doubao::doubao_snapshot_meta,
-            commands::doubao::doubao_chatdata_backup,
-            commands::doubao::doubao_chatdata_restore,
-            commands::doubao::doubao_chatdata_info,
-            commands::doubao::doubao_export_chats,
             commands::oauth::oauth_get_login_url,
             commands::oauth::oauth_parse_callback,
             commands::oauth::oauth_login,
@@ -881,28 +840,6 @@ fn main() {
             commands::workbuddy::workbuddy_accounts_export,
             commands::workbuddy::workbuddy_accounts_import,
             commands::workbuddy::workbuddy_oauth_login,
-            // Buddy 国际版（buddy-ai）独立池（阶段 1）
-            commands::workbuddy::buddy_ai_oauth_login,
-            commands::workbuddy::buddy_ai_account_import_creds,
-            commands::workbuddy::buddy_ai_accounts_list,
-            commands::workbuddy::buddy_ai_account_remove,
-            commands::workbuddy::buddy_ai_refresh_token,
-            // Buddy 国际版每日活跃打卡（阶段 3b）
-            commands::workbuddy::buddy_ai_checkin_start,
-            commands::workbuddy::buddy_ai_checkin_results,
-            commands::workbuddy::buddy_ai_account_save,
-            commands::workbuddy::buddy_ai_account_toggle,
-            commands::workbuddy::buddy_ai_credits_history,
-            commands::workbuddy::buddy_ai_accounts_export,
-            commands::workbuddy::buddy_ai_accounts_import,
-            commands::workbuddy::buddy_ai_local_scan,
-            commands::workbuddy::buddy_ai_env_reset,
-            commands::workbuddy::buddy_ai_request_usage,
-            commands::workbuddy::buddy_ai_usage_official_all,
-            commands::workbuddy::buddy_ai_sessions_query,
-            commands::workbuddy::buddy_ai_credits_fetch,
-            commands::workbuddy::buddy_ai_open_data_dir,
-            commands::workbuddy::buddy_ai_catalog_sync,
             commands::workbuddy::workbuddy_env_reset_items,
             commands::workbuddy::workbuddy_env_reset,
             commands::workbuddy::workbuddy_usage_official,
@@ -911,7 +848,6 @@ fn main() {
             commands::workbuddy::workbuddy_sessions_query,
             commands::workbuddy::workbuddy_activity_info,
             commands::workbuddy_stats::workbuddy_token_stats,
-            commands::workbuddy_stats::buddy_ai_token_stats,
             // Qoder（F-80 M1：签到 MVP 闭环 + 最小积分通道）
             commands::qoder::qoder_env_check,
             commands::qoder::qoder_open_ide,
@@ -944,8 +880,6 @@ fn main() {
             commands::qoder::qoder_web_usage_get,
             commands::qoder::qoder_credits_history_list,
             commands::qoder::qoder_sessions_query,
-            commands::custom::custom_sessions_query,
-            commands::custom::custom_session_detail_query,
             commands::qoder::qoder_accounts_export,
             commands::qoder::qoder_accounts_import,
             commands::qoder::qoder_env_reset_items,
@@ -1366,23 +1300,6 @@ document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();",
                 commands::workbuddy::startup_auto_checkin(&app2, &st);
             }
 
-            // buddy-ai 存量迁移（§4.7）：wb 池混居的 global_region=true 账号一次性
-            // 迁入 buddy-ai 独立池（kv 标记幂等；失败不置位下次重试，不阻断启动）
-            {
-                let st = app.state::<AppState>();
-                if let Err(e) = commands::workbuddy::migrate_wb_global_accounts(&st) {
-                    fs_utils::app_log(&st.data_dir, &format!("buddy-ai: 存量迁移失败（下次启动重试）: {e}"));
-                }
-            }
-
-            // buddy-ai 启动打卡补跑（阶段 3b，对齐 startup_auto_checkin 形态；
-            // 独立开关 buddy_ai_checkin_enabled 默认关，抢不到轮次锁幂等跳过）
-            {
-                let app2 = app.handle().clone();
-                let st = app.state::<AppState>();
-                commands::workbuddy::startup_auto_checkin_buddy_ai(&app2, &st);
-            }
-
             // Qoder 启动自动补签（F-80，F-55 同款模式）：独立开关，与 WB 补签互不影响
             {
                 let app2 = app.handle().clone();
@@ -1451,6 +1368,12 @@ document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();",
                         &format!("应用退出：还原系统代理失败(可手动关闭): {e}"),
                     );
                 }
+            }
+            // 回滚 IDE settings.json 代理注入（http.proxy 指向已随进程退出的本地端口，
+            // 不清则下次启动 Qoder/Trae 会话直接断网）。此处仍持有 proxy_handle_lock，
+            // 只能用不取锁的 remove_*（cleanup_stale_ide_proxy 重入同一 Mutex 会死锁）
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                commands::proxy::remove_ide_proxy_settings(&state.data_dir);
             }
             // 兜底强制退出（Python 版为独立进程 kill 瞬退、无此问题；Rust 进程内化后，
             // 析构阶段的 WebView2 销毁/异步运行时 drop 可能卡死——实测退出停留在

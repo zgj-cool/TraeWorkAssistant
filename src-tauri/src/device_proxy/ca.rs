@@ -171,9 +171,7 @@ pub fn installed_in_windows_root_for(ca_der: &[u8]) -> bool {
 /// 「证书未安装」（代理侧不受影响，故表现为「提示未装但能抓到包」）。
 #[cfg(target_os = "windows")]
 fn root_store_has_hash(der: &[u8]) -> bool {
-    use windows_sys::Win32::Security::Cryptography::{
-        CertCloseStore, CertOpenSystemStoreW,
-    };
+    use windows_sys::Win32::Security::Cryptography::{CertCloseStore, CertOpenSystemStoreW};
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
     let store_name = wide("ROOT");
     unsafe {
@@ -697,8 +695,8 @@ mod tests {
     #[test]
     fn 哈希探测使用SHA1摘要而非DER本体() {
         use windows_sys::Win32::Security::Cryptography::{
-            CertAddEncodedCertificateToStore, CertCloseStore, CertOpenStore,
-            CERT_STORE_ADD_NEW, CERT_STORE_PROV_MEMORY, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+            CertAddEncodedCertificateToStore, CertCloseStore, CertOpenStore, CERT_STORE_ADD_NEW,
+            CERT_STORE_PROV_MEMORY, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
         };
         let tmp = std::env::temp_dir().join(format!("aiwork_hash_hit_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);

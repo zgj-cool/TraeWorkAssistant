@@ -202,25 +202,21 @@ pub async fn do_start(
     pool.set_strategy(strategy);
     let wb_pool = ApiPool::new();
     let qoder_pool = ApiPool::new();
-    let buddy_ai_pool = ApiPool::new();
-    // 冷却/禁用标记落 app.log（F-80）：四池注入 (data_dir, 池标签)，
+    // 冷却/禁用标记落 app.log（F-80）：三池注入 (data_dir, 池标签)，
     // note_error 打冷却/禁用时同步写 `account cooldown: pool=…` 便于排查跨池回退链路
     pool.set_log_ctx(&state.data_dir, "trae");
     wb_pool.set_log_ctx(&state.data_dir, "buddy");
     qoder_pool.set_log_ctx(&state.data_dir, "qoder");
-    buddy_ai_pool.set_log_ctx(&state.data_dir, "buddy-ai");
-    // 账号保留剩余积分（issue #91）：调度策略统一配置，启动时四池应用。
+    // 账号保留剩余积分（issue #91）：调度策略统一配置，启动时三池应用。
     // 按池取值（DispatchPolicy::reserve_for）：池级覆盖优先、缺省回退全局——
     // 各池积分量级不同（Qoder credits 常远低于 Trae 通用积分），统一阈值会把整池
     // 踢出调度。credits=0 时无过滤，Qoder 池 credits 恒 None 亦不受影响。
-    // M3 审查修复：buddy-ai 池补齐——原先冷启动漏设。
     let policy = crate::api_server::dispatch::load_policy(&state.data_dir);
     pool.set_reserve_credits(policy.reserve_for("trae"));
     wb_pool.set_reserve_credits(policy.reserve_for("buddy"));
     qoder_pool.set_reserve_credits(policy.reserve_for("qoder"));
-    buddy_ai_pool.set_reserve_credits(policy.reserve_for("buddy-ai"));
     let (pool_count, wb_uids_len, wb_accounts_total, qoder_count) =
-        apply_pool_snapshot(state, &pool, &wb_pool, &qoder_pool, &buddy_ai_pool);
+        apply_pool_snapshot(state, &pool, &wb_pool, &qoder_pool);
 
     let healthy_count = pool
         .diagnose()
@@ -274,25 +270,6 @@ pub async fn do_start(
             pool_file.qoder_enabled,
             qoder_count,
             qoder_strategy.as_str(),
-        ),
-    );
-
-    // buddy-ai 国际池启动概况（池内策略：buddy_ai_strategy 空 = 跟随 Trae 池，与 Qoder
-    // 池同语义——wb_strategy 已改公平轮转专属默认，不在此列；开关默认 false，未启用时不产生告警噪音）
-    let buddy_ai_strategy = crate::api_server::pool::PoolStrategy::resolve_buddy_ai(
-        &pool_file.strategy,
-        &pool_file.buddy_ai_strategy,
-    );
-    buddy_ai_pool.set_strategy(buddy_ai_strategy);
-    // G7 审查修复：补 accounts 计数——WB/Qoder 池启动日志均带账号数，buddy-ai 池
-    // 原先只记开关与策略，导入/同步是否落号无法从启动日志确认（排查盲区）
-    fs_utils::app_log(
-        &state.data_dir,
-        &format!(
-            "API服务启动-BuddyAI国际池: enabled={} accounts={} strategy={}",
-            pool_file.buddy_ai_enabled,
-            buddy_ai_pool.count(),
-            buddy_ai_strategy.as_str(),
         ),
     );
 
@@ -362,41 +339,19 @@ pub async fn do_start(
         qoder_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(
             pool_file.qoder_pool_sticky_ttl_secs,
         ),
-        buddy_ai_pool_sticky_ttl_secs: std::sync::atomic::AtomicU64::new(
-            pool_file.buddy_ai_pool_sticky_ttl_secs,
-        ),
-        buddy_ai_sticky_enabled: std::sync::atomic::AtomicBool::new(
-            pool_file.buddy_ai_sticky_enabled,
-        ),
-        buddy_ai_hedge_threshold_ms: std::sync::atomic::AtomicU64::new(
-            pool_file.buddy_ai_hedge_threshold_ms,
-        ),
         // issue #213：伪流式开关/换号重试预算/keep-alive 间隔（api_pool.json，serde default 兼容旧文件）
         wb_pseudo_stream: std::sync::atomic::AtomicBool::new(pool_file.wb_pseudo_stream),
-        buddy_ai_pseudo_stream: std::sync::atomic::AtomicBool::new(
-            pool_file.buddy_ai_pseudo_stream,
-        ),
         wb_retry_budget: std::sync::atomic::AtomicU32::new(pool_file.wb_retry_budget),
-        buddy_ai_retry_budget: std::sync::atomic::AtomicU32::new(pool_file.buddy_ai_retry_budget),
         pseudo_keepalive_secs: std::sync::atomic::AtomicU64::new(pool_file.pseudo_keepalive_secs),
         // Qwen3.8-Flash 免费活动倍率覆盖（issue #111，api_pool.json，serde default 兼容旧文件）
         qoder_flash_free_rate: std::sync::atomic::AtomicBool::new(pool_file.qoder_flash_free_rate),
         wb_sticky: crate::api_server::wb_sticky::StickyStore::load(&state.data_dir),
         // Trae 池会话粘性存储（per-pool 批次新增）："t:" 命名空间与 wb/qoder 互不串绑
         trae_sticky: crate::api_server::wb_sticky::StickyStore::load_ns(&state.data_dir, "t:"),
-        // buddy-ai 显式会话粘性存储（§4.2）："g:" 命名空间与 wb（无前缀）/q:"/t:" 互不串绑
-        buddy_ai_sticky: crate::api_server::wb_sticky::StickyStore::load_ns(&state.data_dir, "g:"),
-        // buddy-ai 独立池（§3.4 隔离清单）：开关默认关（dispatch 显式开启制）
-        buddy_ai_pool,
-        buddy_ai_enabled: std::sync::atomic::AtomicBool::new(pool_file.buddy_ai_enabled),
         listen_host: std::sync::Mutex::new("127.0.0.1".to_string()),
         pool_sticky: Mutex::new(std::collections::HashMap::new()),
-        custom_upstream_sticky: Mutex::new(std::collections::HashMap::new()),
-        custom_lb_counters: Mutex::new(std::collections::HashMap::new()),
         model_cooldowns: Mutex::new(std::collections::HashMap::new()),
-        buddy_ai_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
         wb_account_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
-        buddy_ai_account_model_cooldowns: Mutex::new(std::collections::HashMap::new()),
         default_model,
         data_dir: state.data_dir.clone(),
         total_requests: std::sync::atomic::AtomicU64::new(0),
@@ -409,8 +364,6 @@ pub async fn do_start(
         usage_dirty: Mutex::new(Vec::new()),
         wb_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
         wb_probe_ok: std::sync::atomic::AtomicI64::new(-1),
-        buddy_ai_probe_ts_ms: std::sync::atomic::AtomicI64::new(-1),
-        buddy_ai_probe_ok: std::sync::atomic::AtomicI64::new(-1),
         // Trae 401 自愈回调（issue #27 方案 B）：网关层无 AppState，闭包借 AppHandle
         // 每次取 State 调 refresh_jwt_impl(force=true)（全防护：锁/冷却/轮换/失效标记）
         trae_jwt_refresh: Some({
@@ -481,12 +434,6 @@ pub async fn do_start(
     shared
         .qoder_pool
         .set_concurrency_limit(pool_file.qoder_account_concurrency_limit);
-    shared
-        .buddy_ai_pool
-        .set_concurrency_limit(pool_file.buddy_ai_account_concurrency_limit);
-    shared
-        .buddy_ai_sticky
-        .set_explicit_ttl(pool_file.buddy_ai_sticky_ttl_secs as i64);
     shared
         .trae_sticky
         .set_explicit_ttl(pool_file.trae_sticky_ttl_secs as i64);
@@ -706,7 +653,6 @@ mod wb_fingerprint_pair_tests {
             token: token.into(),
             domain: String::new(),
             enterprise_id: String::new(),
-            global_region: false,
             credits: None,
             credits_expire_at: None,
             credits_fetched_at: None,
@@ -912,7 +858,6 @@ fn spawn_pool_reconciler(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
                     &rt.shared.pool,
                     &rt.shared.wb_pool,
                     &rt.shared.qoder_pool,
-                    &rt.shared.buddy_ai_pool,
                 )),
                 None => Err("网关已停止".to_string()),
             };
@@ -926,7 +871,7 @@ fn spawn_pool_reconciler(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
                     // 策略热重设（审查修复）：apply_pool_snapshot 只重建账号条目不含
                     // 策略；指纹含策略（resolve_wb 口径），绕过 pool_set 直写 kv 改
                     // 策略时热重载不重设则指纹永不收敛 → 每 3 tick 空转整池重载。
-                    // 口径对齐 pool_set 热应用段（Qoder/buddy-ai 空 = 跟随 Trae 池；
+                    // 口径对齐 pool_set 热应用段（Qoder 空 = 跟随 Trae 池；
                     // WB 空 = fair_rotation 专属默认，resolve_wb 各自解析）
                     let pool_file = load_pool_file(&state.data_dir);
                     // 收敛复验（审查修复）：重载后重算运行池指纹比对 DB 侧口径，
@@ -948,12 +893,6 @@ fn spawn_pool_reconciler(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
                                     crate::api_server::pool::PoolStrategy::resolve_qoder(
                                         &pool_file.strategy,
                                         &pool_file.qoder_strategy,
-                                    ),
-                                );
-                                rt.shared.buddy_ai_pool.set_strategy(
-                                    crate::api_server::pool::PoolStrategy::resolve_buddy_ai(
-                                        &pool_file.strategy,
-                                        &pool_file.buddy_ai_strategy,
                                     ),
                                 );
                                 rt.shared.wb_pool.config_fingerprint() == expected
@@ -1199,7 +1138,6 @@ fn apply_pool_snapshot(
     pool: &ApiPool,
     wb_pool: &ApiPool,
     qoder_pool: &ApiPool,
-    buddy_ai_pool: &ApiPool,
 ) -> (usize, usize, usize, usize) {
     let accounts = crate::vault::load_accounts(state);
     let pool_file = load_pool_file(&state.data_dir);
@@ -1352,43 +1290,6 @@ fn apply_pool_snapshot(
     let qoder_ids: Vec<String> = qoder_sync.iter().map(|a| a.uid.clone()).collect();
     let qoder_uids = effective_qoder_uids(&pool_file, &qoder_ids);
     qoder_pool.sync_from_qoder(&qoder_sync, &qoder_uids);
-    // buddy-ai 独立池装配：buddy_ai_accounts 表独立取号独立入池，与 wb 池零混居
-    //（§3.1 硬约束 1）；fail-open 全量含凭证账号入池（禁用由 needs_relogin 表达，
-    // 对齐 Qoder 池语义）。分组筛选先行（buddy_ai_group_ids 非空时仅纳入所选分组，
-    // 未分组账号不参与，对齐 WB/Qoder 池 T10 语义）+ 标签筛选取交集（D5 池语义）。
-    // 开关 buddy_ai_enabled 在网关路由层消费（默认关，dispatch 显式开启制）
-    let buddy_ai_accounts_raw = crate::commands::workbuddy::buddy_ai_upstream_accounts(state);
-    let buddy_ai_group_filter: Option<std::collections::HashSet<&str>> =
-        if pool_file.buddy_ai_group_ids.is_empty() {
-            None
-        } else {
-            Some(
-                pool_file
-                    .buddy_ai_group_ids
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect(),
-            )
-        };
-    let buddy_ai_tag_filter =
-        crate::api_server::org_index::tag_uid_set(&pool_file.buddy_ai_tag_ids, &tag_map);
-    let buddy_ai_accounts: Vec<_> = match (&buddy_ai_group_filter, &buddy_ai_tag_filter) {
-        (Some(f), Some(t)) => buddy_ai_accounts_raw
-            .into_iter()
-            .filter(|a| f.contains(a.group_id.as_str()) && t.contains(&a.uid))
-            .collect(),
-        (Some(f), None) => buddy_ai_accounts_raw
-            .into_iter()
-            .filter(|a| f.contains(a.group_id.as_str()))
-            .collect(),
-        (None, Some(t)) => buddy_ai_accounts_raw
-            .into_iter()
-            .filter(|a| t.contains(&a.uid))
-            .collect(),
-        (None, None) => buddy_ai_accounts_raw,
-    };
-    let buddy_ai_uids: Vec<String> = buddy_ai_accounts.iter().map(|a| a.uid.clone()).collect();
-    buddy_ai_pool.sync_from_wb(&buddy_ai_accounts, &buddy_ai_uids);
     (
         pool.count(),
         wb_uids.len(),
@@ -1410,7 +1311,6 @@ pub fn reload_pools_if_running(state: &AppState, runtime: &Mutex<Option<ApiServe
         &rt.shared.pool,
         &rt.shared.wb_pool,
         &rt.shared.qoder_pool,
-        &rt.shared.buddy_ai_pool,
     );
     fs_utils::app_log(
         &state.data_dir,
@@ -1500,9 +1400,6 @@ fn merge_pool_set(
     // Qoder 池内调度策略；空串 = 跟随 Trae 池（wb_strategy 已改公平轮转专属默认，不在此列）；None = 保留原值
     qoder_strategy: Option<String>,
     trae_enabled: Option<bool>,
-    // buddy-ai（国际版）显式会话粘性开关 + 池粘性 TTL（§4.2）；None = 保留原值
-    buddy_ai_sticky_enabled: Option<bool>,
-    buddy_ai_pool_sticky_ttl_secs: Option<u64>,
 ) -> ApiPoolFile {
     // Trae 池白名单剥离 wb- 前缀条目：WB 账号归属独立白名单 wb_enabled_uids，
     // 旧版混存于共享 enabled_uids（历史兼容形态），保存时迁移归位防丢失
@@ -1567,27 +1464,11 @@ fn merge_pool_set(
         trae_tag_ids: existing.trae_tag_ids.clone(),
         wb_tag_ids: existing.wb_tag_ids.clone(),
         qoder_tag_ids: existing.qoder_tag_ids.clone(),
-        // buddy-ai 开关同 tag_ids 口径：pool_set 命令在 merge 后追加应用（热应用 AtomicBool）
-        buddy_ai_enabled: existing.buddy_ai_enabled,
-        buddy_ai_sticky_enabled: buddy_ai_sticky_enabled
-            .unwrap_or(existing.buddy_ai_sticky_enabled),
-        buddy_ai_pool_sticky_ttl_secs: buddy_ai_pool_sticky_ttl_secs
-            .unwrap_or(existing.buddy_ai_pool_sticky_ttl_secs),
-        // buddy-ai per-pool 三参数 + 分组/标签筛选：pool_set 命令在 merge 后追加应用
-        buddy_ai_account_concurrency_limit: existing.buddy_ai_account_concurrency_limit,
-        buddy_ai_sticky_ttl_secs: existing.buddy_ai_sticky_ttl_secs,
-        buddy_ai_hedge_threshold_ms: existing.buddy_ai_hedge_threshold_ms,
-        buddy_ai_group_ids: existing.buddy_ai_group_ids.clone(),
-        buddy_ai_tag_ids: existing.buddy_ai_tag_ids.clone(),
-        // buddy-ai 池内调度策略：pool_set 命令在 merge 后追加应用
-        buddy_ai_strategy: existing.buddy_ai_strategy.clone(),
         // issue #213：伪流式/重试预算/keep-alive 间隔——pool_set merge 不消费这些
         // 字段（配置页接线在后续阶段），原样保留防往返丢失
         wb_pseudo_stream: existing.wb_pseudo_stream,
-        buddy_ai_pseudo_stream: existing.buddy_ai_pseudo_stream,
         pseudo_keepalive_secs: existing.pseudo_keepalive_secs,
         wb_retry_budget: existing.wb_retry_budget,
-        buddy_ai_retry_budget: existing.buddy_ai_retry_budget,
     }
 }
 
@@ -1643,21 +1524,6 @@ pub fn pool_set(
     qoder_strategy: Option<String>,
     // Trae 池参与调度开关（默认开）；None = 保留原值
     trae_enabled: Option<bool>,
-    // buddy-ai（国际版）池上游开关（默认关，dispatch 显式开启制）；None = 保留原值
-    buddy_ai_enabled: Option<bool>,
-    // buddy-ai 显式会话粘性开关 + 池粘性 TTL（§4.2）；None = 保留原值
-    buddy_ai_sticky_enabled: Option<bool>,
-    buddy_ai_pool_sticky_ttl_secs: Option<u64>,
-    // buddy-ai per-pool 三参数（并发上限 / 显式会话粘性 TTL / 竞速对冲阈值）；
-    // None = 保留原值（对齐 Qoder 池同型参数）
-    buddy_ai_account_concurrency_limit: Option<u32>,
-    buddy_ai_sticky_ttl_secs: Option<u64>,
-    buddy_ai_hedge_threshold_ms: Option<u64>,
-    // buddy-ai 池分组/标签筛选；None = 保留原值，Some(list) = 覆盖
-    buddy_ai_group_ids: Option<Vec<String>>,
-    buddy_ai_tag_ids: Option<Vec<String>>,
-    // buddy-ai 池内调度策略（空串 = 跟随 Trae 池）；None = 保留原值
-    buddy_ai_strategy: Option<String>,
     // 各池共享标签筛选（tag_ 前缀 id）；None = 保留原值，Some(list) = 覆盖
     // （与分组筛选取交集，D5 池语义）
     trae_tag_ids: Option<Vec<String>>,
@@ -1702,8 +1568,6 @@ pub fn pool_set(
         qoder_group_ids,
         qoder_strategy,
         trae_enabled,
-        buddy_ai_sticky_enabled,
-        buddy_ai_pool_sticky_ttl_secs,
     );
     // 标签筛选在 merge 后追加应用（merge_pool_set 纯函数签名不动，存量单测零改动）：
     // 显式空数组 = 清空标签筛选，None = 保留
@@ -1715,33 +1579,6 @@ pub fn pool_set(
     }
     if let Some(v) = qoder_tag_ids {
         pool_file.qoder_tag_ids = v;
-    }
-    // buddy-ai 开关在 merge 后追加应用（对齐 tag_ids 先例：merge_pool_set 纯函数
-    // 签名不动，存量单测零改动）；热应用统一在 POOL_CFG_LOCK 临界区外执行（M8）
-    if let Some(v) = buddy_ai_enabled {
-        pool_file.buddy_ai_enabled = v;
-    }
-    // buddy-ai per-pool 三参数 + 分组/标签筛选（merge 后追加应用，对齐 buddy_ai_enabled
-    // 与 tag_ids 先例：merge_pool_set 纯函数签名不动，存量单测零改动）
-    if let Some(v) = buddy_ai_account_concurrency_limit {
-        pool_file.buddy_ai_account_concurrency_limit = v;
-    }
-    if let Some(v) = buddy_ai_sticky_ttl_secs {
-        pool_file.buddy_ai_sticky_ttl_secs = v;
-    }
-    if let Some(v) = buddy_ai_hedge_threshold_ms {
-        pool_file.buddy_ai_hedge_threshold_ms = v;
-    }
-    if let Some(v) = buddy_ai_group_ids {
-        pool_file.buddy_ai_group_ids = v;
-    }
-    if let Some(v) = buddy_ai_tag_ids {
-        pool_file.buddy_ai_tag_ids = v;
-    }
-    // buddy-ai 池内调度策略（merge 后追加应用，对齐 buddy_ai_* 先例：
-    // merge_pool_set 纯函数签名不动，存量单测零改动）
-    if let Some(v) = buddy_ai_strategy {
-        pool_file.buddy_ai_strategy = v;
     }
     crate::store::db(&state.data_dir).kv_set("api_pool", &pool_file)?;
     drop(_cfg);
@@ -1765,13 +1602,6 @@ pub fn pool_set(
                 &pool_file.strategy,
                 &pool_file.qoder_strategy,
             ));
-        // buddy-ai 池策略热应用（空 = 跟随 Trae 池，与启动逻辑一致）
-        rt.shared.buddy_ai_pool.set_strategy(
-            crate::api_server::pool::PoolStrategy::resolve_buddy_ai(
-                &pool_file.strategy,
-                &pool_file.buddy_ai_strategy,
-            ),
-        );
         // per-pool 三参数热应用（F-76②/F-77 拆分版）：并发上限 / 池粘性 TTL /
         // 显式会话粘性 TTL 三池各自生效
         rt.shared
@@ -1815,33 +1645,6 @@ pub fn pool_set(
         );
         rt.shared.qoder_pool_sticky_ttl_secs.store(
             pool_file.qoder_pool_sticky_ttl_secs,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        // buddy-ai 池粘性 TTL + 显式会话粘性热应用（§4.2）
-        rt.shared.buddy_ai_pool_sticky_ttl_secs.store(
-            pool_file.buddy_ai_pool_sticky_ttl_secs,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        rt.shared.buddy_ai_sticky_enabled.store(
-            pool_file.buddy_ai_sticky_enabled,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        // buddy-ai per-pool 三参数热应用（并发上限 / 显式会话粘性 TTL / 对冲阈值）
-        rt.shared
-            .buddy_ai_pool
-            .set_concurrency_limit(pool_file.buddy_ai_account_concurrency_limit);
-        rt.shared
-            .buddy_ai_sticky
-            .set_explicit_ttl(pool_file.buddy_ai_sticky_ttl_secs as i64);
-        rt.shared.buddy_ai_hedge_threshold_ms.store(
-            pool_file.buddy_ai_hedge_threshold_ms,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        // buddy-ai 池上游开关热应用（审查修复（M8）：原在 POOL_CFG_LOCK 临界区内
-        // 嵌套等待 runtime 锁放大持锁时长，移到锁外热应用段统一执行；None = 存原值，
-        // 与旧行为等价）
-        rt.shared.buddy_ai_enabled.store(
-            pool_file.buddy_ai_enabled,
             std::sync::atomic::Ordering::Relaxed,
         );
         // Buddy 资源开关热应用（此前仅启动时读取，改动需重启服务生效）
@@ -1921,20 +1724,6 @@ pub fn qoder_pool_status(runtime: State<'_, Mutex<Option<ApiServerRuntime>>>) ->
     }
 }
 
-/// 返回运行中 Buddy 国际版（buddy-ai）池的实时状态（全局 API 管理·API Keys
-/// 调度配置候选 + 摘要卡可观测，含 per-account inflight 在途计数）；
-/// 服务未运行时返回空数组
-#[tauri::command]
-pub fn buddy_ai_pool_status(
-    runtime: State<'_, Mutex<Option<ApiServerRuntime>>>,
-) -> Vec<PoolStatus> {
-    let guard = safe_lock(&runtime);
-    match guard.as_ref() {
-        Some(rt) => rt.shared.buddy_ai_pool.status_list(),
-        None => vec![],
-    }
-}
-
 // ==================== 池级指纹清洗开关（issue #158 P1-4） ====================
 
 /// 池级指纹清洗开关视图：`wb_sanitize`（wb + Trae 池共用）与 `qoder_sanitize`
@@ -1990,9 +1779,8 @@ pub fn sanitize_switch_set(
 
 // ==================== 伪流式开关 / 重试预算 / keep-alive 间隔（issue #213 S7） ====================
 
-/// 池级伪流式开关视图（issue #213）：`wb_pseudo_stream`（Buddy CN 档）与
-/// `buddy_ai_pseudo_stream`（BuddyAI Intl 档独立灰度）。默认关（现状流式直连）；
-/// 服务未运行时返回错误（与 sanitize_switches_get 同口径）
+/// 池级伪流式开关视图（issue #213）：`wb_pseudo_stream`（Buddy 档）。
+/// 默认关（现状流式直连）；服务未运行时返回错误（与 sanitize_switches_get 同口径）
 #[tauri::command]
 pub fn pseudo_stream_switches_get(
     runtime: State<'_, Mutex<Option<ApiServerRuntime>>>,
@@ -2003,10 +1791,6 @@ pub fn pseudo_stream_switches_get(
             "wb": rt
                 .shared
                 .wb_pseudo_stream
-                .load(std::sync::atomic::Ordering::Relaxed),
-            "buddy_ai": rt
-                .shared
-                .buddy_ai_pseudo_stream
                 .load(std::sync::atomic::Ordering::Relaxed),
         })),
         None => Err("API 服务未运行，开关不可用".into()),
@@ -2027,7 +1811,6 @@ pub fn pseudo_stream_switch_set(
     };
     let (flag, label) = match pool.as_str() {
         "wb" => (&rt.shared.wb_pseudo_stream, "wb"),
-        "buddy_ai" => (&rt.shared.buddy_ai_pseudo_stream, "buddy-ai"),
         other => return Err(format!("未知伪流式开关池: {other}")),
     };
     flag.store(enabled, std::sync::atomic::Ordering::Relaxed);
@@ -2046,22 +1829,21 @@ pub fn retry_budgets_get(
     let guard = safe_lock(&runtime);
     match guard.as_ref() {
         Some(rt) => Ok(serde_json::json!({
-            "wb": rt.shared.retry_budget(false),
-            "buddy_ai": rt.shared.retry_budget(true),
+            "wb": rt.shared.retry_budget(),
         })),
         None => Err("API 服务未运行，配置不可用".into()),
     }
 }
 
 /// 池级换号重试预算热切换：仅改内存 AtomicU32，下一请求即生效，无持久化
-/// （与 hedge 阈值同档；pool ∈ {"wb", "buddy_ai"}）
+/// （与 hedge 阈值同档；pool ∈ {"wb"}）
 #[tauri::command]
 pub fn retry_budget_set(
     runtime: State<'_, Mutex<Option<ApiServerRuntime>>>,
     pool: String,
     value: u32,
 ) -> Result<(), String> {
-    // clamp 对齐前端 UI（BuddyApiService/BuddyAiApiService 0-16）：防御直调
+    // clamp 对齐前端 UI（BuddyApiService 0-16）：防御直调
     // invoke 设置超大值使换号轮数失去上限（budget_exhausted 恒 false）
     let value = value.min(16);
     let guard = safe_lock(&runtime);
@@ -2072,10 +1854,6 @@ pub fn retry_budget_set(
         "wb" => rt
             .shared
             .wb_retry_budget
-            .store(value, std::sync::atomic::Ordering::Relaxed),
-        "buddy_ai" => rt
-            .shared
-            .buddy_ai_retry_budget
             .store(value, std::sync::atomic::Ordering::Relaxed),
         other => return Err(format!("未知重试预算池: {other}")),
     }
@@ -2138,8 +1916,6 @@ pub async fn qoder_catalog_sync(state: State<'_, AppState>) -> Result<usize, Str
         jwt_refresh_lock: state.inner().jwt_refresh_lock.clone(),
         qoder_pool_lock: state.inner().qoder_pool_lock.clone(),
         wb_pool_lock: state.inner().wb_pool_lock.clone(),
-        buddy_ai_pool_lock: state.inner().buddy_ai_pool_lock.clone(),
-        doubao_pool_lock: state.inner().doubao_pool_lock.clone(),
         group_defs_lock: state.inner().group_defs_lock.clone(),
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -2333,7 +2109,6 @@ pub(crate) fn wb_catalog_sync_impl(
         &acct.token,
         &acct.domain,
         &acct.enterprise_id,
-        acct.global_region,
     )
 }
 
@@ -2343,16 +2118,6 @@ pub fn api_wb_catalog_list(
     state: State<'_, AppState>,
 ) -> Vec<crate::api_server::wb_catalog::WbModel> {
     crate::api_server::wb_catalog::load(&state.data_dir)
-}
-
-/// Buddy 国际版（buddy-ai）模型目录：kv 动态目录（/v3/config 同步落盘）优先，
-/// 缺失回落内置静态表（§4.4）。此前恒回静态表（倍率占位 1.0、能力字段全空），
-/// 「同步官网模型」落盘后表格仍不更新的根因。
-#[tauri::command]
-pub fn api_buddy_ai_catalog_list(
-    state: State<'_, AppState>,
-) -> Vec<crate::api_server::wb_catalog::WbModel> {
-    crate::api_server::wb_catalog::buddy_ai_load(&state.data_dir)
 }
 
 /// 查询最近 N 天的 API 用量统计（Trae 模型请求桶，按日聚合，直接读盘，服务未运行也可查）
@@ -2375,35 +2140,7 @@ pub fn api_wb_usage_stats(
     crate::api_server::usage::query_recent(&state.data_dir, days, true)
 }
 
-/// 查询最近 N 天的自定义模型用量统计（custom_days 桶，API 管理·用量统计「自定义」筛选专用）
-#[tauri::command]
-pub fn api_custom_usage_stats(
-    state: State<'_, AppState>,
-    days: Option<u32>,
-) -> Vec<crate::api_server::usage::UsageDayView> {
-    let days = days.unwrap_or(14).clamp(1, 90);
-    crate::api_server::usage::query_recent_in(
-        &state.data_dir,
-        days,
-        crate::api_server::usage::UsageBucket::Custom,
-    )
-}
-
-/// 查询最近 N 天的 buddy-ai 国际池用量统计（buddy_ai_days 桶，BuddyAI「积分看板·模型消耗排行」专用）
-#[tauri::command]
-pub fn api_buddy_ai_usage_stats(
-    state: State<'_, AppState>,
-    days: Option<u32>,
-) -> Vec<crate::api_server::usage::UsageDayView> {
-    let days = days.unwrap_or(30).clamp(1, 90);
-    crate::api_server::usage::query_recent_in(
-        &state.data_dir,
-        days,
-        crate::api_server::usage::UsageBucket::BuddyAi,
-    )
-}
-
-/// 查询最近 N 天的 Qoder 上游用量统计（qoder_days 桶，与 Trae/WB/Custom 侧分账；上游接入前恒空）
+/// 查询最近 N 天的 Qoder 上游用量统计（qoder_days 桶，与 Trae/WB 侧分账；上游接入前恒空）
 #[tauri::command]
 pub fn api_qoder_usage_stats(
     state: State<'_, AppState>,
@@ -2538,48 +2275,35 @@ pub fn api_unified_models(
     runtime: State<'_, Mutex<Option<ApiServerRuntime>>>,
     available_only: Option<bool>,
 ) -> Vec<crate::api_server::unified_catalog::UnifiedModel> {
-    let (
-        wb_enabled,
-        qoder_enabled,
-        trae_ok,
-        buddy_ok,
-        qoder_ok,
-        buddy_ai_enabled,
-        buddy_ai_ok,
-        qoder_flash_free,
-    ) = match safe_lock(&runtime).as_ref() {
-        Some(rt) => {
-            let s = &rt.shared;
-            (
-                s.wb_enabled.load(std::sync::atomic::Ordering::Relaxed),
-                s.qoder_enabled.load(std::sync::atomic::Ordering::Relaxed),
-                // Trae 开关（默认开）参与可用性：关闭时 Trae 源徽章置灰
-                s.trae_enabled.load(std::sync::atomic::Ordering::Relaxed)
-                    && s.pool.has_selectable(),
-                s.wb_pool.has_selectable(),
-                s.qoder_pool.has_selectable(),
-                s.buddy_ai_enabled
-                    .load(std::sync::atomic::Ordering::Relaxed),
-                s.buddy_ai_pool.has_selectable(),
-                // Qwen3.8-Flash 免费活动覆盖（issue #111），与取号/排序同口径
-                s.qoder_flash_free_rate
-                    .load(std::sync::atomic::Ordering::Relaxed),
-            )
-        }
-        None => {
-            let pf: ApiPoolFile = crate::store::db(&state.data_dir).kv_get("api_pool");
-            (
-                pf.wb_enabled,
-                pf.qoder_enabled,
-                pf.trae_enabled,
-                true,
-                true,
-                pf.buddy_ai_enabled,
-                true,
-                pf.qoder_flash_free_rate,
-            )
-        }
-    };
+    let (wb_enabled, qoder_enabled, trae_ok, buddy_ok, qoder_ok, qoder_flash_free) =
+        match safe_lock(&runtime).as_ref() {
+            Some(rt) => {
+                let s = &rt.shared;
+                (
+                    s.wb_enabled.load(std::sync::atomic::Ordering::Relaxed),
+                    s.qoder_enabled.load(std::sync::atomic::Ordering::Relaxed),
+                    // Trae 开关（默认开）参与可用性：关闭时 Trae 源徽章置灰
+                    s.trae_enabled.load(std::sync::atomic::Ordering::Relaxed)
+                        && s.pool.has_selectable(),
+                    s.wb_pool.has_selectable(),
+                    s.qoder_pool.has_selectable(),
+                    // Qwen3.8-Flash 免费活动覆盖（issue #111），与取号/排序同口径
+                    s.qoder_flash_free_rate
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                )
+            }
+            None => {
+                let pf: ApiPoolFile = crate::store::db(&state.data_dir).kv_get("api_pool");
+                (
+                    pf.wb_enabled,
+                    pf.qoder_enabled,
+                    pf.trae_enabled,
+                    true,
+                    true,
+                    pf.qoder_flash_free_rate,
+                )
+            }
+        };
     let data_dir = state.data_dir.clone();
     let mut list = crate::api_server::unified_catalog::unified_models_ex(
         &data_dir,
@@ -2587,7 +2311,6 @@ pub fn api_unified_models(
         trae_ok,
         buddy_ok,
         Some((qoder_enabled, qoder_ok)),
-        Some((buddy_ai_enabled, buddy_ai_ok)),
         qoder_flash_free,
     );
     if available_only.unwrap_or(false) {
@@ -2652,7 +2375,7 @@ pub fn dispatch_policy_set(
     policy: crate::api_server::dispatch::DispatchPolicy,
 ) -> Result<crate::api_server::dispatch::DispatchPolicy, String> {
     crate::api_server::dispatch::save_policy(&state.data_dir, &policy)?;
-    // 账号保留剩余积分（issue #91）热应用：保存后四池即时生效，按池取值
+    // 账号保留剩余积分（issue #91）热应用：保存后三池即时生效，按池取值
     //（配置锁外，与 pool_set 热应用同模式；负值由 set_reserve_credits 防御归零）
     if let Some(rt) = safe_lock(&runtime).as_ref() {
         rt.shared
@@ -2664,9 +2387,6 @@ pub fn dispatch_policy_set(
         rt.shared
             .qoder_pool
             .set_reserve_credits(policy.reserve_for("qoder"));
-        rt.shared
-            .buddy_ai_pool
-            .set_reserve_credits(policy.reserve_for("buddy-ai"));
     }
     Ok(crate::api_server::dispatch::load_policy(&state.data_dir))
 }
@@ -2798,85 +2518,6 @@ fn lan_iface_ips_impl() -> Vec<LanIfaceIp> {
         });
     }
     out
-}
-
-// ==================== 自定义模型资源池（custom_models.json） ====================
-
-/// 自定义模型列表（OpenAI 兼容上游直通；命中即直达，§custom_models）
-#[tauri::command]
-pub fn custom_models_list(
-    state: State<'_, AppState>,
-) -> Vec<crate::api_server::custom_models::CustomModel> {
-    crate::api_server::custom_models::load(&state.data_dir)
-}
-
-/// 保存自定义模型（upsert：id 为空新增并生成 cm- id，存在则整条覆盖；
-/// 校验 name/base_url 必填 + 名称 canonical 唯一；返回保存后的完整列表）
-#[tauri::command]
-pub fn custom_models_save(
-    state: State<'_, AppState>,
-    model: crate::api_server::custom_models::CustomModel,
-) -> Result<Vec<crate::api_server::custom_models::CustomModel>, String> {
-    crate::api_server::custom_models::upsert(&state.data_dir, model)
-}
-
-/// 删除自定义模型（按 id）；返回是否确有删除
-#[tauri::command]
-pub fn custom_models_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    crate::api_server::custom_models::remove(&state.data_dir, &id)
-}
-
-/// 自定义模型连通性测试：向上游发一条最小 chat 请求（max_tokens=16），
-/// 成功返回摘要、失败返回原因（保存/编辑前的前置校验入口）。
-/// 阻塞 IO 放 spawn_blocking，外加 30s 总超时（覆盖连接 5s + 首字读 10s + 出字余量；
-/// probe 走独立短超时 agent，不复用主路径 custom_agent 连接池——B3）。
-#[tauri::command]
-pub async fn custom_model_test(
-    model: crate::api_server::custom_models::CustomModel,
-) -> Result<String, String> {
-    // 与保存侧（custom_models::upsert）完全同口径的参数预检：给出明确错误而非
-    // 透传上游 4xx。base_url 必须先过 norm_base 归一（scheme 小写 + 剥默认端口
-    // 443/80 + 去尾斜杠），校验镜像 upsert——否则 HTTPS://x:443/ 能保存、此处
-    // 探活却被大小写敏感 starts_with 拒绝，两侧口径分裂
-    let mut cm = model;
-    cm.name = cm.name.trim().to_string();
-    cm.base_url = crate::api_server::custom_models::norm_base(&cm.base_url);
-    if cm.name.is_empty() {
-        return Err("请先填写模型名称".into());
-    }
-    if cm.base_url.is_empty()
-        || (!cm.base_url.starts_with("http://") && !cm.base_url.starts_with("https://"))
-    {
-        return Err("API 地址必须以 http:// 或 https:// 开头".into());
-    }
-    let handle = tokio::task::spawn_blocking(move || crate::api_server::custom_route::probe(&cm));
-    match tokio::time::timeout(std::time::Duration::from_secs(30), handle).await {
-        Ok(Ok(result)) => result,
-        Ok(Err(e)) => Err(format!("测试任务失败: {e}")),
-        Err(_) => Err("测试超时（30 秒）".into()),
-    }
-}
-
-/// 自定义上游熔断状态快照（P3 可观测）：每条仍在冷却中的上游
-/// (cm.id, 连续失败片段数, 剩余冷却秒)。UI 徽标消费，与 custom_models_list
-/// 按 id 关联展示「熔断中」态；重启清零（内存态）。
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct CustomUpstreamCircuitStatus {
-    pub id: String,
-    pub fails: u32,
-    pub cooling_secs: u64,
-}
-
-#[tauri::command]
-pub fn custom_lb_status() -> Vec<CustomUpstreamCircuitStatus> {
-    crate::api_server::custom_lb::circuit_snapshot()
-        .into_iter()
-        .map(|(id, fails, cooling_secs)| CustomUpstreamCircuitStatus {
-            id,
-            fails,
-            cooling_secs,
-        })
-        .collect()
 }
 
 /// Trae 模型元数据人工覆盖（L1 覆盖层，键 canonical_id；编辑后聚合视图即时生效）
@@ -3134,20 +2775,9 @@ mod pool_merge_tests {
             trae_tag_ids: Vec::new(),
             wb_tag_ids: Vec::new(),
             qoder_tag_ids: Vec::new(),
-            buddy_ai_enabled: false,
-            buddy_ai_sticky_enabled: true,
-            buddy_ai_pool_sticky_ttl_secs: 300,
-            buddy_ai_account_concurrency_limit: 1,
-            buddy_ai_sticky_ttl_secs: 1800,
-            buddy_ai_hedge_threshold_ms: 8000,
-            buddy_ai_group_ids: Vec::new(),
-            buddy_ai_tag_ids: Vec::new(),
-            buddy_ai_strategy: "credit_first".into(),
             wb_pseudo_stream: true,
-            buddy_ai_pseudo_stream: true,
             pseudo_keepalive_secs: 7,
             wb_retry_budget: 3,
-            buddy_ai_retry_budget: 4,
         }
     }
 
@@ -3183,16 +2813,12 @@ mod pool_merge_tests {
             None,
             None,
             None,
-            None,
-            None,
-            // buddy-ai 粘性开关 + 池粘性 TTL 未传 → 保留原值
-            None,
-            None,
             // Qwen3.8-Flash 免费活动覆盖未传 → 保留原值
+            None,
+            None,
             None,
         );
         assert_eq!(m.enabled_uids, vec!["u2".to_string()]);
-        assert!(m.buddy_ai_sticky_enabled, "未传应保留原值");
         assert_eq!(m.strategy, "weighted");
         assert_eq!(m.wb_strategy, "p2c");
         assert_eq!(m.group_ids, vec!["g1".to_string()]);
@@ -3222,14 +2848,10 @@ mod pool_merge_tests {
         assert_eq!(m.qoder_hedge_threshold_ms, 4000);
         assert!(m.qoder_sticky_enabled);
         assert!(m.trae_enabled);
-        // buddy-ai 池内策略未传 → 保留原值（pool_set 在 merge 后追加应用，本函数恒保留）
-        assert_eq!(m.buddy_ai_strategy, "credit_first");
         // issue #213：伪流式/重试预算/keep-alive 未传 → 原样保留（merge 不消费）
         assert!(m.wb_pseudo_stream);
-        assert!(m.buddy_ai_pseudo_stream);
         assert_eq!(m.pseudo_keepalive_secs, 7);
         assert_eq!(m.wb_retry_budget, 3);
-        assert_eq!(m.buddy_ai_retry_budget, 4);
     }
 
     #[test]
@@ -3247,8 +2869,6 @@ mod pool_merge_tests {
                 "1002".into(),
                 "wb-def".into(),
             ],
-            None,
-            None,
             None,
             None,
             None,
@@ -3384,12 +3004,9 @@ mod pool_merge_tests {
             None,
             None,
             None,
-            None,
-            None,
-            // buddy-ai 粘性开关 + 池粘性 TTL 未传 → 保留原值
-            None,
-            None,
             // Qwen3.8-Flash 免费活动覆盖未传 → 保留原值
+            None,
+            None,
             None,
         );
         assert_eq!(m.wb_enabled_uids, vec!["wb-new".to_string()]);
@@ -3406,7 +3023,6 @@ mod pool_merge_tests {
             token: "t".into(),
             domain: String::new(),
             enterprise_id: String::new(),
-            global_region: false,
             credits: None,
             credits_expire_at: None,
             credits_fetched_at: None,
@@ -3477,12 +3093,9 @@ mod pool_merge_tests {
             None,
             None,
             None,
-            None,
-            None,
-            // buddy-ai 粘性开关 + 池粘性 TTL 未传 → 保留原值
-            None,
-            None,
             // Qwen3.8-Flash 免费活动覆盖未传 → 保留原值
+            None,
+            None,
             None,
         );
         assert_eq!(m.strategy, "p2c");
@@ -3544,8 +3157,6 @@ mod pool_merge_tests {
             None,
             None,
             None,
-            None,
-            None,
         );
         assert_eq!(m.enabled_uids.len(), 2);
         assert_eq!(m.group_ids, vec!["g2".to_string()]);
@@ -3561,8 +3172,6 @@ mod pool_merge_tests {
         let m = merge_pool_set(
             &ApiPoolFile::default(),
             vec!["u1".into()],
-            None,
-            None,
             None,
             None,
             None,

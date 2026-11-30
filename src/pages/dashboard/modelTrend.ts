@@ -5,7 +5,7 @@
  */
 
 /** 「其他」聚合系列的内部数据键 */
-export const REST_SERIES_KEY = 'rest';
+export const REST_SERIES_KEY = "rest";
 
 export interface TrendSeries {
   /** 行内数据键（内部键 m0/m1/rest，规避 recharts dataKey 的 lodash path 解析对含 `.` 模型名断链） */
@@ -42,12 +42,12 @@ export function buildModelTrend(
   // 行内用内部键 m0/m1/rest：recharts dataKey 走 lodash path 解析，含 `.` 的模型名（如 gpt-4.1）会断链
   const series: TrendSeries[] = [
     ...top8.map((name, i) => ({ key: `m${i}`, name })),
-    ...(rest.length > 0 ? [{ key: REST_SERIES_KEY, name: '其他' }] : []),
+    ...(rest.length > 0 ? [{ key: REST_SERIES_KEY, name: "其他" }] : []),
   ];
   const rows = dateList.map((date) => {
     const row: Record<string, number | string> = {
       label:
-        range === 'year'
+        range === "year"
           ? `${+date.slice(0, 4)}/${+date.slice(5, 7)}/${+date.slice(8, 10)}`
           : `${+date.slice(5, 7)}/${+date.slice(8, 10)}`,
     };

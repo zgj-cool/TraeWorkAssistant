@@ -1,22 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState } from "react";
 
 /**
  * 公共日期范围 hook（credits-dashboard-plan.md §4.2，自 TokenStatsPanel/Credits 内联实现上提）。
  * 边界均为本地自然日 ISO 字符串（YYYY-MM-DD，可直接字符串比较）；dateList 为升序自然日序列。
  */
 
-export type RangeKey = 'today' | '7d' | '30d' | 'month' | 'year';
+export type RangeKey = "today" | "7d" | "30d" | "month" | "year";
 
 export const RANGES: { key: RangeKey; label: string }[] = [
-  { key: 'today', label: '今日' },
-  { key: '7d', label: '近7天' },
-  { key: '30d', label: '近30天' },
-  { key: 'month', label: '本月' },
-  { key: 'year', label: '近一年' },
+  { key: "today", label: "今日" },
+  { key: "7d", label: "近7天" },
+  { key: "30d", label: "近30天" },
+  { key: "month", label: "本月" },
+  { key: "year", label: "近一年" },
 ];
 
 export function fmtDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export function addDays(d: Date, n: number): Date {
@@ -36,26 +36,26 @@ export interface DateRange {
 }
 
 /** 统计周期默认「今日」（积分看板 Token/积分统计 Tab 口径；调用方可显式覆盖） */
-export function useDateRange(initial: RangeKey = 'today'): DateRange {
+export function useDateRange(initial: RangeKey = "today"): DateRange {
   const [range, setRange] = useState<RangeKey>(initial);
   return useMemo(() => {
     const today = new Date();
     const t = fmtDate(today);
     let s = t;
     switch (range) {
-      case 'today':
+      case "today":
         s = t;
         break;
-      case '7d':
+      case "7d":
         s = fmtDate(addDays(today, -6));
         break;
-      case '30d':
+      case "30d":
         s = fmtDate(addDays(today, -29));
         break;
-      case 'month':
-        s = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
+      case "month":
+        s = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
         break;
-      case 'year':
+      case "year":
         s = fmtDate(addDays(today, -364));
         break;
     }

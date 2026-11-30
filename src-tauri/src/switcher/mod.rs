@@ -14,7 +14,6 @@
 //!   `[yyyy-MM-dd HH:mm:ss] [stage] message`。
 
 pub mod authfile;
-pub mod chromium;
 pub mod copy;
 pub mod electron_root;
 pub mod icube;
@@ -45,7 +44,6 @@ pub enum Action {
     #[allow(dead_code)]
     ResetMachineId,
     ResetDeviceIds,
-    KeepAlive,
 }
 
 impl Action {
@@ -57,7 +55,6 @@ impl Action {
             Action::RestoreOnly => "RestoreOnly",
             Action::ResetMachineId => "ResetMachineId",
             Action::ResetDeviceIds => "ResetDeviceIds",
-            Action::KeepAlive => "KeepAlive",
         }
     }
 }
@@ -65,24 +62,13 @@ impl Action {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TargetApp {
     Trae,
-    Doubao,
     WorkBuddy,
     CodeBuddy,
     /// F-80 M3：Qoder CN IDE（VS Code fork，icube 布局，数据目录 %APPDATA%\QoderCN）
     Qoder,
     /// 2026-10-02：Qoder Work 独立客户端（Electron，0.4.3+；数据目录
-    /// %APPDATA%\com.qodercn.app.stable，根级 Chromium 会话，与豆包多 Profile
-    /// 布局不同构 → electron_root 管线）。与 Qoder IDE 为两套独立登录态。
+    /// %APPDATA%\com.qodercn.app.stable，根级 Chromium 会话）。与 Qoder IDE 为两套独立登录态。
     QoderWork,
-    /// 2026-10-16：BuddyAI 国际版 WorkBuddy AI 客户端（authfile 布局变体：
-    /// 数据目录 ~/.workbuddy-ai，auth 文件同目录异名 workbuddy-desktop-ai.info；
-    /// 池为 buddy_ai_accounts，凭证合成走 buddy-ai token store）
-    WorkBuddyAI,
-    /// 2026-10-16：BuddyAI 国际版 CodeBuddy AI 客户端（与国内 CodeBuddy CN 为
-    /// 两个独立安装：国际 = Programs\CodeBuddy + %APPDATA%\CodeBuddy；国内 =
-    /// Programs\CodeBuddy CN + %APPDATA%\CodeBuddy CN）。登录真源同为客户端
-    /// vscdb（国际 roaming 目录），槽目录独立 profiles_codebuddy_ai
-    CodeBuddyAI,
 }
 
 impl TargetApp {
@@ -93,20 +79,14 @@ impl TargetApp {
     pub fn parse(s: &str) -> Result<TargetApp, String> {
         match s {
             "Trae" => Ok(TargetApp::Trae),
-            "Doubao" => Ok(TargetApp::Doubao),
             "WorkBuddy" => Ok(TargetApp::WorkBuddy),
             "CodeBuddy" => Ok(TargetApp::CodeBuddy),
             "Qoder" => Ok(TargetApp::Qoder),
             "QoderWork" => Ok(TargetApp::QoderWork),
-            // buddy-ai 国际版：WorkBuddyAI / CodeBuddyAI 均为独立档案
-            //（CodeBuddyAI 修复：此前归一国内 CodeBuddy 档案导致切换走了国内
-            // CN 客户端；两客户端 exe/进程/roaming 数据目录均不同，见 profile.rs）
-            "WorkBuddyAI" => Ok(TargetApp::WorkBuddyAI),
-            "CodeBuddyAI" => Ok(TargetApp::CodeBuddyAI),
             // Err 文案带合法值清单 + 旧值指引（审查 P3）：调用方（CLI/持久化
             // 读取）只报「未知应用类型」时无从排障，TraeWork 旧值需指路
             other => Err(format!(
-                "未知应用类型: {other}（合法值: Trae | Doubao | WorkBuddy | CodeBuddy | WorkBuddyAI | CodeBuddyAI | Qoder | QoderWork；TraeWork 已于 v3.7.12 并入 Trae，存量数据由启动迁移自动改写，外部配置请改存为 Trae）"
+                "未知应用类型: {other}（合法值: Trae | WorkBuddy | CodeBuddy | Qoder | QoderWork；TraeWork 已于 v3.7.12 并入 Trae，存量数据由启动迁移自动改写，外部配置请改存为 Trae）"
             )),
         }
     }
@@ -116,12 +96,10 @@ impl TargetApp {
 pub struct RunArgs {
     pub action: Action,
     pub target_app: TargetApp,
-    /// -UserId（Reset*/KeepAlive 可空）
+    /// -UserId（Reset* 可空）
     pub user_id: Option<String>,
     /// -ProxyPort（>0 注入 --proxy-server，C1 一键以账号打开）
     pub proxy_port: Option<u16>,
-    /// -IncludeIndexedDB（豆包 C4）
-    pub include_indexeddb: bool,
     /// -ExpectedCurrentUid（防误覆盖守卫：桌面端关闭前检测到的当前登录 uid）
     pub expected_current_uid: String,
     /// F-80 §5.10.2 Qoder 专用：账号绑定 machine_id（切换/恢复成功后对本地存储
@@ -144,7 +122,6 @@ pub struct Session {
     pub last_restored_count: i64,
     /// PS $Script:LaunchProxyPort（>0 启动注入 --proxy-server）
     pub launch_proxy_port: Option<u16>,
-    pub include_indexeddb: bool,
     /// F-80 §5.10.2：账号绑定 machine_id（Qoder 切换/恢复后本地指纹覆写取值）
     pub machine_id_override: Option<String>,
     /// authfile 布局：共享 auth 文件目录与文件（$Script:WbAuthDir/WbAuthFile；
@@ -179,18 +156,10 @@ impl Session {
             exe_cache: None,
             last_restored_count: -1,
             launch_proxy_port: args.proxy_port,
-            include_indexeddb: args.include_indexeddb,
             machine_id_override: args.machine_id_override.clone(),
             auth_dir: authfile::wb_auth_dir(),
-            // 国际版 WorkBuddy AI：同目录异名 auth 文件（workbuddy-desktop-ai.info），
-            // 与国内 WorkBuddy 的 workbuddy-desktop.info 共存互不干扰
-            auth_file: match args.target_app {
-                TargetApp::WorkBuddyAI => authfile::wb_ai_auth_file(),
-                // 审查修复（M7）：国际版 CodeBuddy AI 用独立 auth 文件，避免把
-                // 国内 WorkBuddy auth 备份进国际槽位造成语义污染
-                TargetApp::CodeBuddyAI => authfile::cb_ai_auth_file(),
-                _ => authfile::wb_auth_file(),
-            },
+            // WorkBuddy/CodeBuddy 共用同一物理 auth 文件（登录真源在各自客户端内）
+            auth_file: authfile::wb_auth_file(),
             detected_live_uid: None,
             expected_current_uid: args.expected_current_uid.clone(),
             bootstrap_done: false,
@@ -279,7 +248,7 @@ pub struct TauriSink {
 
 impl TauriSink {
     /// event: "switch-progress" / "save-login-progress" / "profile-progress" /
-    /// "device-reset-progress" / "keepalive-progress"
+    /// "device-reset-progress"
     pub fn new(app: &AppHandle, event: &'static str, data_dir: &Path) -> TauriSink {
         TauriSink {
             app: app.clone(),
@@ -589,7 +558,6 @@ fn backup_current(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> Result
     let slot_dir = sess.prof.profiles_dir.join(slot);
     let r = match sess.prof.layout {
         Layout::Authfile => authfile::backup_authfile(sess, slot, sink),
-        Layout::Chromium => chromium::backup_chromium(sess, slot, sink),
         Layout::ElectronRoot => electron_root::backup_electron_root(sess, slot, sink),
         Layout::Icube => icube::backup_icube(sess, slot, sink),
     };
@@ -620,7 +588,6 @@ fn restore_profile(sess: &mut Session, slot: &str, sink: &dyn ProgressSink) -> R
     };
     let r = match sess.prof.layout {
         Layout::Authfile => authfile::restore_authfile(sess, slot, sink),
-        Layout::Chromium => chromium::restore_chromium(sess, slot, sink),
         Layout::ElectronRoot => electron_root::restore_electron_root(sess, slot, sink),
         Layout::Icube => icube::restore_icube(sess, slot, sink),
     };
@@ -677,10 +644,7 @@ pub fn run_action(args: RunArgs, sink: &dyn ProgressSink) -> Result<String, Stri
     };
 
     // ── 入参校验（PS 1402-1411：UserId 必填/格式白名单，双保险与命令层独立）──
-    let needs_uid = !matches!(
-        args.action,
-        Action::ResetMachineId | Action::ResetDeviceIds | Action::KeepAlive
-    );
+    let needs_uid = !matches!(args.action, Action::ResetMachineId | Action::ResetDeviceIds);
     let uid = args.user_id.clone().unwrap_or_default();
     if needs_uid && uid.trim().is_empty() {
         sink.step("init", StepStatus::Error, "缺少 -UserId 参数");
@@ -822,7 +786,6 @@ pub fn run_action(args: RunArgs, sink: &dyn ProgressSink) -> Result<String, Stri
             machine::reset_device_ids_only(&sess, sink)?;
             done(sink, "6 层设备标识重置完成")
         }
-        Action::KeepAlive => keepalive_flow(&mut sess, sink),
     };
     // PS 顶层 catch 对译约定：PS throw 等价路径（restore 无快照/完整性校验失败/
     // 备份失败/设备重置未接入等）已在错误点经 thrown() 补发 fatal「失败: {msg}」；
@@ -913,9 +876,9 @@ fn bootstrap_snapshot_from_token_store(
     uid: &str,
     sink: &dyn ProgressSink,
 ) -> Option<String> {
-    // 仅 authfile 布局的 WorkBuddy 系可合成（CodeBuddy 登录真源在客户端加密
-    // vscdb，工具侧无法离线合成；国际 WorkBuddy AI 走 buddy-ai token store）
-    if !matches!(sess.prof.app_name, "WorkBuddy" | "WorkBuddy AI") {
+    // 仅 authfile 布局的 WorkBuddy 可合成（CodeBuddy 登录真源在客户端加密
+    // vscdb，工具侧无法离线合成）
+    if sess.prof.app_name != "WorkBuddy" {
         return None;
     }
     sink.step(
@@ -923,12 +886,7 @@ fn bootstrap_snapshot_from_token_store(
         StepStatus::Info,
         &format!("目标账号 {uid} 无快照，尝试用工具侧凭证副本合成最小登录态…"),
     );
-    // 国际版凭证在 buddy-ai token store（独立表 + buddy-ai vault 命名空间）
-    let store = if sess.target == TargetApp::WorkBuddyAI {
-        crate::tasks::wb_common::buddy_ai_token_store_load(&sess.data_dir)
-    } else {
-        crate::tasks::wb_common::token_store_load_secure(&sess.data_dir)
-    };
+    let store = crate::tasks::wb_common::token_store_load_secure(&sess.data_dir);
     let Some(rec) = store.get("tokens").and_then(|t| t.get(uid)) else {
         sink.step(
             "bootstrap",
@@ -953,12 +911,8 @@ fn bootstrap_snapshot_from_token_store(
         return None;
     }
     // 真实 uid 以账号池条目为准（uid 是 uuid 体系，槽名 wb-<hash> 只是池 id）；
-    // 池缺失时回退凭证记录里的 uid。国际版查 buddy-ai 独立池
-    let pool = if sess.target == TargetApp::WorkBuddyAI {
-        crate::store::docs::buddy_ai_pool_load(&crate::store::db(&sess.data_dir))
-    } else {
-        crate::store::docs::wb_pool_load(&crate::store::db(&sess.data_dir))
-    };
+    // 池缺失时回退凭证记录里的 uid
+    let pool = crate::store::docs::wb_pool_load(&crate::store::db(&sess.data_dir));
     let pool_uid = pool
         .get("accounts")
         .and_then(|a| a.as_array())
@@ -1011,7 +965,7 @@ fn switch_flow(
         };
         let Some(bootstrap_uid) = bootstrap_uid else {
             let msg = match (sess.prof.layout, sess.prof.app_name) {
-                (Layout::Authfile, "CodeBuddy" | "CodeBuddy AI") => format!(
+                (Layout::Authfile, "CodeBuddy") => format!(
                     "目标账号 {uid} 无快照，且 CodeBuddy 登录真源在客户端加密数据库（vscdb），\
                      工具无法自动合成。这是「切换要快照、快照要保存、保存又被当前登录不一致拒绝」\
                      的冷启动闭环：请先在客户端手动登录账号 {uid}（旧账号暂不退出也可直接切换登录），\
@@ -1377,34 +1331,6 @@ fn switch_flow(
     done(sink, &format!("已切换至账号 {uid}"))
 }
 
-/// KeepAlive（PS 1514-1528）：运行中跳过；否则启动 → 8s 联网刷新 → 优雅关闭。
-/// sid_guard 30 天滑动续期由豆包客户端自己完成（cookie 值为客户端级加密，外部无法
-/// 离线续写），本动作仅负责"启动→等待联网刷新→关闭"。
-/// 关闭阶段按 spawn 返回的主进程 PID 精确命中本次实例（proc::stop_spawned）：
-/// 8 秒等待窗口内用户手动开启的应用实例不受影响，消除 TOCTOU 误关风险。
-fn keepalive_flow(sess: &mut Session, sink: &dyn ProgressSink) -> Result<String, String> {
-    if proc::is_running(sess) {
-        sink.step(
-            "keepalive",
-            StepStatus::Ok,
-            &format!("{} 正在运行，客户端会话活跃，本次跳过", sess.prof.app_name),
-        );
-        return done(sink, "保活检查完成（应用运行中）");
-    }
-    let spawned_pid = proc::start_app_pid(sess, sink)?;
-    sink.step(
-        "keepalive",
-        StepStatus::Running,
-        "已启动，等待会话联网刷新（8 秒）",
-    );
-    std::thread::sleep(std::time::Duration::from_secs(8));
-    proc::stop_spawned(sess, sink, &[spawned_pid])?;
-    done(
-        sink,
-        "保活完成（启动 8 秒 → 按 PID 精确关闭，sid_guard 已滑动续期）",
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1444,7 +1370,6 @@ mod tests {
             target_app: TargetApp::QoderWork,
             user_id: Some("qd-x".into()),
             proxy_port: None,
-            include_indexeddb: false,
             expected_current_uid: "qd-x".into(),
             machine_id_override: None,
             data_dir: base.clone(),
@@ -1560,11 +1485,10 @@ mod tests {
         )
         .unwrap();
         let mut args = RunArgs {
-            action: Action::KeepAlive,
+            action: Action::Switch,
             target_app: TargetApp::Trae,
             user_id: None,
             proxy_port: None,
-            include_indexeddb: false,
             expected_current_uid: String::new(),
             machine_id_override: None,
             data_dir: dir.clone(),
@@ -1599,7 +1523,6 @@ mod tests {
                 target_app: TargetApp::Trae,
                 user_id: None,
                 proxy_port: None,
-                include_indexeddb: false,
                 expected_current_uid: String::new(),
                 machine_id_override: None,
                 data_dir: std::env::temp_dir(),
@@ -1626,7 +1549,6 @@ mod tests {
                 target_app: TargetApp::Trae,
                 user_id: Some("../evil".into()),
                 proxy_port: None,
-                include_indexeddb: false,
                 expected_current_uid: String::new(),
                 machine_id_override: None,
                 data_dir: std::env::temp_dir(),
@@ -1714,7 +1636,6 @@ mod tests {
             target_app: app,
             user_id: Some(BOOT_SLOT.into()),
             proxy_port: None,
-            include_indexeddb: false,
             expected_current_uid: String::new(),
             machine_id_override: None,
             data_dir: base.clone(),

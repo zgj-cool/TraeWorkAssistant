@@ -21,32 +21,43 @@
 export function parseSampleSystem(sample: string): string | null {
   const m = sample.match(/^system="([\s\S]*?)"/);
   if (!m) return null;
-  return m[1].replace(/…$/, '');
+  return m[1].replace(/…$/, "");
 }
 
 /** 样本 system 文本是否被后端截断（尾部省略号标记）：截断样本的首句可能不完整，
  * 生成规则前需提示用户校对 */
 export function isSampleTruncated(sample: string): boolean {
   const m = sample.match(/^system="([\s\S]*?)"/);
-  return !!m && m[1].endsWith('…');
+  return !!m && m[1].endsWith("…");
 }
 
 /** 中性改写策略表（一键生成 to 值）：由 neutralRewrite 按序全量应用（命中即改写，组合句式逐条清洗） */
 export const NEUTRAL_REWRITE: Array<{ re: RegExp; to: string }> = [
   // issue #129：TraeCode harness 身份句——去掉 "in TraeCode" 品牌短语（与后端
   // default_template_map 同口径：to 零品牌词，避免改写句二次指纹化）
-  { re: /\s+in TraeCode\b/g, to: '' },
+  { re: /\s+in TraeCode\b/g, to: "" },
   // issue #155：ZCode harness 身份句——去掉品牌词 ZCode（与后端默认表同口径：
   // "You are ZCode, ..." → "You are ..."、"interactive ZCode agent" → "interactive agent"）
-  { re: /\bYou are ZCode, /g, to: 'You are ' },
-  { re: /\binteractive ZCode agent\b/g, to: 'interactive agent' },
+  { re: /\bYou are ZCode, /g, to: "You are " },
+  { re: /\binteractive ZCode agent\b/g, to: "interactive agent" },
   // issue #125（DSH）："You are an AI agent powered by DeepSeek Harness." → "You are an AI agent."
   // 通用化：任意 "powered by <词组> Harness." 句式，句号保留在前半句
-  { re: /\s+powered by [\w -]+ Harness\./g, to: '.' },
+  { re: /\s+powered by [\w -]+ Harness\./g, to: "." },
 ];
 
 /** 常见缩写词（句点非句界）：首句截取跳过这些点，避免 harness 句被截成残句 */
-const ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc', 'vs', 'cf', 'al', 'approx', 'jr', 'sr', 'st']);
+const ABBREVIATIONS = new Set([
+  "e.g",
+  "i.e",
+  "etc",
+  "vs",
+  "cf",
+  "al",
+  "approx",
+  "jr",
+  "sr",
+  "st",
+]);
 
 /** `. ` 处句点是否缩写点：词表命中，或连点/单字母缩写（U.S.、D.） */
 function isAbbrevDot(text: string, dotIdx: number): boolean {
@@ -54,7 +65,7 @@ function isAbbrevDot(text: string, dotIdx: number): boolean {
   if (!m) return false;
   const w = m[0].toLowerCase();
   if (ABBREVIATIONS.has(w)) return true;
-  const segs = w.replace(/\.$/, '').split('.');
+  const segs = w.replace(/\.$/, "").split(".");
   return segs.every((s) => s.length === 1);
 }
 
@@ -69,7 +80,7 @@ export function extractFingerprintFrom(sample: string): string | null {
   if (text == null) return null;
   let from = 0;
   for (;;) {
-    const idx = text.indexOf('. ', from);
+    const idx = text.indexOf(". ", from);
     if (idx < 0) {
       // 无完整句界：截断样本即为残句，不给规则；未截断则全文本身就是完整单句
       return isSampleTruncated(sample) ? null : text;
@@ -85,5 +96,5 @@ export function neutralRewrite(from: string): string {
   for (const { re, to } of NEUTRAL_REWRITE) {
     out = out.replace(re, to);
   }
-  return out === from ? '' : out;
+  return out === from ? "" : out;
 }

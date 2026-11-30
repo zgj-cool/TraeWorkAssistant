@@ -7,7 +7,7 @@ import type {
   WbCheckinRecord,
   WbCreditsSnapshot,
   WbUsageOfficialAll,
-} from '../../types';
+} from "../../types";
 
 /**
  * 三源视图统一适配层（credits-dashboard-plan.md §4.4）：
@@ -25,7 +25,9 @@ export interface BoardPoint {
 }
 
 /** Trae 官网消耗明细（usage_history_fetch，日 × 模型，365 天） */
-export function traeUsageToPoints(usage: UsageHistoryResult | null): BoardPoint[] {
+export function traeUsageToPoints(
+  usage: UsageHistoryResult | null,
+): BoardPoint[] {
   if (!usage) return [];
   const byDate = new Map<string, BoardPoint>();
   for (const a of usage.accounts) {
@@ -48,9 +50,15 @@ export function traeUsageToPoints(usage: UsageHistoryResult | null): BoardPoint[
 }
 
 /** Buddy 官网用量聚合（workbuddy_usage_official_all，日合计，31 天零填充） */
-export function wbOfficialAllToPoints(r: WbUsageOfficialAll | null): BoardPoint[] {
+export function wbOfficialAllToPoints(
+  r: WbUsageOfficialAll | null,
+): BoardPoint[] {
   if (!r) return [];
-  return r.daily.map((d) => ({ date: d.date.slice(0, 10), credits: d.usage, models: {} }));
+  return r.daily.map((d) => ({
+    date: d.date.slice(0, 10),
+    credits: d.usage,
+    models: {},
+  }));
 }
 
 /**
@@ -69,7 +77,10 @@ export function aggregateQoderWebAccounts(
   // 以顶层 daily 的日期轴为准（31 天零填充），逐账号相加
   const slots = new Map<
     string,
-    { usage: number; models: Map<string, { request_count: number; credit: number }> }
+    {
+      usage: number;
+      models: Map<string, { request_count: number; credit: number }>;
+    }
   >();
   for (const d of r.daily) slots.set(d.date, { usage: 0, models: new Map() });
   let records = 0;
@@ -95,12 +106,19 @@ export function aggregateQoderWebAccounts(
       date: d.date,
       usage: slot.usage,
       models: [...slot.models.entries()]
-        .map(([model, v]) => ({ model, request_count: v.request_count, credit: v.credit }))
+        .map(([model, v]) => ({
+          model,
+          request_count: v.request_count,
+          credit: v.credit,
+        }))
         .sort((x, y) => y.credit - x.credit),
     };
   });
-  const monthPrefix = (daily[daily.length - 1]?.date ?? '').slice(0, 7);
-  const modelTotals = new Map<string, { request_count: number; credit: number }>();
+  const monthPrefix = (daily[daily.length - 1]?.date ?? "").slice(0, 7);
+  const modelTotals = new Map<
+    string,
+    { request_count: number; credit: number }
+  >();
   for (const d of daily) {
     for (const m of d.models) {
       const e = modelTotals.get(m.model) ?? { request_count: 0, credit: 0 };
@@ -122,7 +140,11 @@ export function aggregateQoderWebAccounts(
     },
     daily,
     models: [...modelTotals.entries()]
-      .map(([model, v]) => ({ model, request_count: v.request_count, credit: v.credit }))
+      .map(([model, v]) => ({
+        model,
+        request_count: v.request_count,
+        credit: v.credit,
+      }))
       .sort((x, y) => y.credit - x.credit),
     accounts_total: picked.length,
     accounts: picked,
@@ -136,23 +158,29 @@ export function aggregateQoderWebAccounts(
 export function qoderWebToPoints(r: QoderWebUsage | null): BoardPoint[] {
   if (!r) return [];
   return r.daily.map((d) => {
-    const models: BoardPoint['models'] = {};
-    for (const m of d.models) models[m.model] = { credits: m.credit, calls: m.request_count };
+    const models: BoardPoint["models"] = {};
+    for (const m of d.models)
+      models[m.model] = { credits: m.credit, calls: m.request_count };
     return { date: d.date.slice(0, 10), credits: d.usage, models };
   });
 }
 
 /** Qoder 区间「获得积分」：快照 earned（签到合计口径，与积分统计 Tab 同源） */
-export function qoderEarnedByDate(snaps: QoderCreditsSnapshot[]): Map<string, number> {
+export function qoderEarnedByDate(
+  snaps: QoderCreditsSnapshot[],
+): Map<string, number> {
   const m = new Map<string, number>();
   for (const s of snaps) {
-    if (s.earned != null && s.earned > 0) m.set(s.date, (m.get(s.date) ?? 0) + s.earned);
+    if (s.earned != null && s.earned > 0)
+      m.set(s.date, (m.get(s.date) ?? 0) + s.earned);
   }
   return m;
 }
 
 /** Trae 区间「获得积分」：每日快照 earned（积分包 CycleStartTime 归日口径） */
-export function traeEarnedByDate(snaps: CreditsDailySnapshot[]): Map<string, number> {
+export function traeEarnedByDate(
+  snaps: CreditsDailySnapshot[],
+): Map<string, number> {
   const m = new Map<string, number>();
   for (const s of snaps) {
     if (s.earned > 0) m.set(s.date, (m.get(s.date) ?? 0) + s.earned);
@@ -185,7 +213,9 @@ export function traeEarnedByDateFiltered(
 }
 
 /** Buddy 区间「获得积分」：签到日志 reward 聚合（§2.2 方案 A 口径，仅含签到新增） */
-export function wbCheckinEarnedByDate(recs: WbCheckinRecord[]): Map<string, number> {
+export function wbCheckinEarnedByDate(
+  recs: WbCheckinRecord[],
+): Map<string, number> {
   const m = new Map<string, number>();
   for (const r of recs) {
     const reward = r.reward ?? 0;
@@ -198,10 +228,13 @@ export function wbCheckinEarnedByDate(recs: WbCheckinRecord[]): Map<string, numb
  * Buddy 区间「获得积分」（§2.2 方案 B 优先口径）：快照 earned（余额差分 + 签到归并）。
  * earned 为 null/缺省（老快照行/未统计）的日期不出现在结果中，由调用方回退方案 A。
  */
-export function wbSnapshotEarnedByDate(snaps: WbCreditsSnapshot[]): Map<string, number> {
+export function wbSnapshotEarnedByDate(
+  snaps: WbCreditsSnapshot[],
+): Map<string, number> {
   const m = new Map<string, number>();
   for (const s of snaps) {
-    if (s.earned != null && s.earned > 0) m.set(s.date, (m.get(s.date) ?? 0) + s.earned);
+    if (s.earned != null && s.earned > 0)
+      m.set(s.date, (m.get(s.date) ?? 0) + s.earned);
   }
   return m;
 }
@@ -229,9 +262,14 @@ export function wbEarnedByDateFiltered(
   recs: WbCheckinRecord[],
   uids: Set<string>,
 ): Map<string, number> {
-  const checkinByDate = wbCheckinEarnedByDate(recs.filter((r) => uids.has(r.user_id)));
+  const checkinByDate = wbCheckinEarnedByDate(
+    recs.filter((r) => uids.has(r.user_id)),
+  );
   const sorted = [...snaps].sort((a, b) => a.date.localeCompare(b.date));
-  const balanceOf = (s: WbCreditsSnapshot, uid: string): number | null | undefined => {
+  const balanceOf = (
+    s: WbCreditsSnapshot,
+    uid: string,
+  ): number | null | undefined => {
     const hit = s.accounts.find((a) => a.user_id === uid);
     return hit ? hit.balance : undefined;
   };

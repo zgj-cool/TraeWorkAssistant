@@ -298,8 +298,6 @@ process.exit(0);"#
 
 /// 候选客户端 exe（存在即按序尝试；首个成功匹配 keyId 者生效）。
 /// WorkBuddy 桌面（本机实测 binding 可达）在前，CodeBuddy CN（auth 文件实际写入方）次之。
-/// WorkBuddyAI\ 独立目录两形态与 commands/env.rs workbuddy_ai 档案 exe_candidates
-/// 口径对齐（并存实测未观测到，标准布局防御性兜底，防「客户端在盘却报未找到」）。
 /// 末尾追加注册表回退（issue #203 截图实证：用户装了 WorkBuddy 5.9.3，但探针日志
 /// 只出现两条 CodeBuddy 路径——其安装位置/exe 名不在静态表内，静态候选全部落空时
 /// 经卸载键 DisplayIcon/InstallLocation 兜住非标准装机形态）。
@@ -307,10 +305,7 @@ fn probe_exe_candidates() -> Vec<PathBuf> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let programs = std::path::PathBuf::from(local).join("Programs");
     let mut cands = vec![
-        programs.join("WorkBuddy").join("WorkBuddyAI.exe"),
         programs.join("WorkBuddy").join("WorkBuddy.exe"),
-        programs.join("WorkBuddyAI").join("WorkBuddyAI.exe"),
-        programs.join("WorkBuddyAI").join("WorkBuddy AI.exe"),
         programs.join("CodeBuddy CN").join("CodeBuddy CN.exe"),
         programs.join("CodeBuddy").join("CodeBuddy.exe"),
     ];
@@ -323,14 +318,8 @@ fn probe_exe_candidates() -> Vec<PathBuf> {
 }
 
 /// 家族 exe 白名单（小写；注册表回退仅收集这些名，防 RepairApp/unins000 等卸载器
-/// 与国际版/主程序无关卸载项误入）
-const FAMILY_EXES: &[&str] = &[
-    "workbuddy.exe",
-    "workbuddyai.exe",
-    "workbuddy ai.exe",
-    "codebuddy.exe",
-    "codebuddy cn.exe",
-];
+/// 与主程序无关卸载项误入）
+const FAMILY_EXES: &[&str] = &["workbuddy.exe", "codebuddy.exe", "codebuddy cn.exe"];
 /// 注册表 DisplayName 匹配的家族模式串（大小写不敏感 contains）
 const FAMILY_PATTERNS: &[&str] = &["WorkBuddy", "CodeBuddy"];
 
@@ -1358,12 +1347,12 @@ const b = process._linkedBinding('electron_browser_native_bindings');
             p.to_string_lossy().to_string()
         };
         let wb = touch("WorkBuddy.exe");
-        let _wbai = touch("WorkBuddyAI.exe");
+        let _cb = touch("CodeBuddy.exe");
         let _unins = touch("unins000.exe");
         // ",0" 图标索引剥后缀后命中白名单 → 收；卸载器/未知名 → 过滤
         let cases: &[(&str, bool)] = &[
             (&format!("{wb},0"), true),
-            (&format!("{}\\WorkBuddyAI.exe", dir.to_string_lossy()), true),
+            (&format!("{}\\CodeBuddy.exe", dir.to_string_lossy()), true),
             (
                 &format!("{}\\RepairApp.exe,0", dir.to_string_lossy()),
                 false,
@@ -1384,7 +1373,7 @@ const b = process._linkedBinding('electron_browser_native_bindings');
             .map(|p| p.file_name().unwrap().to_string_lossy().to_lowercase())
             .collect();
         assert!(names.contains(&"workbuddy.exe".into()), "{names:?}");
-        assert!(names.contains(&"workbuddyai.exe".into()), "{names:?}");
+        assert!(names.contains(&"codebuddy.exe".into()), "{names:?}");
         assert!(
             !names.contains(&"unins000.exe".into()),
             "非白名单名不收: {names:?}"

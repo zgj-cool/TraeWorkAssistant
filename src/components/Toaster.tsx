@@ -1,6 +1,6 @@
-import { CheckCircle2, Info, AlertTriangle, XCircle, X } from 'lucide-react';
-import { useAppStore, type ToastKind } from '../store';
-import { cn } from '../lib/cn';
+import { CheckCircle2, Info, AlertTriangle, XCircle, X } from "lucide-react";
+import { useAppStore, type ToastKind } from "../store";
+import { cn } from "../lib/cn";
 
 const iconMap: Record<ToastKind, typeof Info> = {
   info: Info,
@@ -11,17 +11,17 @@ const iconMap: Record<ToastKind, typeof Info> = {
 
 /** 配色只走「描边 + 图标」：文字沿用正文灰阶，长时间阅读错误长文案不刺眼 */
 const borderTone: Record<ToastKind, string> = {
-  info: 'border-sky-200/90 dark:border-sky-500/30',
-  success: 'border-emerald-200/90 dark:border-emerald-500/30',
-  warn: 'border-amber-200/90 dark:border-amber-500/30',
-  error: 'border-rose-200/90 dark:border-rose-500/30',
+  info: "border-sky-200/90 dark:border-sky-500/30",
+  success: "border-emerald-200/90 dark:border-emerald-500/30",
+  warn: "border-amber-200/90 dark:border-amber-500/30",
+  error: "border-rose-200/90 dark:border-rose-500/30",
 };
 
 const iconTone: Record<ToastKind, string> = {
-  info: 'text-sky-600 dark:text-sky-400',
-  success: 'text-emerald-600 dark:text-emerald-400',
-  warn: 'text-amber-600 dark:text-amber-400',
-  error: 'text-rose-600 dark:text-rose-400',
+  info: "text-sky-600 dark:text-sky-400",
+  success: "text-emerald-600 dark:text-emerald-400",
+  warn: "text-amber-600 dark:text-amber-400",
+  error: "text-rose-600 dark:text-rose-400",
 };
 
 export default function Toaster() {
@@ -40,11 +40,14 @@ export default function Toaster() {
           <div
             key={t.id}
             className={cn(
-              'pointer-events-auto flex animate-pop-in items-start gap-2.5 rounded-xl border bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700 shadow-soft-lg dark:bg-zinc-900 dark:text-zinc-200',
+              "pointer-events-auto flex animate-pop-in items-start gap-2.5 rounded-xl border bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700 shadow-soft-lg dark:bg-zinc-900 dark:text-zinc-200",
               borderTone[t.kind],
             )}
           >
-            <Icon size={16} className={cn('mt-0.5 shrink-0', iconTone[t.kind])} />
+            <Icon
+              size={16}
+              className={cn("mt-0.5 shrink-0", iconTone[t.kind])}
+            />
             <span className="flex-1 break-words">{t.msg}</span>
             <button
               onClick={() => dismiss(t.id)}

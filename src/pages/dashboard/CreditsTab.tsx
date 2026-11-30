@@ -1,13 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Line, XAxis, YAxis, ComposedChart, ResponsiveContainer, Tooltip, CartesianGrid } from 'recharts';
-import { Coins } from 'lucide-react';
-import ChartFilterBar from '../../components/ChartFilterBar';
-import ActivityHeatmap from '../../components/charts/ActivityHeatmap';
-import ModelTrendChart from '../../components/charts/ModelTrendChart';
-import { Badge, EmptyState, StatCard } from '../../components/ui';
-import { useDateRange } from '../../hooks/useDateRange';
-import { axisPropsOf, useChartTheme } from '../../lib/chartTheme';
-import { fmtCredits } from '../../lib/format';
+import { useEffect, useMemo, useState } from "react";
+import {
+  Line,
+  XAxis,
+  YAxis,
+  ComposedChart,
+  ResponsiveContainer,
+  Tooltip,
+  CartesianGrid,
+} from "recharts";
+import { Coins } from "lucide-react";
+import ChartFilterBar from "../../components/ChartFilterBar";
+import ActivityHeatmap from "../../components/charts/ActivityHeatmap";
+import ModelTrendChart from "../../components/charts/ModelTrendChart";
+import { Badge, EmptyState, StatCard } from "../../components/ui";
+import { useDateRange } from "../../hooks/useDateRange";
+import { axisPropsOf, useChartTheme } from "../../lib/chartTheme";
+import { fmtCredits } from "../../lib/format";
 import type {
   CreditsDailySnapshot,
   QoderCheckinRecord,
@@ -17,8 +25,8 @@ import type {
   WbCheckinRecord,
   WbCreditsSnapshot,
   WbUsageOfficialAll,
-} from '../../types';
-import type { PlatformScope } from './KpiRow';
+} from "../../types";
+import type { PlatformScope } from "./KpiRow";
 import {
   mergeEarned,
   qoderEarnedByDate,
@@ -31,8 +39,8 @@ import {
   wbEarnedByDateFiltered,
   wbOfficialAllToPoints,
   wbSnapshotEarnedByDate,
-} from './adapters';
-import { buildModelTrend } from './modelTrend';
+} from "./adapters";
+import { buildModelTrend } from "./modelTrend";
 
 /**
  * 积分统计 Tab（credits-dashboard-plan.md §3.1/§5.1）：
@@ -78,19 +86,23 @@ export default function CreditsTab({
 }) {
   const chart = useChartTheme();
   // 统计周期默认「今日」（用户习惯先看当日消耗；需要跨日再手动切 7/30 天）
-  const { range, setRange, startStr, todayStr, dateList } = useDateRange('today');
-  const [modelFilter, setModelFilter] = useState('');
+  const { range, setRange, startStr, todayStr, dateList } =
+    useDateRange("today");
+  const [modelFilter, setModelFilter] = useState("");
   // 切平台时清空模型筛选：旧平台模型在新平台列表中不存在，残留会让趋势静默归零
-  useEffect(() => setModelFilter(''), [scope]);
+  useEffect(() => setModelFilter(""), [scope]);
 
-  const traeActive = scope === 'trae';
-  const buddyActive = scope === 'buddy';
-  const qoderActive = scope === 'qoder';
+  const traeActive = scope === "trae";
+  const buddyActive = scope === "buddy";
+  const qoderActive = scope === "qoder";
   // 本地自然日 ISO 字符串可直接比较；作为 memo 依赖以 startStr/todayStr 表达
   const inRange = (date: string) => date >= startStr && date <= todayStr;
 
   // ---- 官网源 → BoardPoint ----
-  const traePoints = useMemo(() => (traeActive ? traeUsageToPoints(usage) : []), [traeActive, usage]);
+  const traePoints = useMemo(
+    () => (traeActive ? traeUsageToPoints(usage) : []),
+    [traeActive, usage],
+  );
   const buddyPoints = useMemo(
     () => (buddyActive ? wbOfficialAllToPoints(wbOfficial) : []),
     [buddyActive, wbOfficial],
@@ -142,7 +154,12 @@ export default function CreditsTab({
       for (const p of traePoints) {
         if (!inRange(p.date)) continue;
         sessions += p.calls ?? 0;
-        addConsume(p.date, modelFilter ? (p.models[modelFilter]?.credits ?? 0) : (p.credits ?? 0));
+        addConsume(
+          p.date,
+          modelFilter
+            ? (p.models[modelFilter]?.credits ?? 0)
+            : (p.credits ?? 0),
+        );
         for (const [model, m] of Object.entries(p.models)) {
           addModelDay(p.date, model, m.credits ?? 0);
         }
@@ -172,7 +189,10 @@ export default function CreditsTab({
       // Buddy 获得（方案 B 快照 earned 优先，缺失日回退方案 A 签到）
       const earned = uidSet
         ? wbEarnedByDateFiltered(wbSnapshots, wbCheckin, uidSet)
-        : mergeEarned(wbCheckinEarnedByDate(wbCheckin), wbSnapshotEarnedByDate(wbSnapshots));
+        : mergeEarned(
+            wbCheckinEarnedByDate(wbCheckin),
+            wbSnapshotEarnedByDate(wbSnapshots),
+          );
       for (const [d, v] of earned) {
         if (inRange(d)) addEarned(d, v);
       }
@@ -182,13 +202,20 @@ export default function CreditsTab({
     if (qoderActive) {
       for (const p of qoderPoints) {
         if (!inRange(p.date)) continue;
-        addConsume(p.date, modelFilter ? (p.models[modelFilter]?.credits ?? 0) : (p.credits ?? 0));
+        addConsume(
+          p.date,
+          modelFilter
+            ? (p.models[modelFilter]?.credits ?? 0)
+            : (p.credits ?? 0),
+        );
         for (const [model, m] of Object.entries(p.models)) {
           addModelDay(p.date, model, m.credits ?? 0);
         }
       }
       // Qoder 获得（快照 earned = 当日签到奖励合计；与 KPI 今日新增同源）
-      const earned = uidSet ? qoderEarnedByDateFiltered(qoderCheckin, uidSet) : qoderEarnedByDate(qoderSnapshots);
+      const earned = uidSet
+        ? qoderEarnedByDateFiltered(qoderCheckin, uidSet)
+        : qoderEarnedByDate(qoderSnapshots);
       for (const [d, v] of earned) {
         if (inRange(d)) addEarned(d, v);
       }
@@ -198,11 +225,32 @@ export default function CreditsTab({
     for (const v of consumeByDate.values()) consumed += v;
     let earned = 0;
     for (const v of earnedByDate.values()) earned += v;
-    return { consumeByDate, earnedByDate, modelByDate, consumed, earned, sessions, earnedSkippedDates };
+    return {
+      consumeByDate,
+      earnedByDate,
+      modelByDate,
+      consumed,
+      earned,
+      sessions,
+      earnedSkippedDates,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    traeActive, buddyActive, qoderActive, traePoints, buddyPoints, qoderPoints, modelFilter,
-    creditsDaily, wbCheckin, wbSnapshots, qoderSnapshots, qoderCheckin, uidSet, startStr, todayStr,
+    traeActive,
+    buddyActive,
+    qoderActive,
+    traePoints,
+    buddyPoints,
+    qoderPoints,
+    modelFilter,
+    creditsDaily,
+    wbCheckin,
+    wbSnapshots,
+    qoderSnapshots,
+    qoderCheckin,
+    uidSet,
+    startStr,
+    todayStr,
   ]);
 
   // ---- 趋势数据（消耗柱 + 获得线）----
@@ -210,7 +258,7 @@ export default function CreditsTab({
     () =>
       dateList.map((date) => ({
         label:
-          range === 'year'
+          range === "year"
             ? `${+date.slice(0, 4)}/${+date.slice(5, 7)}/${+date.slice(8, 10)}`
             : `${+date.slice(5, 7)}/${+date.slice(8, 10)}`,
         consumed: agg.consumeByDate.get(date) ?? null,
@@ -219,7 +267,7 @@ export default function CreditsTab({
     [dateList, range, agg],
   );
   const hasTrend = trend.some((d) => d.consumed != null || d.earned != null);
-  const showDots = range === 'today' || range === '7d';
+  const showDots = range === "today" || range === "7d";
 
   // ---- 各模型消耗趋势（issue #160：日 × 模型折线，Top8 + 其他聚合）----
   // 仅日×模型粒度可用的官网源渲染（Trae / Qoder 采集）；Buddy 官网仅 31 天全窗口汇总 → 诚实空态。
@@ -240,15 +288,22 @@ export default function CreditsTab({
     ];
     for (const p of pts) m.set(p.date, (m.get(p.date) ?? 0) + (p.credits ?? 0));
     return m;
-  }, [traeActive, buddyActive, qoderActive, traePoints, buddyPoints, qoderPoints]);
+  }, [
+    traeActive,
+    buddyActive,
+    qoderActive,
+    traePoints,
+    buddyPoints,
+    qoderPoints,
+  ]);
 
   // ---- 覆盖窗口标注（§8.1）----
   const coverage = useMemo(() => {
     const parts: string[] = [];
-    if (traeActive) parts.push('Trae 365 天');
-    if (buddyActive) parts.push('Buddy 31 天');
-    if (qoderActive) parts.push('Qoder 官网采集 31 天');
-    return parts.length > 0 ? `覆盖窗口：${parts.join(' · ')} · 官网源` : '';
+    if (traeActive) parts.push("Trae 365 天");
+    if (buddyActive) parts.push("Buddy 31 天");
+    if (qoderActive) parts.push("Qoder 官网采集 31 天");
+    return parts.length > 0 ? `覆盖窗口：${parts.join(" · ")} · 官网源` : "";
   }, [traeActive, buddyActive, qoderActive]);
 
   // Qoder 未采集过官网用量：整块统计无口径可言，展示采集引导空态（不回退快照/网关）
@@ -271,7 +326,12 @@ export default function CreditsTab({
               不回退本地/网关
             </Badge>
             {wbOfficial?.stale && buddyActive && (
-              <Badge tone="amber" title={wbOfficial.stale_reason || '本次拉取失败，展示历史缓存数据'}>
+              <Badge
+                tone="amber"
+                title={
+                  wbOfficial.stale_reason || "本次拉取失败，展示历史缓存数据"
+                }
+              >
                 Buddy 官网缓存过期
               </Badge>
             )}
@@ -297,7 +357,10 @@ export default function CreditsTab({
               className="hidden text-xs text-slate-400 lg:inline"
               title="Trae 消耗明细最近更新时间（接口口径）"
             >
-              明细更新于 {new Date(usage.fetched_at * 1000).toLocaleString('zh-CN', { hour12: false })}
+              明细更新于{" "}
+              {new Date(usage.fetched_at * 1000).toLocaleString("zh-CN", {
+                hour12: false,
+              })}
             </span>
           ) : undefined
         }
@@ -317,32 +380,32 @@ export default function CreditsTab({
               label="区间总获得"
               value={fmtCredits(agg.earned)}
               hint={[
-                traeActive ? 'Trae 积分包归日' : null,
-                buddyActive ? 'Buddy 快照 earned（缺失日回退签到口径）' : null,
-                qoderActive ? 'Qoder 快照 earned（签到合计）' : null,
+                traeActive ? "Trae 积分包归日" : null,
+                buddyActive ? "Buddy 快照 earned（缺失日回退签到口径）" : null,
+                qoderActive ? "Qoder 快照 earned（签到合计）" : null,
                 // issue #82 问题4-1：分组/账号筛选生效时按账号维度取值并标注口径
                 uidSet
                   ? `已按 ${uidSet.size} 个账号筛选` +
                     (traeActive && agg.earnedSkippedDates > 0
                       ? `（${agg.earnedSkippedDates} 天历史快照无账号明细，未计入）`
-                      : '')
+                      : "")
                   : null,
               ]
                 .filter(Boolean)
-                .join(' · ')}
+                .join(" · ")}
               tone="green"
             />
             <StatCard
               label="区间总消耗"
               value={fmtCredits(agg.consumed)}
-              hint={`官网源${modelFilter ? ` · ${modelFilter}` : ''}${traeActive ? ` · 会话 ${agg.sessions.toLocaleString()}` : ''}`}
+              hint={`官网源${modelFilter ? ` · ${modelFilter}` : ""}${traeActive ? ` · 会话 ${agg.sessions.toLocaleString()}` : ""}`}
               tone="amber"
             />
             <StatCard
               label="净获得"
               value={fmtCredits(agg.earned - agg.consumed)}
               hint="获得 − 消耗"
-              tone={agg.earned - agg.consumed >= 0 ? 'green' : 'red'}
+              tone={agg.earned - agg.consumed >= 0 ? "green" : "red"}
             />
           </div>
 
@@ -357,7 +420,7 @@ export default function CreditsTab({
                     style={{ background: chart.accent }}
                   />
                   消耗积分
-                  {modelFilter ? `（${modelFilter}）` : ''}
+                  {modelFilter ? `（${modelFilter}）` : ""}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span
@@ -374,23 +437,38 @@ export default function CreditsTab({
                 title="暂无趋势数据"
                 hint={
                   buddyActive
-                    ? '官网用量暂无记录：点击右上角「刷新数据」拉取；Buddy 官网源仅覆盖近 31 天。'
+                    ? "官网用量暂无记录：点击右上角「刷新数据」拉取；Buddy 官网源仅覆盖近 31 天。"
                     : qoderActive
-                      ? '官网采集暂无消耗记录：重新执行「官网采集」后展示近 31 天明细。'
-                      : '点击右上角「刷新数据」拉取官网消耗明细。'
+                      ? "官网采集暂无消耗记录：重新执行「官网采集」后展示近 31 天明细。"
+                      : "点击右上角「刷新数据」拉取官网消耗明细。"
                 }
               />
             ) : (
               <div className="h-56">
                 <ResponsiveContainer>
-                  <ComposedChart data={trend} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} opacity={0.25} vertical={false} />
+                  <ComposedChart
+                    data={trend}
+                    margin={{ top: 12, right: 16, left: 0, bottom: 4 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke={chart.grid}
+                      opacity={0.25}
+                      vertical={false}
+                    />
                     <XAxis dataKey="label" {...axisProps} minTickGap={24} />
                     <YAxis {...axisProps} axisLine={false} width={56} />
                     <Tooltip
-                      cursor={{ stroke: chart.cursor, strokeWidth: 1, strokeDasharray: '3 3' }}
+                      cursor={{
+                        stroke: chart.cursor,
+                        strokeWidth: 1,
+                        strokeDasharray: "3 3",
+                      }}
                       contentStyle={chart.tooltip}
-                      formatter={(v: number, name: string) => [fmtCredits(v), name]}
+                      formatter={(v: number, name: string) => [
+                        fmtCredits(v),
+                        name,
+                      ]}
                     />
                     <Line
                       type="monotone"
@@ -398,7 +476,11 @@ export default function CreditsTab({
                       name="消耗积分"
                       stroke={chart.accent}
                       strokeWidth={2}
-                      dot={showDots ? { r: 3, fill: chart.accent, strokeWidth: 0 } : false}
+                      dot={
+                        showDots
+                          ? { r: 3, fill: chart.accent, strokeWidth: 0 }
+                          : false
+                      }
                       activeDot={{ r: 5 }}
                       connectNulls
                     />
@@ -408,7 +490,11 @@ export default function CreditsTab({
                       name="获得积分"
                       stroke={chart.accentSoft}
                       strokeWidth={2}
-                      dot={showDots ? { r: 3, fill: chart.accentSoft, strokeWidth: 0 } : false}
+                      dot={
+                        showDots
+                          ? { r: 3, fill: chart.accentSoft, strokeWidth: 0 }
+                          : false
+                      }
                       activeDot={{ r: 5 }}
                       connectNulls
                     />
@@ -424,7 +510,9 @@ export default function CreditsTab({
             <div className="mb-2 flex items-center gap-2">
               <h4 className="text-sm font-medium">各模型消耗趋势</h4>
               {hasModelDaily && modelTrend.series.length > 0 && (
-                <span className="text-xs text-slate-400">所选区间 · Top8 + 其他 · 口径 = 积分</span>
+                <span className="text-xs text-slate-400">
+                  所选区间 · Top8 + 其他 · 口径 = 积分
+                </span>
               )}
             </div>
             {!hasModelDaily ? (
@@ -440,7 +528,12 @@ export default function CreditsTab({
                 hint="该区间暂无官网模型粒度消耗记录。"
               />
             ) : (
-              <ModelTrendChart rows={modelTrend.rows} series={modelTrend.series} showDots={showDots} fmtValue={fmtCredits} />
+              <ModelTrendChart
+                rows={modelTrend.rows}
+                series={modelTrend.series}
+                showDots={showDots}
+                fmtValue={fmtCredits}
+              />
             )}
           </div>
 
@@ -448,7 +541,9 @@ export default function CreditsTab({
           <div className="mt-5 border-t border-slate-100 pt-4 dark:border-zinc-800">
             <div className="mb-2 flex items-center gap-2">
               <h4 className="text-sm font-medium">年度活动热力图</h4>
-              {coverage && <span className="text-xs text-slate-400">{coverage}</span>}
+              {coverage && (
+                <span className="text-xs text-slate-400">{coverage}</span>
+              )}
             </div>
             <ActivityHeatmap
               values={heatValues}

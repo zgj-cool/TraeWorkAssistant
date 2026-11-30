@@ -3,8 +3,6 @@ pub mod api_server;
 pub mod ccswitch;
 pub mod cert;
 pub mod checkin;
-pub mod custom;
-pub mod doubao;
 pub mod env;
 pub mod misc;
 pub mod oauth;

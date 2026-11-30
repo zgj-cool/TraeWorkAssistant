@@ -71,8 +71,6 @@ const DOC_ENTRIES: &[(&str, fn(&Store, &Path) -> ImportStatus)] = &[
     ("data/account_cooldowns.json", import_account_cooldowns),
     ("data/pay_status.json", import_pay_status),
     ("data/api_keys.json", import_api_keys),
-    ("data/custom_models.json", import_custom_models),
-    ("data/doubao_accounts.json", import_doubao_pool),
     ("data/workbuddy_accounts.json", import_wb_pool),
     ("data/workbuddy_token_store.json", import_wb_token_store),
     ("data/api_usage.json", import_api_usage),
@@ -83,7 +81,6 @@ const DOC_ENTRIES: &[(&str, fn(&Store, &Path) -> ImportStatus)] = &[
         "data/workbuddy_checkin_results.json",
         import_wb_checkin_results,
     ),
-    ("data/doubao_health_history.json", import_doubao_health),
     // P6 流水迁出
     (
         "data/workbuddy_credits_history.json",
@@ -110,8 +107,293 @@ enum ImportStatus {
     Error(String),
 }
 
+/// 已下线平台（豆包 / BuddyAI / custom）一次性清理的幂等标记
+const RETIRED_APPS_MARKER: &str = "retired_apps_cleaned_v1";
+
+/// 已下线平台的表名白名单（DROP 前先导出备份）
+const RETIRED_TABLES: &[&str] = &[
+    "doubao_accounts",
+    "doubao_health_events",
+    "doubao_checkin_results",
+    "buddy_ai_accounts",
+    "buddy_ai_tokens",
+    "buddy_ai_checkin_results",
+    "buddy_ai_credits_history",
+    "custom_models",
+    "custom_sessions",
+];
+
+/// kv 键前缀白名单（与国内 `workbuddy_`/`wb_` 完全不相交，逐删不会误伤）
+const RETIRED_KV_PREFIXES: &[&str] = &["doubao_", "buddy_ai_", "custom_"];
+
+/// 已下线平台的快照目录（同卷 rename 到 backup，保留可回滚）
+const RETIRED_DIRS: &[&str] = &[
+    "profiles_doubao",
+    "profiles_workbuddy_ai",
+    "profiles_codebuddy_ai",
+    "doubao_chats",
+];
+
+/// 一次性清理已下线平台的历史数据（豆包 / BuddyAI / custom）。
+///
+/// 幂等语义对齐 [`migrate_traework_merge`]：独立 kv 标记；标记读取失败不 fail-open；
+/// 任一子步失败即中止、不置标记、下次启动重试；不阻塞启动（仅元数据级操作 + 同卷 rename）。
+///
+/// 安全红线：表名/kv 前缀/目录都是显式白名单；`workbuddy_*`、`wb_*`、`profiles_trae`、
+/// `profiles`、`profiles_codebuddy`（国内）、`device_map` 等一律不碰。
+pub fn migrate_remove_retired_apps(data_dir: &Path) -> Option<String> {
+    let store = db(data_dir);
+    match store.kv_get_raw_checked(RETIRED_APPS_MARKER) {
+        Ok(Some(raw)) => {
+            if raw.parse::<bool>().unwrap_or(false) {
+                return None;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            crate::fs_utils::app_log(
+                data_dir,
+                &format!("[下线平台清理] 幂等标记读取失败，跳过本轮: {e}"),
+            );
+            return None;
+        }
+    }
+
+    let mut notes: Vec<String> = Vec::new();
+    let backup_dir = match backup_dir_for_retired(data_dir) {
+        Ok(d) => d,
+        Err(e) => {
+            crate::fs_utils::app_log(
+                data_dir,
+                &format!("[下线平台清理] 备份目录创建失败，跳过本轮: {e}"),
+            );
+            return None;
+        }
+    };
+
+    // ① 表数据导出备份后 DROP（DROP 不可逆，先导 JSON）
+    for table in RETIRED_TABLES {
+        let exists: bool = store
+            .with_conn(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1",
+                )?;
+                let mut rows = stmt.query(rusqlite::params![table])?;
+                Ok(rows.next()?.is_some())
+            })
+            .unwrap_or(false);
+        if !exists {
+            continue;
+        }
+        // 导出整表（尽力而为：失败不阻断，但记录告警）
+        let dump: Vec<Value> = store
+            .with_conn(|c| {
+                let mut stmt = c.prepare(&format!("SELECT * FROM {table}"))?;
+                let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+                let rows = stmt
+                    .query_map([], |r| {
+                        let mut obj = serde_json::Map::new();
+                        for (i, name) in cols.iter().enumerate() {
+                            let v: rusqlite::types::Value = r.get(i)?;
+                            obj.insert(name.clone(), sqlite_value_to_json(v));
+                        }
+                        Ok(Value::Object(obj))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap_or_default();
+        let dump_path = backup_dir.join(format!("{table}.json"));
+        if serde_json::to_string_pretty(&dump)
+            .ok()
+            .and_then(|s| std::fs::write(&dump_path, s).ok())
+            .is_none()
+        {
+            crate::fs_utils::app_log(
+                data_dir,
+                &format!("[下线平台清理] {table} 导出失败（仍继续 DROP）"),
+            );
+        }
+        if let Err(e) = store.with_conn(|c| {
+            c.execute_batch(&format!("DROP TABLE IF EXISTS {table}"))?;
+            Ok(())
+        }) {
+            crate::fs_utils::app_log(
+                data_dir,
+                &format!("[下线平台清理] DROP {table} 失败，中止本轮: {e}"),
+            );
+            return Some(format!("下线平台清理中止（DROP {table}）: {e}"));
+        }
+        notes.push(format!("DROP {table}"));
+    }
+
+    // ② kv 前缀白名单删
+    let keys: Vec<String> = store
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT key FROM kv")?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default();
+    let mut kv_removed = 0usize;
+    for key in keys {
+        if RETIRED_KV_PREFIXES.iter().any(|p| key.starts_with(p)) {
+            if store.kv_delete(&key).is_ok() {
+                kv_removed += 1;
+            }
+        }
+    }
+    if kv_removed > 0 {
+        notes.push(format!("删除 kv {kv_removed} 条"));
+    }
+
+    // ③ 存量配置归一并写回（未知值一律回落，不让旧绑定继续拽着已删池）
+    if let Some(note) = normalize_retired_config(&store) {
+        notes.push(note);
+    }
+
+    // ④ 快照目录同卷 rename（失败记 pending，下次启动重试）
+    let mut moved = 0usize;
+    for name in RETIRED_DIRS {
+        let src = data_dir.join(name);
+        if !src.is_dir() {
+            continue;
+        }
+        if std::fs::rename(&src, backup_dir.join(name)).is_ok() {
+            moved += 1;
+        } else {
+            crate::fs_utils::app_log(
+                data_dir,
+                &format!("[下线平台清理] 目录 {name} 迁入备份失败（下次启动重试）"),
+            );
+        }
+    }
+    if moved > 0 {
+        notes.push(format!("快照目录迁入备份 {moved} 个"));
+    }
+
+    let _ = store.kv_set_raw(RETIRED_APPS_MARKER, "true");
+    if notes.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "[下线平台清理] {}（备份: {}）",
+            notes.join("；"),
+            backup_dir.display()
+        ))
+    }
+}
+
+/// 备份目录：`data/backup/retired_apps_<unix秒>/`
+fn backup_dir_for_retired(data_dir: &Path) -> Result<std::path::PathBuf, String> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dir = data_dir.join("backup").join(format!("retired_apps_{ts}"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 {} 失败: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// rusqlite 值 → JSON（仅覆盖本项目实际落库的标量类型）
+fn sqlite_value_to_json(v: rusqlite::types::Value) -> Value {
+    use rusqlite::types::Value as V;
+    match v {
+        V::Null => Value::Null,
+        V::Integer(i) => Value::from(i),
+        V::Real(f) => Value::from(f),
+        V::Text(s) => Value::from(s),
+        V::Blob(b) => Value::from(format!("<blob {} bytes>", b.len())),
+    }
+}
+
+/// 存量配置归一：api_keys.bind_pool / dispatch_policy / api_pool 中已删池的引用清理。
+/// 返回变更摘要（无变更返回 None）。
+fn normalize_retired_config(store: &Store) -> Option<String> {
+    let retired = ["buddy-ai", "custom"];
+    let mut changed: Vec<String> = Vec::new();
+
+    // api_keys：bind_pool 指向已删池 → ""（跟随全局调度，不映射到国内 buddy 池）
+    let mut keys_doc: Value = store.kv_get("api_keys");
+    if let Some(list) = keys_doc.get_mut("keys").and_then(|v| v.as_array_mut()) {
+        let mut n = 0usize;
+        for item in list.iter_mut() {
+            let hit = item
+                .get("bind_pool")
+                .and_then(|v| v.as_str())
+                .map(|s| retired.contains(&s))
+                .unwrap_or(false);
+            if hit {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("bind_pool".into(), Value::from(""));
+                    n += 1;
+                }
+            }
+        }
+        if n > 0 {
+            let _ = store.kv_set("api_keys", &keys_doc);
+            changed.push(format!("api_keys 解除绑定 {n} 条"));
+        }
+    }
+
+    // dispatch_policy：priority / per_model / reserve_credits_by_pool 剔除已删池
+    let mut policy: Value = store.kv_get("dispatch_policy");
+    if policy.is_object() {
+        let mut touched = false;
+        if let Some(pri) = policy.get_mut("priority").and_then(|v| v.as_array_mut()) {
+            let before = pri.len();
+            pri.retain(|v| v.as_str().map(|s| !retired.contains(&s)).unwrap_or(true));
+            touched |= pri.len() != before;
+        }
+        if let Some(per) = policy.get_mut("per_model").and_then(|v| v.as_object_mut()) {
+            for (_, arr) in per.iter_mut() {
+                if let Some(list) = arr.as_array_mut() {
+                    let before = list.len();
+                    list.retain(|v| v.as_str().map(|s| !retired.contains(&s)).unwrap_or(true));
+                    touched |= list.len() != before;
+                }
+            }
+        }
+        if let Some(reserve) = policy
+            .get_mut("reserve_credits_by_pool")
+            .and_then(|v| v.as_object_mut())
+        {
+            for name in retired {
+                touched |= reserve.remove(name).is_some();
+            }
+        }
+        if touched {
+            let _ = store.kv_set("dispatch_policy", &policy);
+            changed.push("dispatch_policy 剔除已删池".into());
+        }
+    }
+
+    // api_pool：buddy_ai_* 字段整体移除（serde 忽略未知字段，删掉更干净）
+    let mut pool: Value = store.kv_get("api_pool");
+    if let Some(obj) = pool.as_object_mut() {
+        let before = obj.len();
+        obj.retain(|k, _| !k.starts_with("buddy_ai_"));
+        if obj.len() != before {
+            let _ = store.kv_set("api_pool", &pool);
+            changed.push("api_pool 移除 buddy-ai 参数".into());
+        }
+    }
+
+    if changed.is_empty() {
+        None
+    } else {
+        Some(changed.join("；"))
+    }
+}
+
 /// 迁移入口。返回 None = 无需迁移（库已是最新）；Some = 摘要（调用方写 app_log）。
 pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
+    // 已下线平台（豆包 / BuddyAI / custom）清理：独立幂等标记，不受 user_version 门控——
+    // 存量库已是 SCHEMA_VERSION，若跟着版本迁移走将永远不执行
+    let retired_note = migrate_remove_retired_apps(data_dir);
+
     let store = db(data_dir);
     // M6 修复（审查）：user_version 读取失败不再 fail-open 按 0 处理——库异常时
     // 盲目重跑迁移会让残留旧 JSON 覆盖运行期 kv。读失败 → 落日志跳过本轮
@@ -126,7 +408,7 @@ pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
         }
     };
     if current >= schema::SCHEMA_VERSION {
-        return None;
+        return retired_note;
     }
 
     let mut items: Vec<Value> = Vec::new();
@@ -424,9 +706,14 @@ pub fn migrate_on_startup(data_dir: &Path) -> Option<String> {
     let _ = std::fs::create_dir_all(&backup_dir);
     let _ = crate::fs_utils::write_json(&backup_dir.join("migration_manifest.json"), &manifest);
 
-    Some(format!(
+    let mut summary = format!(
         "SQLite 迁移完成：导入 {imported}，缺失 {missing}，损坏 {corrupt}，失败 {failed}（明细见 data/backup/migration_manifest.json）"
-    ))
+    );
+    if let Some(note) = retired_note {
+        summary.push_str("；");
+        summary.push_str(&note);
+    }
+    Some(summary)
 }
 
 enum ItemResult {
@@ -595,32 +882,6 @@ fn import_api_keys(store: &Store, path: &Path) -> ImportStatus {
     }
 }
 
-fn import_custom_models(store: &Store, path: &Path) -> ImportStatus {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            match serde_json::from_str::<crate::api_server::custom_models::CustomModelsFile>(&text)
-            {
-                Ok(f) => wrap(docs::custom_models_save(store, &f)),
-                Err(e) => ImportStatus::Corrupt(e.to_string()),
-            }
-        }
-        Err(e) => ImportStatus::Error(e.to_string()),
-    }
-}
-
-fn import_doubao_pool(store: &Store, path: &Path) -> ImportStatus {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            match serde_json::from_str::<crate::commands::doubao::DoubaoAccountPool>(&text) {
-                Ok(pool) => wrap(docs::doubao_pool_save(store, &pool)),
-                // DoubaoAccountPool 序列化含 private 字段默认值兜底，解析失败按损坏处理
-                Err(e) => ImportStatus::Corrupt(e.to_string()),
-            }
-        }
-        Err(e) => ImportStatus::Error(e.to_string()),
-    }
-}
-
 fn import_wb_pool(store: &Store, path: &Path) -> ImportStatus {
     parse_then(path, |v| docs::wb_pool_save(store, &v))
 }
@@ -634,7 +895,7 @@ fn import_api_usage(store: &Store, path: &Path) -> ImportStatus {
         Ok(text) => match serde_json::from_str::<crate::api_server::usage::UsageFile>(&text) {
             // 审查修复（M8）：原实现直接 api_usage_save 全量替换（DELETE 后按 JSON
             // 重插）——残留旧 JSON 重放迁移时（备份还原 data/ 等场景），JSON 缺失
-            // 的桶（如升级后新增的 buddy-ai）连同运行期新增天数会被整表清掉。
+            // 的桶（如升级后新增的 qoder）连同运行期新增天数会被整表清掉。
             // 改为合并导入：仅补库中缺失的 (bucket, day)，库已有行保留
             //（库为运行期新数据，优先于迁移源；首次迁移库为空时语义不变）
             Ok(f) => {
@@ -642,9 +903,7 @@ fn import_api_usage(store: &Store, path: &Path) -> ImportStatus {
                 for (src, dst) in [
                     (&f.days, &mut cur.days),
                     (&f.wb_days, &mut cur.wb_days),
-                    (&f.custom_days, &mut cur.custom_days),
                     (&f.qoder_days, &mut cur.qoder_days),
-                    (&f.buddy_ai_days, &mut cur.buddy_ai_days),
                 ] {
                     for (day, stats) in src {
                         dst.entry(day.clone()).or_insert_with(|| stats.clone());
@@ -690,14 +949,6 @@ fn import_checkin_results(store: &Store, path: &Path) -> ImportStatus {
 
 fn import_wb_checkin_results(store: &Store, path: &Path) -> ImportStatus {
     parse_then(path, |v| docs::wb_checkin_results_save(store, &v))
-}
-
-fn import_doubao_health(store: &Store, path: &Path) -> ImportStatus {
-    parse_then(path, |v| {
-        let empty = Vec::new();
-        let events = v.get("events").and_then(Value::as_array).unwrap_or(&empty);
-        docs::doubao_health_save(store, events)
-    })
 }
 
 // ── P6 流水迁出导入器 ────────────────────────────────────────────────────────
@@ -1374,6 +1625,97 @@ mod tests {
     }
 
     #[test]
+    fn migrate_remove_retired_apps_cleans_only_target_scope() {
+        let dir = tmp_dir("retired");
+        let s = db(&dir);
+        // 模拟旧库：建已下线表 + 国内 wb 表，各写一行
+        s.with_conn(|c| {
+            c.execute_batch(
+                "CREATE TABLE doubao_accounts (pk TEXT PRIMARY KEY, data TEXT NOT NULL, \
+                 updated_at TEXT);\
+                 CREATE TABLE buddy_ai_tokens (pk TEXT PRIMARY KEY, data TEXT NOT NULL, \
+                 updated_at TEXT);\
+                 CREATE TABLE custom_models (pk TEXT PRIMARY KEY, data TEXT NOT NULL, \
+                 updated_at TEXT);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        s.with_conn(|c| {
+            c.execute(
+                "INSERT INTO doubao_accounts(pk, data) VALUES('u1','{}')",
+                [],
+            )?;
+            c.execute(
+                "INSERT INTO buddy_ai_tokens(pk, data) VALUES('b1','{}')",
+                [],
+            )?;
+            c.execute("INSERT INTO custom_models(pk, data) VALUES('cm1','{}')", [])?;
+            c.execute("INSERT INTO wb_accounts(pk, data) VALUES('wb1','{}')", [])?;
+            Ok(())
+        })
+        .unwrap();
+        // kv：已下线前缀 + 国内 wb 前缀 + 配置项
+        s.kv_set_raw("doubao_pool_meta", "{}").unwrap();
+        s.kv_set_raw("buddy_ai_model_catalog", "{}").unwrap();
+        s.kv_set_raw("custom_models_updated_at", "1").unwrap();
+        s.kv_set_raw("wb_tokens_meta", "1").unwrap();
+        s.kv_set(
+            "api_keys",
+            &serde_json::json!({"keys":[{"id":"k1","bind_pool":"buddy-ai"},{"id":"k2","bind_pool":"trae"}]}),
+        )
+        .unwrap();
+        // 快照目录（已下线 + 国内）
+        std::fs::create_dir_all(dir.join("profiles_doubao/u1")).unwrap();
+        std::fs::create_dir_all(dir.join("profiles_trae/t1")).unwrap();
+
+        let note = migrate_remove_retired_apps(&dir);
+        assert!(note.is_some(), "首次执行应有摘要: {note:?}");
+
+        // 已下线表被 DROP，国内 wb 表与数据完好
+        let table_exists = |name: &str| -> bool {
+            s.with_conn(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1",
+                )?;
+                let mut rows = stmt.query(rusqlite::params![name])?;
+                Ok(rows.next()?.is_some())
+            })
+            .unwrap_or(false)
+        };
+        assert!(!table_exists("doubao_accounts"));
+        assert!(!table_exists("buddy_ai_tokens"));
+        assert!(!table_exists("custom_models"));
+        assert!(table_exists("wb_accounts"), "国内 wb 表不得被删");
+        let wb_rows: i64 = s
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM wb_accounts", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(wb_rows, 1, "国内 wb 数据不得被删");
+
+        // kv：已下线前缀消失，国内 wb 前缀保留
+        assert!(s.kv_get_raw("doubao_pool_meta").is_none());
+        assert!(s.kv_get_raw("buddy_ai_model_catalog").is_none());
+        assert!(s.kv_get_raw("custom_models_updated_at").is_none());
+        assert_eq!(s.kv_get_raw("wb_tokens_meta").as_deref(), Some("1"));
+
+        // api_keys：已删池绑定归一为 ""（不映射到其他池），合法绑定原样
+        let keys: Value = s.kv_get("api_keys");
+        let list = keys.get("keys").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(list[0].get("bind_pool").and_then(|v| v.as_str()), Some(""));
+        assert_eq!(
+            list[1].get("bind_pool").and_then(|v| v.as_str()),
+            Some("trae")
+        );
+
+        // 目录：已下线目录并入备份，国内 profiles_trae 原地保留
+        assert!(!dir.join("profiles_doubao").exists());
+        assert!(dir.join("profiles_trae/t1").is_dir());
+
+        // 幂等：二次执行无摘要
+        assert!(migrate_remove_retired_apps(&dir).is_none());
+    }
+
+    #[test]
     fn migrate_imports_moves_and_is_idempotent() {
         let dir = tmp_dir("full");
         // 造三类数据：KV、行文档、列化流水 + 一个损坏文件
@@ -1513,8 +1855,6 @@ mod tests {
             jwt_refresh_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             qoder_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             wb_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
-            buddy_ai_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
-            doubao_pool_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
             group_defs_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
         };
         crate::vault::migrate_on_startup(&state);

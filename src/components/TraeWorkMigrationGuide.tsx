@@ -6,9 +6,9 @@ import {
   KeyRound,
   Search,
   ShieldCheck,
-} from 'lucide-react';
-import { Modal } from './ui';
-import { useAppStore } from '../store';
+} from "lucide-react";
+import { Modal } from "./ui";
+import { useAppStore } from "../store";
 
 /**
  * Trae 双应用合并升级引导（升级后首启一次性）：
@@ -26,35 +26,35 @@ export default function TraeWorkMigrationGuide() {
   // settings 步明细：优先消费结构化 settings_note（后端新版报告直传）；
   // 旧版报告（升级前已落 kv）无该字段时回退子串匹配，不误显「已跳过」
   const settingsNote =
-    report.settings_note ?? report.notes.find((n) => n.includes('trae_path'));
+    report.settings_note ?? report.notes.find((n) => n.includes("trae_path"));
   const finishedAt = new Date(report.finished_at_ms).toLocaleString();
 
   const steps: { icon: typeof Search; title: string; detail: string }[] = [
     {
       icon: Search,
-      title: '检测旧版 Trae Work 存量数据',
-      detail: '扫描旧安装路径设置与旧快照池（data/profiles）',
+      title: "检测旧版 Trae Work 存量数据",
+      detail: "扫描旧安装路径设置与旧快照池（data/profiles）",
     },
     {
       icon: KeyRound,
-      title: '迁移安装路径设置',
-      detail: settingsNote ?? '未发现旧安装路径设置（trae_path），已跳过',
+      title: "迁移安装路径设置",
+      detail: settingsNote ?? "未发现旧安装路径设置（trae_path），已跳过",
     },
     {
       icon: FolderInput,
-      title: '搬迁旧版快照池',
+      title: "搬迁旧版快照池",
       detail:
         report.moved_groups > 0
           ? `${report.moved_groups} 组快照整组迁入新池 profiles_trae（仅移动不复制，绝不覆盖）`
-          : '未发现需要搬迁的快照',
+          : "未发现需要搬迁的快照",
     },
     {
       icon: Archive,
-      title: '同名冲突槽位处理',
+      title: "同名冲突槽位处理",
       detail:
         report.legacy_groups > 0
           ? `${report.legacy_groups} 组与新池同 uid 冲突，整组保留至 profiles_trae_work_legacy（原样保留、可随时取回；确认新快照可用后可手动清理该目录）`
-          : '无同名冲突',
+          : "无同名冲突",
     },
   ];
 
@@ -76,8 +76,9 @@ export default function TraeWorkMigrationGuide() {
             <ShieldCheck size={15} /> 官方客户端已合并
           </h3>
           <p className="text-xs leading-relaxed text-sky-800 dark:text-sky-200">
-            Trae Work（TRAE SOLO CN）与 Trae CN IDE 已合并为单一客户端（Trae CN）。
-            本工具已同步收敛为单 Trae 应用，并在本次启动自动完成存量数据迁移——
+            Trae Work（TRAE SOLO CN）与 Trae CN IDE 已合并为单一客户端（Trae
+            CN）。 本工具已同步收敛为单 Trae
+            应用，并在本次启动自动完成存量数据迁移——
             全程仅移动、绝不覆盖，登录态与快照数据零丢失。
           </p>
         </section>
@@ -88,12 +89,16 @@ export default function TraeWorkMigrationGuide() {
           </h3>
           <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
             两客户端合并后，<b>旧版保存的登录快照</b>来自旧客户端的设备指纹，
-            恢复进合并版后可能触发重新登录或设备重新认证。建议把你有 Trae 账号的每个账号在客户端中依次
-            <b>手动登录</b>一遍，登录成功后回到本工具「账号管理」页点击该账号行的
-            <b>「保存当前登录态」</b>重建快照——此后的「切换」才会稳定复现登录态。
+            恢复进合并版后可能触发重新登录或设备重新认证。建议把你有 Trae
+            账号的每个账号在客户端中依次
+            <b>手动登录</b>
+            一遍，登录成功后回到本工具「账号管理」页点击该账号行的
+            <b>「保存当前登录态」</b>
+            重建快照——此后的「切换」才会稳定复现登录态。
           </p>
           <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-            ⚠ 请勿依赖旧快照直接「切换」；若切换后提示实际登录为其他账号或未登录，
+            ⚠
+            请勿依赖旧快照直接「切换」；若切换后提示实际登录为其他账号或未登录，
             按提示在客户端手动登录该账号后重新「保存当前登录态」即可修复。
           </p>
         </section>
@@ -103,10 +108,16 @@ export default function TraeWorkMigrationGuide() {
           <ol className="space-y-2.5">
             {steps.map(({ icon: Icon, title, detail }) => (
               <li key={title} className="flex items-start gap-2.5">
-                <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-500" />
+                <CheckCircle2
+                  size={16}
+                  className="mt-0.5 shrink-0 text-emerald-500"
+                />
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Icon size={13} className="text-slate-400 dark:text-zinc-500" />
+                    <Icon
+                      size={13}
+                      className="text-slate-400 dark:text-zinc-500"
+                    />
                     {title}
                   </p>
                   <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-zinc-300">

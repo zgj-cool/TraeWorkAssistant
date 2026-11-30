@@ -1466,7 +1466,10 @@ pub fn classify_upstream_error(status: u16, text: &str) -> ClassifiedError {
     // ①' 账号级风控：前置于业务码与额度泛词——上游可能在同一信封里附带
     //    额度语义（「积分已冻结」），误判 Quota 会让用户以为充值可解并继续
     //    消耗已受限账号；误判 Queued 则会让网关对受限账号反复退避重试。
-    if RISK_SIGNALS.iter().any(|signal| text.contains(signal) || body.contains(signal)) {
+    if RISK_SIGNALS
+        .iter()
+        .any(|signal| text.contains(signal) || body.contains(signal))
+    {
         return ClassifiedError::new(
             UpstreamKind::Forbidden,
             "该账号被上游风控限制（账号存在异常行为）。重新登录不会解除限制，请暂停该账号调度",
@@ -2879,11 +2882,7 @@ fn business_id_for(upstream_key: &str, session_id: &str) -> String {
 fn record_id_for(upstream_key: &str, session_id: &str) -> String {
     use sha2::{Digest, Sha256};
     if session_id.is_empty() {
-        return uuid::Uuid::new_v4()
-            .to_string()
-            .chars()
-            .take(16)
-            .collect();
+        return uuid::Uuid::new_v4().to_string().chars().take(16).collect();
     }
     let mut hasher = Sha256::new();
     hasher.update(b"qoder-record");
@@ -4245,7 +4244,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("context_length");
-        assert_eq!(got_rest, base_rest, "仅 context_length 不同，其余逐字段一致");
+        assert_eq!(
+            got_rest, base_rest,
+            "仅 context_length 不同，其余逐字段一致"
+        );
     }
 
     /// 记录键粒度（2026-11-30 修复）：一轮对话一条。
@@ -4406,13 +4408,9 @@ mod tests {
             "messages": [{"role": "user", "content": "你好"}],
             "max_tokens": 1024,
         });
-        let bytes = prepare_qoder_body_with_user_type(
-            &peek,
-            &entry,
-            "u-1",
-            "personal_professional_trial",
-        )
-        .unwrap();
+        let bytes =
+            prepare_qoder_body_with_user_type(&peek, &entry, "u-1", "personal_professional_trial")
+                .unwrap();
         let v: Value = serde_json::from_slice(&bytes).unwrap();
 
         assert_eq!(v["session_type"], "assistant");
@@ -4434,7 +4432,10 @@ mod tests {
         assert_eq!(v["business"]["relation"], json!({}));
 
         // parameters：max_new_tokens 与 max_tokens 同值；context_length 取模型窗口
-        assert_eq!(v["parameters"]["max_new_tokens"], v["parameters"]["max_tokens"]);
+        assert_eq!(
+            v["parameters"]["max_new_tokens"],
+            v["parameters"]["max_tokens"]
+        );
         assert!(v["parameters"]["context_length"].as_i64().unwrap_or(0) > 0);
 
         // chat_context 键位齐全（官方为数组/字符串/对象各就各位）
@@ -4457,7 +4458,10 @@ mod tests {
         let mc = &v["model_config"];
         assert_eq!(mc["key"], "qfmodel");
         assert!(mc.get("api_key").is_none(), "api_key 永不外发");
-        assert!(mc.get("thinking_config").is_none(), "thinking_config 会覆盖 enable_thinking");
+        assert!(
+            mc.get("thinking_config").is_none(),
+            "thinking_config 会覆盖 enable_thinking"
+        );
         assert!(mc.get("display_name").is_some(), "官方回传 display_name");
     }
 

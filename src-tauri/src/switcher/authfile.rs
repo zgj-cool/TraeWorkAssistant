@@ -50,24 +50,7 @@ pub(crate) fn wb_auth_file() -> PathBuf {
     wb_auth_dir().join(WB_AUTH_FILE_NAME)
 }
 
-/// 国际版 WorkBuddy AI auth 文件（同目录异名：workbuddy-desktop-ai.info，
-/// 与国内 workbuddy-desktop.info 共存互不干扰；2026-10-16 本机实测确认）。
-/// 由 Session::new 按 TargetApp::WorkBuddyAI 注入 sess.auth_file。
-pub(crate) fn wb_ai_auth_file() -> PathBuf {
-    wb_auth_dir().join("workbuddy-desktop-ai.info")
-}
-
-/// 国际版 CodeBuddy AI auth 文件（同目录异名推定：codebuddy-desktop-ai.info，
-/// 对齐 workbuddy → workbuddy-desktop-ai.info 命名惯例；国际客户端 auth 文件名
-/// 暂无实测证据，若推定名不存在，backup_authfile 已按 M7 将 CodeBuddy 系 L1
-/// 可选化——auth 文件缺失时跳过 L1、登录真源走 L3 vscdb，行为仍正确）。
-/// 由 Session::new 按 TargetApp::CodeBuddyAI 注入 sess.auth_file。
-pub(crate) fn cb_ai_auth_file() -> PathBuf {
-    wb_auth_dir().join("codebuddy-desktop-ai.info")
-}
-
-/// 快照槽内 auth 文件名（随会话目标而异：国内 / 国际异名共存，
-/// 备份与恢复按会话实际 auth 文件名对齐，勿再硬编码常量）
+/// 快照槽内 auth 文件名（备份与恢复按会话实际 auth 文件名对齐，勿再硬编码常量）
 fn slot_auth_name(sess: &Session) -> String {
     sess.auth_file
         .file_name()
@@ -215,10 +198,10 @@ pub fn backup_authfile(sess: &Session, slot: &str, sink: &dyn ProgressSink) -> R
     // 关闭客户端后先等 auth 文件静默（残留进程可能延迟回写旧登录，实测 3 秒后才落盘）
     wait_auth_file_quiet(&auth_file, sink);
     let dest = sess.prof.profiles_dir.join(slot);
-    // 审查修复（M7）：CodeBuddy 系（CN/AI）登录真源在 L3 vscdb，auth 文件缺失
-    // 不构成早退理由——原实现对 CodeBuddyAI 会话用国内共享 auth 文件做前置判断，
-    // 纯国际用户（无国内 WorkBuddy auth 文件）整体早退连 L3 一起跳过，切换空转
-    let is_codebuddy = matches!(sess.prof.app_name, "CodeBuddy" | "CodeBuddy AI");
+    // 审查修复（M7）：CodeBuddy 登录真源在 L3 vscdb，auth 文件缺失
+    // 不构成早退理由——纯 CodeBuddy 用户（无 WorkBuddy auth 文件）整体早退
+    // 连 L3 一起跳过，切换空转
+    let is_codebuddy = sess.prof.app_name == "CodeBuddy";
     if !auth_file.exists() && !is_codebuddy {
         // 前置早退：首次使用/从未登录场景（区别于复制失败）——不建槽、不写 meta、
         // 不动 .bak，整体返回
@@ -1811,17 +1794,15 @@ mod tests {
                 .subsec_nanos()
         ));
         let _ = std::fs::remove_dir_all(&data);
-        let mut args = RunArgs {
+        let args = RunArgs {
             action: Action::Switch,
             target_app: app,
             user_id: Some("100".into()),
             proxy_port: None,
-            include_indexeddb: false,
             expected_current_uid: String::new(),
             machine_id_override: None,
             data_dir: data.clone(),
         };
-        args.include_indexeddb = false;
         let mut sess = Session::new(&args);
         // 关键隔离：应用数据目录（~\.workbuddy）与 auth 文件路径均来自环境变量
         //（真实路径），测试统一覆盖到临时目录

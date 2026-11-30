@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface Props {
   children: ReactNode;
@@ -20,7 +20,12 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[ErrorBoundary] 渲染异常:', error, '\n组件栈:', info.componentStack);
+    console.error(
+      "[ErrorBoundary] 渲染异常:",
+      error,
+      "\n组件栈:",
+      info.componentStack,
+    );
   }
 
   render() {
@@ -28,7 +33,9 @@ export default class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 p-6 text-center dark:bg-zinc-950">
           <div className="text-4xl">😵</div>
-          <h1 className="text-lg font-semibold text-slate-800 dark:text-zinc-100">页面出现异常</h1>
+          <h1 className="text-lg font-semibold text-slate-800 dark:text-zinc-100">
+            页面出现异常
+          </h1>
           <p className="max-w-md text-sm text-slate-500 dark:text-zinc-400">
             界面渲染时发生未捕获的错误。可尝试刷新页面；若反复出现，请查看控制台日志或反馈问题。
           </p>

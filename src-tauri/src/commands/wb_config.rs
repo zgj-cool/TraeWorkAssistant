@@ -60,16 +60,12 @@ fn validate_route_config(config: &Value) -> Result<(), String> {
         })
 }
 
-// ==================== 审核模板映射（SQLite kv，按档位分区：wb / buddy-ai） ====================
+// ==================== 审核模板映射（SQLite kv，wb 档） ====================
 
-/// 模板表 KV 键按档位解析（issue #129：§4.3 分区清洗——buddy-ai 国际档独立
-/// 键，此前 get/set 硬编码 wb 键导致指纹清洗 tab 对国际档完全不生效、样本
-/// 「一键生成规则」闭环在国际档断裂）：None/"wb" → wb_template_map（wb 池与
-/// Trae 池共用）；"buddy-ai" → buddy_ai_template_map；其余档位拒绝落库
+/// 模板表 KV 键按档位解析（None/"wb" → wb_template_map；其余档位拒绝落库）
 fn template_kv_key(tier: Option<&str>) -> Result<&'static str, String> {
     match tier {
         None | Some("wb") => Ok("wb_template_map"),
-        Some("buddy-ai") => Ok("buddy_ai_template_map"),
         Some(other) => Err(format!("未知清洗规则档位: {other}")),
     }
 }
@@ -89,7 +85,7 @@ pub fn wb_template_map_set(
 }
 
 fn template_map_get_at(data_dir: &std::path::Path, tier: Option<&str>) -> Result<Value, String> {
-    // SQLite 化（P2）：kv `wb_template_map`；buddy-ai 档独立键（issue #129）。
+    // SQLite 化（P2）：kv `wb_template_map`。
     // 无自定义（KV 缺失或 templates 空 = load_templates 走纯默认）时回显内置
     // 默认规则并标记 builtin:true——前端「指纹清洗」tab 以此展示生效中规则；
     // 保存后成为自定义覆盖表（合并语义：默认表全量生效，自定义按 from 覆盖/
@@ -355,26 +351,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// issue #129：档位分区——buddy-ai 档写独立键与 wb 键互不影响，内置默认
-    /// 两档共享；未知档位拒绝落库
+    /// 档位键解析：tier 缺省与显式 "wb" 同键；未知档位拒绝落库
     #[test]
     fn template_map_tier_keys_are_isolated() {
         let dir = tmp_dir("tpl_tier");
-        template_map_set_at(
-            &dir,
-            Some("buddy-ai"),
-            &json!({"templates": [{"from": "a", "to": "b"}]}),
-        )
-        .unwrap();
-        // buddy-ai 键写入生效（自定义态）
-        let intl = template_map_get_at(&dir, Some("buddy-ai")).unwrap();
-        assert_eq!(intl["builtin"], json!(false));
-        assert_eq!(intl["templates"][0]["from"], json!("a"));
-        // wb 键不受影响（仍 builtin 回显）
-        assert_eq!(
-            template_map_get_at(&dir, None).unwrap()["builtin"],
-            json!(true)
-        );
         // tier 缺省与显式 "wb" 同键
         template_map_set_at(
             &dir,

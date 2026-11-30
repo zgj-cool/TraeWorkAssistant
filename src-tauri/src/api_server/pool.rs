@@ -70,16 +70,6 @@ impl PoolStrategy {
         })
     }
 
-    /// Buddy 国际版（buddy-ai）池生效策略：独立配置优先；空 = 跟随 Trae 池。
-    /// 隔离理由同 resolve_qoder
-    pub fn resolve_buddy_ai(strategy: &str, buddy_ai_strategy: &str) -> Self {
-        Self::parse(if buddy_ai_strategy.is_empty() {
-            strategy
-        } else {
-            buddy_ai_strategy
-        })
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ExpireFirst => "expire_first",
@@ -169,7 +159,6 @@ pub struct PoolEntry {
     // ── WorkBuddy 上游凭证头字段（T2.1；SOLO 账号为空串/false）──
     pub domain: String,
     pub enterprise_id: String,
-    pub global_region: bool,
     /// refresh_token 已判定失效（F-78 批次 3）：同步自 RawAccount.refresh_token_invalid，
     /// 与 disabled 联动（重新 OAuth 登录后 sync 自动恢复）
     pub refresh_invalid: bool,
@@ -622,7 +611,6 @@ impl ApiPool {
                         cb_trips: 0,
                         domain: String::new(),
                         enterprise_id: String::new(),
-                        global_region: false,
                         refresh_invalid,
                     },
                 );
@@ -686,10 +674,10 @@ impl ApiPool {
     /// 携带区域/企业域信息供上游 headers 使用
     pub fn sync_from_wb(&self, accounts: &[WbSyncAccount], enabled: &[String]) {
         let mut entries = safe_lock(&self.entries);
-        // 仅替换 WB 形态的条目：以 domain/global_region 任一非空/true 识别。
+        // 仅替换 WB 形态的条目：以 domain 非空识别。
         // 实际部署中 SOLO 与 WB 不同时入池（api 服务单实例二选一上游），
         // 但这里保持防御性：不清空非 WB 条目。
-        entries.retain(|_, e| e.domain.is_empty() && !e.global_region);
+        entries.retain(|_, e| e.domain.is_empty());
         let enabled_set: HashSet<&str> = enabled.iter().map(|s| s.as_str()).collect();
         for a in accounts {
             if !enabled_set.contains(a.uid.as_str()) || a.token.is_empty() {
@@ -717,7 +705,6 @@ impl ApiPool {
                     cb_trips: 0,
                     domain: a.domain.clone(),
                     enterprise_id: a.enterprise_id.clone(),
-                    global_region: a.global_region,
                     refresh_invalid: false,
                 },
             );
@@ -764,7 +751,6 @@ impl ApiPool {
                     cb_trips: 0,
                     domain: String::new(),
                     enterprise_id: String::new(),
-                    global_region: false,
                     refresh_invalid: false,
                 },
             );
@@ -794,7 +780,6 @@ impl ApiPool {
                 machine_id: e.machine_id.clone(),
                 domain: e.domain.clone(),
                 enterprise_id: e.enterprise_id.clone(),
-                global_region: e.global_region,
                 // 专一/粘性锁定：忽略 busy 过滤（语义即「锁定即用」），无条件绑定
                 over_limit: true,
             })
@@ -922,7 +907,6 @@ impl ApiPool {
             machine_id: picked.machine_id.clone(),
             domain: picked.domain.clone(),
             enterprise_id: picked.enterprise_id.clone(),
-            global_region: picked.global_region,
             // busy_fallback 降级（全候选 busy 取 in-flight 最小者）保留「不过载拒绝」
             // 既有语义 → 无条件绑定；正常路径交由路由侧 CAS 复核
             over_limit: busy_fallback,
@@ -1048,7 +1032,6 @@ impl ApiPool {
             machine_id: picked.machine_id.clone(),
             domain: picked.domain.clone(),
             enterprise_id: picked.enterprise_id.clone(),
-            global_region: picked.global_region,
             // 让位候选取自快照空闲集：绑定语义交路由侧 CAS 复核（TOCTOU 收紧）
             over_limit: false,
         };
@@ -1504,10 +1487,9 @@ pub struct PickedAccount {
     pub jwt: String,
     pub device_id: String,
     pub machine_id: String,
-    // WorkBuddy 上游凭证头字段（T2.1；SOLO 账号为空串/false）
+    // WorkBuddy 上游凭证头字段（T2.1；SOLO 账号为空串）
     pub domain: String,
     pub enterprise_id: String,
-    pub global_region: bool,
     /// 绑定语义标记（审查 P1-4 TOCTOU 收紧）：true = 按既有语义无条件绑定
     /// （专一/粘性锁定、busy_fallback 降级——拒绝会破坏其锁定/兜底语义）；
     /// false = 路由侧绑定时经 CAS 复核「在途 < 并发上限」，已满则换下一候选
@@ -1521,7 +1503,6 @@ pub struct WbSyncAccount {
     pub token: String,
     pub domain: String,
     pub enterprise_id: String,
-    pub global_region: bool,
     pub credits: Option<f64>,
     /// 最早积分包到期（Unix 秒，Buddy 不分包类型，issue #28）；None = 无到期约束
     pub credits_expire_at: Option<i64>,
@@ -2220,19 +2201,14 @@ mod tests {
 
     #[test]
     fn other_pools_still_follow_trae_strategy() {
-        // 隔离性：Qoder / buddy-ai 池空配置仍跟随 Trae 池（只有 WB 池改默认）
+        // 隔离性：Qoder 池空配置仍跟随 Trae 池（只有 WB 池改默认）
         assert_eq!(
             PoolStrategy::resolve_qoder("weighted", ""),
             PoolStrategy::Weighted
         );
-        assert_eq!(PoolStrategy::resolve_buddy_ai("p2c", ""), PoolStrategy::P2C);
         // Trae 池空 → 默认 expire_first（行为不变）
         assert_eq!(
             PoolStrategy::resolve_qoder("", ""),
-            PoolStrategy::ExpireFirst
-        );
-        assert_eq!(
-            PoolStrategy::resolve_buddy_ai("", ""),
             PoolStrategy::ExpireFirst
         );
         // 显式配置优先（行为不变）
@@ -2516,7 +2492,6 @@ mod tests {
             cb_trips: 0,
             domain: String::new(),
             enterprise_id: String::new(),
-            global_region: false,
             refresh_invalid: false,
         };
         let e_b = crate::api_server::pool::PoolEntry {
@@ -2541,7 +2516,6 @@ mod tests {
                 cb_trips: 0,
                 domain: String::new(),
                 enterprise_id: String::new(),
-                global_region: false,
                 refresh_invalid: false,
             }
         };
@@ -2602,7 +2576,6 @@ mod tests {
             cb_trips: 0,
             domain: String::new(),
             enterprise_id: String::new(),
-            global_region: false,
             refresh_invalid: false,
         }
     }
@@ -2857,7 +2830,6 @@ mod tests {
                 token: "tk".into(),
                 domain: "workbuddy.ai".into(),
                 enterprise_id: "e1".into(),
-                global_region: true,
                 credits: Some(50.0),
                 credits_expire_at: None,
                 credits_fetched_at: None,
@@ -2871,7 +2843,6 @@ mod tests {
             .pick_excluding_constrained(&HashSet::new(), None, None)
             .unwrap();
         assert_eq!(picked.uid, "wb-abc");
-        assert!(picked.global_region);
         assert_eq!(picked.domain, "workbuddy.ai");
         assert_eq!(picked.enterprise_id, "e1");
         // needs_relogin → Forbidden，不参与取号
@@ -2883,7 +2854,6 @@ mod tests {
                 token: "tk".into(),
                 domain: String::new(),
                 enterprise_id: String::new(),
-                global_region: false,
                 credits: None,
                 credits_expire_at: None,
                 credits_fetched_at: None,
@@ -3115,7 +3085,6 @@ mod tests {
                 token: "tk".into(),
                 domain: "d".into(),
                 enterprise_id: String::new(),
-                global_region: false,
                 credits: Some(10.0),
                 credits_expire_at: Some(1_234_567_890),
                 credits_fetched_at: None,

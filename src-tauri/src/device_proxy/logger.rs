@@ -434,7 +434,11 @@ impl RequestLogger {
                 "--- Request Body ({} bytes, decoded {} bytes{}) ---\n",
                 req_body.len(),
                 plain.len(),
-                if plain.len() > preview_max { "，已截断" } else { "" }
+                if plain.len() > preview_max {
+                    "，已截断"
+                } else {
+                    ""
+                }
             ));
             out.push_str(&mask_body(preview));
             if plain.len() > preview_max {

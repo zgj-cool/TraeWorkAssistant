@@ -58,113 +58,61 @@ use crate::api_server::routes::{anthropic_error, openai_error, stream_msg_or_fal
 #[derive(Clone)]
 pub(crate) struct WbView {
     pub state: Arc<ApiSharedState>,
-    /// true = buddy-ai（国际版独立池）档
-    pub buddy_ai: bool,
 }
 
 impl WbView {
-    /// CN Buddy 档视图（现状路径，行为与改造前完全一致）
+    /// Buddy 池视图
     pub fn wb(state: Arc<ApiSharedState>) -> Self {
-        Self {
-            state,
-            buddy_ai: false,
-        }
+        Self { state }
     }
 
-    /// Intl buddy-ai 档视图
-    pub fn intl(state: Arc<ApiSharedState>) -> Self {
-        Self {
-            state,
-            buddy_ai: true,
-        }
-    }
-
-    pub fn new(state: Arc<ApiSharedState>, buddy_ai: bool) -> Self {
-        if buddy_ai {
-            Self::intl(state)
-        } else {
-            Self::wb(state)
-        }
+    pub fn new(state: Arc<ApiSharedState>) -> Self {
+        Self { state }
     }
 
     /// 家族池视图（执行路径取号/记账/冷却全走此池）
     pub fn route_pool(&self) -> &super::pool::ApiPool {
-        if self.buddy_ai {
-            &self.state.buddy_ai_pool
-        } else {
-            &self.state.wb_pool
-        }
+        &self.state.wb_pool
     }
 
     /// 家族显式会话粘性存储视图
     pub fn route_sticky(&self) -> &super::wb_sticky::StickyStore {
-        if self.buddy_ai {
-            &self.state.buddy_ai_sticky
-        } else {
-            &self.state.wb_sticky
-        }
+        &self.state.wb_sticky
     }
 
-    /// 家族竞速对冲阈值视图（per-pool 独立配置：CN 用 wb_hedge_threshold_ms，
-    /// Intl 用 buddy_ai_hedge_threshold_ms；0 = 关闭对冲）
+    /// 家族竞速对冲阈值视图（per-pool 独立配置；0 = 关闭对冲）
     pub fn route_hedge_ms(&self) -> u64 {
-        if self.buddy_ai {
-            self.state
-                .buddy_ai_hedge_threshold_ms
-                .load(std::sync::atomic::Ordering::Relaxed)
-        } else {
-            self.state
-                .wb_hedge_threshold_ms
-                .load(std::sync::atomic::Ordering::Relaxed)
-        }
+        self.state
+            .wb_hedge_threshold_ms
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// 家族模型级冷却表视图（独立实例：CN/Intl 同名模型不混轮）
+    /// 家族模型级冷却表视图
     pub fn route_model_cooldowns(&self) -> &Mutex<std::collections::HashMap<String, (i64, u32)>> {
-        if self.buddy_ai {
-            &self.state.buddy_ai_model_cooldowns
-        } else {
-            &self.state.model_cooldowns
-        }
+        &self.state.model_cooldowns
     }
 
     /// 家族账号×模型冷却表视图（issue #206：429/SoftRate 记 (uid, model) 对，
-    /// 不钉账号级 until；CN/Intl 独立实例同 §4.2）
+    /// 不钉账号级 until）
     pub fn route_account_model_cooldowns(
         &self,
     ) -> &Mutex<std::collections::HashMap<(String, String), i64>> {
-        if self.buddy_ai {
-            &self.state.buddy_ai_account_model_cooldowns
-        } else {
-            &self.state.wb_account_model_cooldowns
-        }
+        &self.state.wb_account_model_cooldowns
     }
 
     /// 池标签（请求日志 pool 列 + Key 白名单约束作用域）
     pub fn pool_label(&self) -> &'static str {
-        if self.buddy_ai {
-            "buddy-ai"
-        } else {
-            "buddy"
-        }
+        "buddy"
     }
 
-    /// 记账桶（§3.1 硬约束 5：Intl 用量与国内分账）
+    /// 记账桶
     pub fn usage_bucket(&self) -> super::usage::UsageBucket {
-        if self.buddy_ai {
-            super::usage::UsageBucket::BuddyAi
-        } else {
-            super::usage::UsageBucket::Wb
-        }
+        super::usage::UsageBucket::Wb
     }
 
-    /// 显式会话粘性是否生效（§4.2：buddy-ai 档独立开关，默认关；wb 档恒开）
+    /// 显式会话粘性是否生效（wb 档恒开）
     pub fn sticky_on(&self) -> bool {
-        !self.buddy_ai
-            || self
-                .state
-                .buddy_ai_sticky_enabled
-                .load(std::sync::atomic::Ordering::Relaxed)
+        true
     }
 
     /// 粘性解析（带开关门控；关闭时恒 None，不读陈旧绑定）
@@ -183,13 +131,9 @@ impl WbView {
         self.route_sticky().bind(key, uid, conv_id, now);
     }
 
-    /// 家族清洗模板键（§4.3 分区：wb_template_map | buddy_ai_template_map）
+    /// 清洗模板键
     pub fn templates_key(&self) -> &'static str {
-        if self.buddy_ai {
-            "buddy_ai_template_map"
-        } else {
-            "wb_template_map"
-        }
+        "wb_template_map"
     }
 }
 
@@ -236,24 +180,16 @@ pub(crate) fn gen_conv_id() -> String {
 
 // ==================== 模型级冷却（T2.7/F-34） ====================
 
-/// 模型是否处于冷却中；返回剩余秒数（视图感知：buddy-ai 档读独立冷却表）
+/// 模型是否处于冷却中；返回剩余秒数
 pub fn model_cooling_remaining(state: &WbView, model: &str) -> Option<i64> {
-    model_cooldown_remaining_on(state, state.buddy_ai, model)
+    model_cooldown_remaining_on(state, model)
 }
 
 /// 指定池档的模型冷却剩余秒数（issue #159 归因用）：不经 WbView 直接按 buddy_ai
 /// 布尔选冷却表——routes.rs 侧仅有 ApiSharedState（无视图上下文），池健康预检
 /// （dispatch pool_health）与此处读同一张表，归因才准确
-pub(crate) fn model_cooldown_remaining_on(
-    state: &ApiSharedState,
-    buddy_ai: bool,
-    model: &str,
-) -> Option<i64> {
-    let map = safe_lock(if buddy_ai {
-        &state.buddy_ai_model_cooldowns
-    } else {
-        &state.model_cooldowns
-    });
+pub(crate) fn model_cooldown_remaining_on(state: &ApiSharedState, model: &str) -> Option<i64> {
+    let map = safe_lock(&state.model_cooldowns);
     let (until, _) = map.get(model)?;
     let now = now_ts();
     if *until > now {
@@ -1066,7 +1002,6 @@ fn race_first_byte(
             token: picked2.jwt.clone(),
             domain: picked2.domain.clone(),
             enterprise_id: picked2.enterprise_id.clone(),
-            global_region: picked2.global_region,
         };
         let reader2 = wb_upstream::make_wb_request_with_ids(&creds2, &ids2, &body).ok()?;
         *hedge_uid_slot.borrow_mut() = Some(picked2.uid.clone());
@@ -1225,7 +1160,6 @@ pub(crate) fn budget_retry_round(
 
 pub fn wb_stream_chat(
     state: Arc<ApiSharedState>,
-    buddy_ai: bool,
     body_vec: Vec<u8>,
     model: String,
     start_ts: Instant,
@@ -1278,8 +1212,8 @@ pub fn wb_stream_chat(
             });
         }
 
-        // wb 族池视图（§3.2）：Buddy（CN）/ BuddyAI（Intl）共用执行内核
-        let view = WbView::new(state, buddy_ai);
+        // wb 族池视图（§3.2）
+        let view = WbView::new(state);
         run_wb_stream(
             &view, &body_vec, &model, proto, &key_id, &chat_id, &tx, start_ts, guard, &encoded,
             &fallback,
@@ -1307,7 +1241,6 @@ pub fn wb_stream_chat(
 #[allow(clippy::too_many_arguments)]
 pub fn wb_pseudo_stream(
     state: Arc<ApiSharedState>,
-    buddy_ai: bool,
     body_vec: Vec<u8>,
     model: String,
     start_ts: Instant,
@@ -1361,10 +1294,9 @@ pub fn wb_pseudo_stream(
             });
         }
 
-        // wb 族池视图（§3.2）：Buddy（CN）/ BuddyAI（Intl）共用执行内核；
-        // Sse sink 成功就地合成下发，耗尽/Fatal 均内核内错误帧收尾（Json sink
-        // 的 Fatal Err 由 wb_aggregate_chat 外层映射 HTTP 错误响应）
-        let view = WbView::new(state, buddy_ai);
+        // wb 族池视图（§3.2）：Sse sink 成功就地合成下发，耗尽/Fatal 均内核内错误帧收尾
+        // （Json sink 的 Fatal Err 由 wb_aggregate_chat 外层映射 HTTP 错误响应）
+        let view = WbView::new(state);
         // Err 仅 Fatal 会抵达（成功/耗尽/移交均已就地收尾或发帧）——Sse 出口已在
         // 内核内发帧，此处无需再处理
         let _ = run_wb_aggregate_inner(
@@ -1572,7 +1504,7 @@ pub(crate) fn run_wb_stream(
                 None => {
                     // issue #213 阶段2：预算重开轮换——tried 耗尽且未达 budget 时
                     // 清空非冷却账号 + 抖动退避后重开（0 = 旧行为，直接落收尾）
-                    let budget = state.retry_budget(state.buddy_ai);
+                    let budget = state.retry_budget();
                     let rounds = budget_used;
                     if let Some(new_tried) =
                         budget_retry_round(&state, &tried, model, rounds, budget)
@@ -1828,7 +1760,6 @@ pub(crate) fn run_wb_stream(
             token: picked.jwt.clone(),
             domain: picked.domain.clone(),
             enterprise_id: picked.enterprise_id.clone(),
-            global_region: picked.global_region,
         };
 
         let mut same_attempt: u32 = 0;
@@ -1884,16 +1815,15 @@ pub(crate) fn run_wb_stream(
                         Box::new(win.lines) as Box<dyn Iterator<Item = String> + Send>,
                     );
                     // Buddy 上游 usage 自带真实 credit，原样透传（不估算）
-                    let (error_info, sent_any, failed_inline, usage) =
-                        wb_sse::stream_forward_ex(
-                            win_lines,
-                            tx,
-                            proto,
-                            chat_id,
-                            model,
-                            encoded,
-                            tool_alias.as_ref(),
-                        );
+                    let (error_info, sent_any, failed_inline, usage) = wb_sse::stream_forward_ex(
+                        win_lines,
+                        tx,
+                        proto,
+                        chat_id,
+                        model,
+                        encoded,
+                        tool_alias.as_ref(),
+                    );
                     // P2-2：竞速桥接行源的读错误在共享槽（wb_sse 只见桥 EOF）——
                     // 合并为传输掐断哨兵，按账号无关故障处置
                     let error_info = merge_transport_cut_info(error_info, &win.read_slot);
@@ -2298,11 +2228,10 @@ pub(crate) fn run_wb_stream(
                             // T2.6：401 → 刷新一次凭证后同号重试（每账号每请求一次）
                             if status == 401 && !refreshed.contains(&picked.uid) {
                                 refreshed.insert(picked.uid.clone());
-                                match wb_upstream::refresh_access_token_for(
+                                match wb_upstream::refresh_access_token(
                                     &state.data_dir,
                                     &picked.uid,
                                     Some(&creds.token),
-                                    state.buddy_ai,
                                 ) {
                                     Ok(new_token) => {
                                         state.route_pool().update_jwt(&picked.uid, &new_token);
@@ -2605,7 +2534,7 @@ pub(crate) fn run_wb_aggregate_inner(
                 None => {
                     // issue #213 阶段2：预算重开轮换（口径同 run_wb_stream 流式
                     // 路径——聚合/伪流式两出口共用本内核）
-                    let budget = state.retry_budget(state.buddy_ai);
+                    let budget = state.retry_budget();
                     let rounds = budget_used;
                     if let Some(new_tried) =
                         budget_retry_round(&state, &tried, model, rounds, budget)
@@ -2801,7 +2730,6 @@ pub(crate) fn run_wb_aggregate_inner(
             token: picked.jwt.clone(),
             domain: picked.domain.clone(),
             enterprise_id: picked.enterprise_id.clone(),
-            global_region: picked.global_region,
         };
 
         let mut same_attempt: u32 = 0;
@@ -2900,8 +2828,7 @@ pub(crate) fn run_wb_aggregate_inner(
                             state.sticky_bind(&sticky_key, win_uid, &conv_id, now_ts());
                             state.route_sticky().save(&state.data_dir);
                             // 真实积分入日志（Buddy 上游自带 credit/original_credits）
-                            let (cr, ocred) =
-                                super::credit::extract_billing(r.get("usage"));
+                            let (cr, ocred) = super::credit::extract_billing(r.get("usage"));
                             state.logger.log_request_billing(
                                 state.pool_label(),
                                 "POST",
@@ -3144,11 +3071,10 @@ pub(crate) fn run_wb_aggregate_inner(
                         RetryAction::SwitchKey => {
                             if status == 401 && !refreshed.contains(&picked.uid) {
                                 refreshed.insert(picked.uid.clone());
-                                match wb_upstream::refresh_access_token_for(
+                                match wb_upstream::refresh_access_token(
                                     &state.data_dir,
                                     &picked.uid,
                                     Some(&creds.token),
-                                    state.buddy_ai,
                                 ) {
                                     Ok(new_token) => {
                                         state.route_pool().update_jwt(&picked.uid, &new_token);
@@ -3262,7 +3188,6 @@ pub(crate) fn run_wb_aggregate_inner(
 /// 口径映射状态码/错误体（Fatal 透传上游状态码 + proto 分流错误体）。
 pub async fn wb_aggregate_chat(
     state: Arc<ApiSharedState>,
-    buddy_ai: bool,
     body_vec: Vec<u8>,
     model: String,
     stream: bool,
@@ -3278,7 +3203,7 @@ pub async fn wb_aggregate_chat(
     let encoded_inner = encoded.clone();
     let result = super::stream_runtime()
         .spawn_blocking(move || {
-            let view = WbView::new(state, buddy_ai);
+            let view = WbView::new(state);
             run_wb_aggregate_inner(
                 &view,
                 &body_vec,
@@ -3894,7 +3819,6 @@ fn synth_openai_text(tx: &SseTx, completion: &Value, chat_id: &str, model: &str)
 /// Key 约束/分级重试与非流式管线同一套规则。
 pub async fn wb_tool_exec_chat(
     state: Arc<ApiSharedState>,
-    buddy_ai: bool,
     mut chat_body: Value,
     model: String,
     stream: bool,
@@ -3911,7 +3835,7 @@ pub async fn wb_tool_exec_chat(
         let mut guard = guard;
         let model = model_inner;
         // wb 族池视图（§3.2）：影子化分流（同 wb_aggregate_chat 注释）
-        let state = WbView::new(state, buddy_ai);
+        let state = WbView::new(state);
         // 请求日志附带的 API Key 展示名（匿名/未知 → 空串，日志显示 "-"）
         let key_name = super::api_keys::key_name_for(&state.data_dir, &key_id);
         let templates = load_templates(&state);
@@ -4010,7 +3934,6 @@ pub async fn wb_tool_exec_chat(
                 token: picked.jwt.clone(),
                 domain: picked.domain.clone(),
                 enterprise_id: picked.enterprise_id.clone(),
-                global_region: picked.global_region,
             };
             let mut same_attempt: u32 = 0;
 
@@ -4274,7 +4197,7 @@ pub async fn wb_tool_exec_chat(
                             RetryAction::SwitchKey => {
                                 if status == 401 && !refreshed.contains(&picked.uid) {
                                     refreshed.insert(picked.uid.clone());
-                                    match wb_upstream::refresh_access_token_for(&state.data_dir, &picked.uid, Some(&creds.token), state.buddy_ai) {
+                                    match wb_upstream::refresh_access_token(&state.data_dir, &picked.uid, Some(&creds.token)) {
                                         Ok(new_token) => {
                                             state.route_pool().update_jwt(&picked.uid, &new_token);
                                             creds.token = new_token;

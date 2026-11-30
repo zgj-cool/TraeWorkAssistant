@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from "react";
 import {
   Camera,
   Download,
@@ -21,37 +21,45 @@ import {
   Trash2,
   Upload,
   Zap,
-} from 'lucide-react';
-import PageHeader from '../components/PageHeader';
-import SwitchProgressPanel from '../components/SwitchProgressPanel';
-import { Badge, EmptyState, Modal } from '../components/ui';
-import { open, save } from '@tauri-apps/plugin-dialog';
-import { useAppStore } from '../store';
-import { api } from '../lib/tauri';
-import { withMinDelay } from '../lib/delay';
-import { copyText } from '../lib/clipboard';
-import type { AccountView, DiscoveredAccount, ImportPreview, TagView } from '../types';
-import { AddAccountModal } from './accounts/AddAccountModal';
-import { CooldownBadge } from './accounts/CooldownBadge';
-import { PoolStatusBadge } from './accounts/PoolStatusBadge';
-import { usePoolStatus } from '../hooks/usePoolStatus';
-import { CreditCell } from './accounts/CreditCell';
-import { CreditsExpireBadge } from './accounts/CreditsExpireBadge';
-import { DeleteAccountConfirmModal, DeleteSlotConfirmModal } from './accounts/DeleteConfirmModals';
-import { DiscoverModal } from './accounts/DiscoverModal';
-import { EditAccountModal } from './accounts/EditAccountModal';
-import { GroupSelect } from './accounts/GroupSelect';
-import { GroupsModal, computePoolBadges } from './accounts/GroupsModal';
-import { TagChips } from './accounts/TagSelect';
-import { AccountTagsEditModal, TagsModal } from './accounts/TagsModal';
-import { HelpModal } from './accounts/HelpModal';
-import { ImportPreviewModal } from './accounts/ImportPreviewModal';
-import { JwtStatusBadge } from './accounts/JwtStatusBadge';
-import { JwtViewModal } from './accounts/JwtViewModal';
-import { OAuthLoginModal } from './accounts/OAuthLoginModal';
-import { PayIdentityBadge } from './accounts/PayIdentityBadge';
-import { ProfileModal } from './accounts/SnapshotModal';
-import { RefreshTokenBadge } from './accounts/RefreshTokenBadge';
+} from "lucide-react";
+import PageHeader from "../components/PageHeader";
+import SwitchProgressPanel from "../components/SwitchProgressPanel";
+import { Badge, EmptyState, Modal } from "../components/ui";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { useAppStore } from "../store";
+import { api } from "../lib/tauri";
+import { withMinDelay } from "../lib/delay";
+import { copyText } from "../lib/clipboard";
+import type {
+  AccountView,
+  DiscoveredAccount,
+  ImportPreview,
+  TagView,
+} from "../types";
+import { AddAccountModal } from "./accounts/AddAccountModal";
+import { CooldownBadge } from "./accounts/CooldownBadge";
+import { PoolStatusBadge } from "./accounts/PoolStatusBadge";
+import { usePoolStatus } from "../hooks/usePoolStatus";
+import { CreditCell } from "./accounts/CreditCell";
+import { CreditsExpireBadge } from "./accounts/CreditsExpireBadge";
+import {
+  DeleteAccountConfirmModal,
+  DeleteSlotConfirmModal,
+} from "./accounts/DeleteConfirmModals";
+import { DiscoverModal } from "./accounts/DiscoverModal";
+import { EditAccountModal } from "./accounts/EditAccountModal";
+import { GroupSelect } from "./accounts/GroupSelect";
+import { GroupsModal, computePoolBadges } from "./accounts/GroupsModal";
+import { TagChips } from "./accounts/TagSelect";
+import { AccountTagsEditModal, TagsModal } from "./accounts/TagsModal";
+import { HelpModal } from "./accounts/HelpModal";
+import { ImportPreviewModal } from "./accounts/ImportPreviewModal";
+import { JwtStatusBadge } from "./accounts/JwtStatusBadge";
+import { JwtViewModal } from "./accounts/JwtViewModal";
+import { OAuthLoginModal } from "./accounts/OAuthLoginModal";
+import { PayIdentityBadge } from "./accounts/PayIdentityBadge";
+import { ProfileModal } from "./accounts/SnapshotModal";
+import { RefreshTokenBadge } from "./accounts/RefreshTokenBadge";
 
 export default function Accounts() {
   const accounts = useAppStore((s) => s.accounts);
@@ -86,9 +94,9 @@ export default function Accounts() {
   const oauthLogin = useAppStore((s) => s.oauthLogin);
   const refreshProfiles = useAppStore((s) => s.refreshProfiles);
   // 运行期限流/冷却徽标（issue #178）：429 软冷却/积分耗尽硬冷却只在网关内存池，联表注入
-  const poolStatus = usePoolStatus('trae');
+  const poolStatus = usePoolStatus("trae");
 
-  const [filter, setFilter] = useState<string>('all');
+  const [filter, setFilter] = useState<string>("all");
   const [addOpen, setAddOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   // 共享标签体系（P1 需求③）：定义列表 + 全量 uid→tag_ids 映射 + 编辑弹框目标
@@ -108,14 +116,17 @@ export default function Accounts() {
   // F-08 自动发现：扫描本机 Trae 应用 storage.json 的登录账号
   const [scanOpen, setScanOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [discovered, setDiscovered] = useState<DiscoveredAccount[] | null>(null);
+  const [discovered, setDiscovered] = useState<DiscoveredAccount[] | null>(
+    null,
+  );
   // 正在入池的账号（per-item loading，防重复点击）
   const [addingUid, setAddingUid] = useState<string | null>(null);
   // 导入账号进行中（按钮 loading，防重复点击）
   const [importing, setImporting] = useState(false);
   // F-46 导入预览：文件内容 + 预览数据 + 勾选的账号下标
-  const [importContent, setImportContent] = useState('');
-  const [importPreviewData, setImportPreviewData] = useState<ImportPreview | null>(null);
+  const [importContent, setImportContent] = useState("");
+  const [importPreviewData, setImportPreviewData] =
+    useState<ImportPreview | null>(null);
   const [importSelected, setImportSelected] = useState<Set<number>>(new Set());
   // 删除确认（禁 window.confirm，红线）：删除账号 / 删除快照
   const [deleteTarget, setDeleteTarget] = useState<AccountView | null>(null);
@@ -144,7 +155,10 @@ export default function Accounts() {
     const timer = setTimeout(() => {
       setLockTimedOut(true);
       clearSwitchLocks();
-      toast('warn', '切换/保存超过 90 秒未收到完成事件，已解除按钮锁定；结果请以日志与列表状态为准');
+      toast(
+        "warn",
+        "切换/保存超过 90 秒未收到完成事件，已解除按钮锁定；结果请以日志与列表状态为准",
+      );
     }, 90_000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,7 +172,7 @@ export default function Accounts() {
       setDiscovered(list);
     } catch (err) {
       setDiscovered([]);
-      toast('error', `扫描本机账号失败：${String(err)}`);
+      toast("error", `扫描本机账号失败：${String(err)}`);
     } finally {
       setScanning(false);
     }
@@ -168,13 +182,19 @@ export default function Accounts() {
     if (addingUid) return;
     setAddingUid(d.user_id);
     try {
-      await api.accounts.addDiscovered(d.user_id, '', d.app, d.dc_uid, d.uid_confident);
-      toast('success', `账号 ${d.user_id} 已加入账号池`);
+      await api.accounts.addDiscovered(
+        d.user_id,
+        "",
+        d.app,
+        d.dc_uid,
+        d.uid_confident,
+      );
+      toast("success", `账号 ${d.user_id} 已加入账号池`);
       const list = await api.accounts.discover();
       setDiscovered(list);
       void refreshAccounts();
     } catch (err) {
-      toast('error', `加入失败：${String(err)}`);
+      toast("error", `加入失败：${String(err)}`);
     } finally {
       setAddingUid(null);
     }
@@ -200,8 +220,8 @@ export default function Accounts() {
   };
 
   const filtered = useMemo(() => {
-    if (filter === 'all') return accounts;
-    if (filter === 'ungrouped') return accounts.filter((a) => !a.group_id);
+    if (filter === "all") return accounts;
+    if (filter === "ungrouped") return accounts.filter((a) => !a.group_id);
     return accounts.filter((a) => a.group_id === filter);
   }, [accounts, filter]);
 
@@ -212,7 +232,7 @@ export default function Accounts() {
       setTagDefs(defs);
       setTagMap(map);
     } catch (err) {
-      toast('error', `标签加载失败：${String(err)}`);
+      toast("error", `标签加载失败：${String(err)}`);
     }
   };
   const saveAccountTags = async (uid: string, ids: string[]) => {
@@ -220,9 +240,9 @@ export default function Accounts() {
       await api.tags.setAccountTags(uid, ids);
       await refreshTags();
       await refreshAccounts();
-      toast('success', '标签已更新');
+      toast("success", "标签已更新");
     } catch (err) {
-      toast('error', `标签保存失败：${String(err)}`);
+      toast("error", `标签保存失败：${String(err)}`);
       throw err;
     }
   };
@@ -275,15 +295,15 @@ export default function Accounts() {
 
   const copyJwt = async (jwt: string) => {
     if (await copyText(jwt)) {
-      toast('success', 'JWT 已复制到剪贴板');
+      toast("success", "JWT 已复制到剪贴板");
     } else {
-      toast('error', '复制失败，请手动选择文本复制');
+      toast("error", "复制失败，请手动选择文本复制");
     }
   };
 
   const exportAccounts = () => {
     if (accounts.length === 0) {
-      toast('warn', '没有账号可导出');
+      toast("warn", "没有账号可导出");
       return;
     }
     // 凭证导出强确认（审查 P0-2；禁 window.confirm，红线）：导出文件恒含明文 JWT / refreshToken
@@ -295,16 +315,19 @@ export default function Accounts() {
     try {
       const payload = await api.accounts.exportRaw();
       const content = JSON.stringify(payload, null, 2);
-      const fileStamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+      const fileStamp = new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace(/[T:]/g, "-");
       const filePath = await save({
         defaultPath: `trae-accounts-${fileStamp}.json`,
-        filters: [{ name: 'JSON', extensions: ['json'] }],
+        filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!filePath) return;
       await api.misc.writeTextFile(filePath, content);
-      toast('success', `已导出 ${accounts.length} 个账号到 ${filePath}`);
+      toast("success", `已导出 ${accounts.length} 个账号到 ${filePath}`);
     } catch (err) {
-      toast('error', `导出失败：${String(err)}`);
+      toast("error", `导出失败：${String(err)}`);
     }
   };
 
@@ -314,24 +337,28 @@ export default function Accounts() {
     try {
       const filePath = await open({
         multiple: false,
-        filters: [{ name: 'JSON', extensions: ['json'] }],
+        filters: [{ name: "JSON", extensions: ["json"] }],
       });
-      if (!filePath || typeof filePath !== 'string') return;
+      if (!filePath || typeof filePath !== "string") return;
       const content = await api.misc.readTextFile(filePath);
       // F-46：先预览解析，再由用户勾选确认后按索引导入
       const preview = await api.accounts.importPreview(content);
       if (preview.total === 0) {
-        toast('warn', '导入文件中没有账号，请核对文件内容');
+        toast("warn", "导入文件中没有账号，请核对文件内容");
         return;
       }
       setImportContent(content);
       setImportPreviewData(preview);
       // 默认勾选：账号池中不存在且带 JWT 的账号；已存在的默认不勾
       setImportSelected(
-        new Set(preview.accounts.filter((a) => !a.exists && a.has_jwt).map((a) => a.index)),
+        new Set(
+          preview.accounts
+            .filter((a) => !a.exists && a.has_jwt)
+            .map((a) => a.index),
+        ),
       );
     } catch (err) {
-      toast('error', `读取导入文件失败：${String(err)}`);
+      toast("error", `读取导入文件失败：${String(err)}`);
     } finally {
       setImporting(false);
     }
@@ -353,26 +380,26 @@ export default function Accounts() {
     if (!importPreviewData || importing) return;
     const only = [...importSelected];
     if (only.length === 0) {
-      toast('warn', '请至少勾选一个要导入的账号');
+      toast("warn", "请至少勾选一个要导入的账号");
       return;
     }
     setImporting(true);
     try {
       const report = await api.accounts.importAccounts(importContent, only);
       toast(
-        'success',
-        `导入完成：新增 ${report.added} 个账号，跳过 ${report.skipped} 个重复${report.groups_added ? `，新增分组 ${report.groups_added} 个` : ''}${
+        "success",
+        `导入完成：新增 ${report.added} 个账号，跳过 ${report.skipped} 个重复${report.groups_added ? `，新增分组 ${report.groups_added} 个` : ""}${
           report.tags_restored || report.tags_ignored
-            ? `，标签绑定恢复 ${report.tags_restored ?? 0} 条${report.tags_ignored ? `（未知标签忽略 ${report.tags_ignored}）` : ''}`
-            : ''
+            ? `，标签绑定恢复 ${report.tags_restored ?? 0} 条${report.tags_ignored ? `（未知标签忽略 ${report.tags_ignored}）` : ""}`
+            : ""
         }`,
       );
       setImportPreviewData(null);
-      setImportContent('');
+      setImportContent("");
       void refreshAccounts();
       void refreshGroups();
     } catch (err) {
-      toast('error', `导入失败：${String(err)}`);
+      toast("error", `导入失败：${String(err)}`);
     } finally {
       setImporting(false);
     }
@@ -397,30 +424,64 @@ export default function Accounts() {
             <button
               onClick={() => void refreshAccountsAndPay()}
               disabled={refreshBusy}
-              className={refreshBusy ? 'btn-outline cursor-not-allowed opacity-60' : 'btn-outline'}
+              className={
+                refreshBusy
+                  ? "btn-outline cursor-not-allowed opacity-60"
+                  : "btn-outline"
+              }
               title="刷新账号列表、套餐与积分数据"
             >
-              {refreshBusy ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} 刷新
+              {refreshBusy ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <RefreshCw size={15} />
+              )}{" "}
+              刷新
             </button>
-            <button onClick={() => setOAuthOpen(true)} className="btn-outline" title="通过 OAuth 授权登录添加账号">
+            <button
+              onClick={() => setOAuthOpen(true)}
+              className="btn-outline"
+              title="通过 OAuth 授权登录添加账号"
+            >
               <Globe size={15} /> OAuth 登录
             </button>
-            <button onClick={() => void runDiscover()} className="btn-outline" title="扫描本机 Trae 已登录账号，一键加入账号池">
+            <button
+              onClick={() => void runDiscover()}
+              className="btn-outline"
+              title="扫描本机 Trae 已登录账号，一键加入账号池"
+            >
               <ScanSearch size={15} /> 扫描本机账号
             </button>
-            <button onClick={() => setAddOpen(true)} className="btn-outline" title="手动粘贴 JWT 添加账号">
+            <button
+              onClick={() => setAddOpen(true)}
+              className="btn-outline"
+              title="手动粘贴 JWT 添加账号"
+            >
               <Plus size={15} /> 添加账号
             </button>
-            <button onClick={() => exportAccounts()} className="btn-outline" title="导出所有账号为 JSON 文件">
+            <button
+              onClick={() => exportAccounts()}
+              className="btn-outline"
+              title="导出所有账号为 JSON 文件"
+            >
               <Download size={15} /> 导出账号
             </button>
             <button
               onClick={() => void importAccounts()}
               disabled={importing}
-              className={importing ? 'btn-outline cursor-not-allowed opacity-60' : 'btn-outline'}
+              className={
+                importing
+                  ? "btn-outline cursor-not-allowed opacity-60"
+                  : "btn-outline"
+              }
               title="从导出的 JSON 文件导入账号（自动去重）"
             >
-              {importing ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />} 导入账号
+              {importing ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Upload size={15} />
+              )}{" "}
+              导入账号
             </button>
             <button
               onClick={() => {
@@ -436,10 +497,21 @@ export default function Accounts() {
             >
               <Tags size={15} /> 分组管理
             </button>
-            <button onClick={() => void refreshTags().then(() => setTagsOpen(true))} className="btn-outline" title="管理共享标签（三池通用）">
+            <button
+              onClick={() => void refreshTags().then(() => setTagsOpen(true))}
+              className="btn-outline"
+              title="管理共享标签（三池通用）"
+            >
               <Tag size={15} /> 标签管理
             </button>
-            <button onClick={() => { void refreshProfiles(); setProfileOpen(true); }} className="btn-outline" title="查看/备份/恢复登录态快照">
+            <button
+              onClick={() => {
+                void refreshProfiles();
+                setProfileOpen(true);
+              }}
+              className="btn-outline"
+              title="查看/备份/恢复登录态快照"
+            >
               <Camera size={15} /> 快照管理
             </button>
           </>
@@ -451,14 +523,14 @@ export default function Accounts() {
 
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <button
-          onClick={() => setFilter('all')}
-          className={`chip border ${filter === 'all' ? 'border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300'}`}
+          onClick={() => setFilter("all")}
+          className={`chip border ${filter === "all" ? "border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300"}`}
         >
           全部 ({accounts.length})
         </button>
         <button
-          onClick={() => setFilter('ungrouped')}
-          className={`chip border ${filter === 'ungrouped' ? 'border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300'}`}
+          onClick={() => setFilter("ungrouped")}
+          className={`chip border ${filter === "ungrouped" ? "border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300"}`}
         >
           未分组 ({accounts.filter((a) => !a.group_id).length})
         </button>
@@ -466,10 +538,13 @@ export default function Accounts() {
           <button
             key={g.id}
             onClick={() => setFilter(g.id)}
-            className={`chip border ${filter === g.id ? 'border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300'}`}
+            className={`chip border ${filter === g.id ? "border-transparent bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300"}`}
             style={{ borderColor: filter === g.id ? g.color : undefined }}
           >
-            <span className="inline-block h-2 w-2 rounded-full" style={{ background: g.color }} />
+            <span
+              className="inline-block h-2 w-2 rounded-full"
+              style={{ background: g.color }}
+            />
             {g.name} ({g.count})
           </button>
         ))}
@@ -480,7 +555,7 @@ export default function Accounts() {
           <div className="p-6">
             <EmptyState
               icon={<Plus size={28} />}
-              title={filter === 'all' ? '还没有账号' : '此分组下没有账号'}
+              title={filter === "all" ? "还没有账号" : "此分组下没有账号"}
               hint="点击右上角「添加账号」粘贴 JWT，或先启动代理，在 Trae 中登录后自动捕获。"
             />
           </div>
@@ -504,7 +579,10 @@ export default function Accounts() {
             <tbody>
               {filtered.map((a) => {
                 return (
-                  <tr key={a.user_id} className="row-hover border-t border-slate-200/70 dark:border-zinc-800">
+                  <tr
+                    key={a.user_id}
+                    className="row-hover border-t border-slate-200/70 dark:border-zinc-800"
+                  >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium">{a.name}</span>
@@ -515,7 +593,10 @@ export default function Accounts() {
                         />
                         {/* 客户端当前登录标记：本机 storage.json/vscdb 推导的登录 uid 与账号池匹配 */}
                         {a.user_id && a.user_id === localEntitlement?.uid && (
-                          <Badge tone="brand" title="当前 Trae 客户端登录的账号">
+                          <Badge
+                            tone="brand"
+                            title="当前 Trae 客户端登录的账号"
+                          >
                             Trae 登录中
                           </Badge>
                         )}
@@ -523,7 +604,7 @@ export default function Accounts() {
                         {a.snapshot_verify_failed_at_ms != null ? (
                           <Badge
                             tone="red"
-                            title={`最近一次切换后未确认登录身份（${new Date(a.snapshot_verify_failed_at_ms).toLocaleString('zh-CN')}）：快照登录态可能已失效，请打开客户端核实，必要时重新登录后「保存当前登录态」`}
+                            title={`最近一次切换后未确认登录身份（${new Date(a.snapshot_verify_failed_at_ms).toLocaleString("zh-CN")}）：快照登录态可能已失效，请打开客户端核实，必要时重新登录后「保存当前登录态」`}
                           >
                             快照验证失败
                           </Badge>
@@ -531,7 +612,7 @@ export default function Accounts() {
                           a.snapshot_saved_at_ms != null && (
                             <Badge
                               tone="slate"
-                              title={`登录态快照最近保存于 ${new Date(a.snapshot_saved_at_ms).toLocaleString('zh-CN')}`}
+                              title={`登录态快照最近保存于 ${new Date(a.snapshot_saved_at_ms).toLocaleString("zh-CN")}`}
                             >
                               快照✓
                             </Badge>
@@ -560,7 +641,7 @@ export default function Accounts() {
                         {a.jwt_uid_mismatch && (
                           <Badge
                             tone="amber"
-                            title={`该账号的 JWT 实际属于账号 ${a.jwt_uid ?? '?'}，与记录的账号 id ${a.user_id} 不一致（可能粘贴错 JWT 或被污染）。快照槽位按账号 id 命名，请编辑账号重新粘贴正确的 JWT，或删除该账号重新收录`}
+                            title={`该账号的 JWT 实际属于账号 ${a.jwt_uid ?? "?"}，与记录的账号 id ${a.user_id} 不一致（可能粘贴错 JWT 或被污染）。快照槽位按账号 id 命名，请编辑账号重新粘贴正确的 JWT，或删除该账号重新收录`}
                           >
                             JWT/id 不符
                           </Badge>
@@ -587,7 +668,9 @@ export default function Accounts() {
                         </button>
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-500">{a.device_id_masked ?? '-'}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                      {a.device_id_masked ?? "-"}
+                    </td>
                     <td className="px-4 py-3">
                       {a.checked_today ? (
                         <Badge tone="green">已签</Badge>
@@ -598,7 +681,10 @@ export default function Accounts() {
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1">
                         {a.cooldown_type ? (
-                          <CooldownBadge type={a.cooldown_type} until={a.cooldown_until} />
+                          <CooldownBadge
+                            type={a.cooldown_type}
+                            until={a.cooldown_until}
+                          />
                         ) : (
                           <span className="text-xs text-slate-300">-</span>
                         )}
@@ -613,7 +699,7 @@ export default function Accounts() {
                       <CreditsExpireBadge expireAt={a.credits_expire_at} />
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums">
-                      {a.credits != null ? a.credits.toLocaleString() : '-'}
+                      {a.credits != null ? a.credits.toLocaleString() : "-"}
                     </td>
                     <td className="px-4 py-3">
                       {/* 操作列密度：统一 28px 方形图标按钮，语义色只保留
@@ -621,33 +707,60 @@ export default function Accounts() {
                           避免整列五颜六色；主要操作与维护操作之间用发丝竖线分组 */}
                       <div className="flex items-center justify-end gap-0.5">
                         <button
-                          title={switchingTo ? (switchingTo === a.user_id ? '切换中…' : '正在切换其他账号') : '切换到此账号登录 Trae'}
-                          onClick={() => void switchTo(a.user_id, 'Trae')}
+                          title={
+                            switchingTo
+                              ? switchingTo === a.user_id
+                                ? "切换中…"
+                                : "正在切换其他账号"
+                              : "切换到此账号登录 Trae"
+                          }
+                          onClick={() => void switchTo(a.user_id, "Trae")}
                           disabled={busy}
-                          className={`btn-ghost !h-7 !w-7 shrink-0 !p-0 ${switchingTo === a.user_id ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'} ${(switchingTo && switchingTo !== a.user_id) || savingLogin ? 'opacity-40 cursor-not-allowed' : ''}`}
+                          className={`btn-ghost !h-7 !w-7 shrink-0 !p-0 ${switchingTo === a.user_id ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"} ${(switchingTo && switchingTo !== a.user_id) || savingLogin ? "opacity-40 cursor-not-allowed" : ""}`}
                         >
-                          {switchingTo === a.user_id ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
+                          {switchingTo === a.user_id ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <LogIn size={14} />
+                          )}
                         </button>
                         <button
-                          title={savingLogin ? (savingLogin === a.user_id ? '保存中…' : '正在保存其他账号') : '保存当前登录态到该账号'}
-                          onClick={() => void saveCurrentLogin(a.user_id, 'Trae')}
+                          title={
+                            savingLogin
+                              ? savingLogin === a.user_id
+                                ? "保存中…"
+                                : "正在保存其他账号"
+                              : "保存当前登录态到该账号"
+                          }
+                          onClick={() =>
+                            void saveCurrentLogin(a.user_id, "Trae")
+                          }
                           disabled={busy}
-                          className={`btn-ghost !h-7 !w-7 shrink-0 !p-0 ${savingLogin === a.user_id ? 'text-amber-500' : ''} ${(savingLogin && savingLogin !== a.user_id) || switchingTo ? 'opacity-40 cursor-not-allowed' : ''}`}
+                          className={`btn-ghost !h-7 !w-7 shrink-0 !p-0 ${savingLogin === a.user_id ? "text-amber-500" : ""} ${(savingLogin && savingLogin !== a.user_id) || switchingTo ? "opacity-40 cursor-not-allowed" : ""}`}
                         >
-                          {savingLogin === a.user_id ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                          {savingLogin === a.user_id ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Save size={14} />
+                          )}
                         </button>
-                        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-zinc-700" />
+                        <span
+                          aria-hidden
+                          className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-zinc-700"
+                        />
                         {/* SessionDead（JWT 被服务端吊销）时 exp 往往未到，必须常显续期入口，
                             否则与签到/切换失败的「点续期 JWT」指引断链（issue #9 审查项） */}
-                        {(a.jwt_exp_hours === null || a.jwt_exp_hours <= 24 || a.cooldown_type === 'SessionDead') && (
+                        {(a.jwt_exp_hours === null ||
+                          a.jwt_exp_hours <= 24 ||
+                          a.cooldown_type === "SessionDead") && (
                           <button
                             /* issue #126 语义澄清：本按钮是「被动捕获」，依赖 TRAE 重新鉴权才有新 JWT */
                             title={
                               switchingTo || savingLogin
-                                ? '切换/保存进行中，暂不能续期'
+                                ? "切换/保存进行中，暂不能续期"
                                 : a.has_refresh_token
-                                  ? '续期 JWT（启动代理并切换账号捕获；JWT 仍有效时抓不到新凭证，请改用「刷新 JWT」）'
-                                  : '重新捕获 JWT（仅当 JWT 已失效、TRAE 重新鉴权时才能捕获新凭证；凭证仍有效请保持代理开启等待过期自动续期，或重新 OAuth 登录）'
+                                  ? "续期 JWT（启动代理并切换账号捕获；JWT 仍有效时抓不到新凭证，请改用「刷新 JWT」）"
+                                  : "重新捕获 JWT（仅当 JWT 已失效、TRAE 重新鉴权时才能捕获新凭证；凭证仍有效请保持代理开启等待过期自动续期，或重新 OAuth 登录）"
                             }
                             onClick={() => void renewJwt(a.user_id)}
                             disabled={busy}
@@ -658,12 +771,20 @@ export default function Accounts() {
                         )}
                         {a.has_refresh_token && (
                           <button
-                            title={rowOpUid ? '行内操作进行中' : '刷新 JWT'}
-                            onClick={() => void runRowOp(a.user_id, () => refreshJwt(a.user_id))}
+                            title={rowOpUid ? "行内操作进行中" : "刷新 JWT"}
+                            onClick={() =>
+                              void runRowOp(a.user_id, () =>
+                                refreshJwt(a.user_id),
+                              )
+                            }
                             disabled={rowOpUid != null}
                             className="btn-ghost !h-7 !w-7 shrink-0 !p-0 disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            {rowOpUid === a.user_id ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                            {rowOpUid === a.user_id ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Zap size={14} />
+                            )}
                           </button>
                         )}
                         {/* 重新 OAuth 登录：无 refresh_token / RT 失效 / RT 已过期
@@ -673,7 +794,8 @@ export default function Accounts() {
                           a.refresh_token_invalid ||
                           (a.refresh_token_expires_at != null &&
                             a.refresh_token_expires_at > 0 &&
-                            a.refresh_token_expires_at <= Math.floor(Date.now() / 1000))) && (
+                            a.refresh_token_expires_at <=
+                              Math.floor(Date.now() / 1000))) && (
                           <button
                             title="重新 OAuth 登录（浏览器授权，为该账号重新获取 JWT / refresh_token）"
                             onClick={() => setReloginTarget(a)}
@@ -685,27 +807,50 @@ export default function Accounts() {
                         )}
                         {a.cooldown_type && (
                           <button
-                            title={rowOpUid ? '行内操作进行中' : '解除冷却'}
-                            onClick={() => void runRowOp(a.user_id, () => cooldownClear(a.user_id))}
+                            title={rowOpUid ? "行内操作进行中" : "解除冷却"}
+                            onClick={() =>
+                              void runRowOp(a.user_id, () =>
+                                cooldownClear(a.user_id),
+                              )
+                            }
                             disabled={rowOpUid != null}
                             className="btn-ghost !h-7 !w-7 shrink-0 !p-0 disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            {rowOpUid === a.user_id ? <Loader2 size={14} className="animate-spin" /> : <Snowflake size={14} />}
+                            {rowOpUid === a.user_id ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Snowflake size={14} />
+                            )}
                           </button>
                         )}
                         <button
-                          title={switchingTo || savingLogin ? '切换/保存进行中，暂不能重置' : '重置设备 ID'}
+                          title={
+                            switchingTo || savingLogin
+                              ? "切换/保存进行中，暂不能重置"
+                              : "重置设备 ID"
+                          }
                           onClick={() => void resetDevice(a.user_id)}
                           disabled={busy}
                           className="btn-ghost !h-7 !w-7 shrink-0 !p-0 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <RotateCcw size={14} />
                         </button>
-                        <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-zinc-700" />
-                        <button title="编辑账号" onClick={() => setEditTarget(a)} className="btn-ghost !h-7 !w-7 shrink-0 !p-0">
+                        <span
+                          aria-hidden
+                          className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 dark:bg-zinc-700"
+                        />
+                        <button
+                          title="编辑账号"
+                          onClick={() => setEditTarget(a)}
+                          className="btn-ghost !h-7 !w-7 shrink-0 !p-0"
+                        >
                           <Pencil size={14} />
                         </button>
-                        <button title="删除" onClick={() => void onDelete(a)} className="btn-ghost !h-7 !w-7 shrink-0 !p-0 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+                        <button
+                          title="删除"
+                          onClick={() => void onDelete(a)}
+                          className="btn-ghost !h-7 !w-7 shrink-0 !p-0 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                        >
                           <Trash2 size={14} />
                         </button>
                       </div>
@@ -779,7 +924,7 @@ export default function Accounts() {
             await refreshTags();
           } catch (err) {
             // 审查 F5：异常兜底 toast（对齐 Buddy/Qoder 账号页），重抛由弹框保留输入便于重试
-            toast('error', `创建标签失败：${String(err)}`);
+            toast("error", `创建标签失败：${String(err)}`);
             throw err;
           }
         }}
@@ -787,9 +932,9 @@ export default function Accounts() {
           try {
             await api.tags.update(id, { name });
             await refreshTags();
-            toast('success', `标签已重命名为「${name}」`);
+            toast("success", `标签已重命名为「${name}」`);
           } catch (err) {
-            toast('error', `重命名标签失败：${String(err)}`);
+            toast("error", `重命名标签失败：${String(err)}`);
             throw err;
           }
         }}
@@ -797,9 +942,9 @@ export default function Accounts() {
           try {
             await api.tags.update(id, { color });
             await refreshTags();
-            toast('success', '标签颜色已更新');
+            toast("success", "标签颜色已更新");
           } catch (err) {
-            toast('error', `修改标签颜色失败：${String(err)}`);
+            toast("error", `修改标签颜色失败：${String(err)}`);
             throw err;
           }
         }}
@@ -807,9 +952,9 @@ export default function Accounts() {
           try {
             await api.tags.remove(id);
             await refreshTags();
-            toast('success', '标签已删除，引用已清理');
+            toast("success", "标签已删除，引用已清理");
           } catch (err) {
-            toast('error', `删除标签失败：${String(err)}`);
+            toast("error", `删除标签失败：${String(err)}`);
             throw err;
           }
         }}
@@ -817,9 +962,13 @@ export default function Accounts() {
       <AccountTagsEditModal
         open={tagEditTarget != null}
         onClose={() => setTagEditTarget(null)}
-        accountName={tagEditTarget?.name ?? ''}
+        accountName={tagEditTarget?.name ?? ""}
         tags={tagDefs}
-        selected={tagEditTarget ? (tagMap[tagEditTarget.user_id] ?? tagEditTarget.tags ?? []) : []}
+        selected={
+          tagEditTarget
+            ? (tagMap[tagEditTarget.user_id] ?? tagEditTarget.tags ?? [])
+            : []
+        }
         onSave={async (ids) => {
           if (!tagEditTarget) return;
           await saveAccountTags(tagEditTarget.user_id, ids);
@@ -856,7 +1005,12 @@ export default function Accounts() {
         title="确认导出明文凭证"
         footer={
           <>
-            <button className="btn-outline" onClick={() => setExportConfirming(false)}>取消</button>
+            <button
+              className="btn-outline"
+              onClick={() => setExportConfirming(false)}
+            >
+              取消
+            </button>
             <button
               className="btn-primary !bg-rose-600 hover:!bg-rose-500"
               onClick={() => void doExportAccounts()}
@@ -867,10 +1021,15 @@ export default function Accounts() {
         }
       >
         <div className="space-y-3.5 text-sm">
-          <div>即将导出 {accounts.length} 个账号，文件包含明文 JWT / refreshToken 凭证（等同密码）。</div>
+          <div>
+            即将导出 {accounts.length} 个账号，文件包含明文 JWT / refreshToken
+            凭证（等同密码）。
+          </div>
           <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
             <ShieldAlert size={14} className="mt-0.5 shrink-0" />
-            <span>仅应在可信环境用于账号迁移，导出后请妥善保管，切勿通过不可信渠道传输。</span>
+            <span>
+              仅应在可信环境用于账号迁移，导出后请妥善保管，切勿通过不可信渠道传输。
+            </span>
           </div>
         </div>
       </Modal>

@@ -1,5 +1,5 @@
-import { useAppStore } from '../store';
-import { normalizeCreditsExpiryDays } from '../lib/creditsExpiry';
+import { useAppStore } from "../store";
+import { normalizeCreditsExpiryDays } from "../lib/creditsExpiry";
 
 /**
  * 当前生效的积分到期提醒窗口（天，3 / 5 / 7）。

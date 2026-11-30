@@ -25,7 +25,7 @@ const LINE_POLL: Duration = Duration::from_millis(500);
 
 /// 工具名逆向回改映射（issue #150/#158 P1-2）：请求侧 apply_tool_alias_forward
 /// 产出的别名→原名逆映射，按请求作用域（与账号/轮换无关）；None = 无工具别名。
-/// 与 sse.rs（Trae 池）同型——wb_sse 服务 Qoder/Buddy/custom 多池，池侧按需传 None
+/// 与 sse.rs（Trae 池）同型——wb_sse 服务 Qoder/Buddy 多池，池侧按需传 None
 pub type ToolAliasReverse = std::collections::HashMap<String, String>;
 
 /// 工具名逆向回改（同 sse.rs::rename_tool_back）：响应侧把上游所见别名换回
@@ -129,7 +129,7 @@ impl<L: Iterator<Item = String>> WbSseParser<L> {
 
 impl WbSseParser<InterruptibleLines> {
     /// 取出留存的首个底层读错误（issue #158 P2-2）：仅本解析器直接持有
-    /// InterruptibleLines 时可用（custom 池流式直连 `from_reader` 行源）；
+    /// InterruptibleLines 时可用（池流式直连 `from_reader` 行源）；
     /// 竞速桥接路径（`from_iterator`）的读错误在 wb_upstream 共享槽，由
     /// 路由层取出合并，本方法恒 None
     pub fn take_read_error(&mut self) -> Option<std::io::Error> {
@@ -150,7 +150,7 @@ impl WbSseParser<InterruptibleLines> {
         loop {
             let line = match self.lines.next_timeout(poll) {
                 Ok(Some(line)) => line,
-                Ok(None) => return None, // 流结束（读错误折叠为 EOF；take_read_error 掐断哨兵已全池接线：Trae sse.rs 流式/聚合、qoder err_slot、custom 直连）
+                Ok(None) => return None, // 流结束（读错误折叠为 EOF；take_read_error 掐断哨兵已全池接线：Trae sse.rs 流式/聚合、qoder err_slot、WB 直连）
                 Err(()) => {
                     if client_gone() {
                         return None; // 客户端已断连：终止，不再读上游
@@ -845,8 +845,7 @@ pub fn stream_forward_ex(
                                     // WB 原始字段 → OpenAI 标准
                                     // prompt_tokens_details.cached_tokens，下游只认标准字段；
                                     // 缓存写入双键 + 真实积分（上游无值则省略该键）
-                                    chunk["usage"] =
-                                        normalize_openai_usage(x);
+                                    chunk["usage"] = normalize_openai_usage(x);
                                 }
                                 send!(format!("data: {}\n\n", chunk));
                                 sent_any = true;
@@ -872,8 +871,7 @@ pub fn stream_forward_ex(
                                 });
                                 if let Some(x) = &usage {
                                     // usage 归一化投影（同 OpenAi 分支口径）
-                                    chunk["usage"] =
-                                        normalize_openai_usage(x);
+                                    chunk["usage"] = normalize_openai_usage(x);
                                 }
                                 send!(format!("data: {}\n\n", chunk));
                                 sent_any = true;
@@ -1004,7 +1002,7 @@ pub fn stream_forward_ex(
 
     // 传输层掐断哨兵（issue #158 P2-2）：EOF 伴随底层读错误（h2 RST_STREAM/
     // 连接重置掐断长流）→ 哨兵上抛，对齐 Trae 池 sse.rs 口径。仅对直连
-    // InterruptibleLines 的调用方生效（custom 池流式；Qoder/Buddy 竞速桥接
+    // InterruptibleLines 的调用方生效（池流式；Qoder/Buddy 竞速桥接
     // 路径的错误在 wb_upstream 共享槽，由路由层取出合并）。守卫与 EOF 断流
     // 兜底同型：正常 Done 收尾（finished）/ 流内失败（failed_inline）不算
     // 掐断；有内容时上方分支已补齐终止帧（客户端看到完整收尾），此处只补
@@ -1300,7 +1298,7 @@ pub fn completion_to_text(v: &Value, model: &str) -> Value {
 }
 
 /// usage tokens 宽口径提取（记账统一口径，审查 P2）：别名（input/output_tokens）
-/// 与字符串数字形态不再静默得 0。供流式/非流式/toolexec/custom_route 各记账点共用
+/// 与字符串数字形态不再静默得 0。供流式/非流式/toolexec 各记账点共用
 pub(crate) fn u64_pair(u: &Value) -> (u64, u64) {
     let get = |keys: &[&str]| -> u64 {
         keys.iter()
@@ -1985,7 +1983,7 @@ mod tests {
         }
     }
 
-    /// 直连 InterruptibleLines（custom 池流式形态）：内容帧已下发后流被掐断 →
+    /// 直连 InterruptibleLines（池流式形态）：内容帧已下发后流被掐断 →
     /// 哨兵上抛（-9902）+ 终止帧已按协议补发（客户端看到完整收尾）
     #[test]
     fn transport_cut_mid_stream_raises_sentinel_and_finishes() {
@@ -2152,9 +2150,7 @@ mod tests {
         let collect = |usage: &str| -> String {
             let (tx, mut rx) =
                 tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(256);
-            let data = format!(
-                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}"
-            );
+            let data = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}");
             let fin = format!(
                 "data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}],\"usage\":{usage}}}"
             );
@@ -2179,15 +2175,16 @@ mod tests {
         let with = collect(
             r#"{"prompt_tokens":40000,"completion_tokens":500,"cache_read_input_tokens":8000,"cache_creation_input_tokens":1200,"credit":0.75}"#,
         );
-        assert!(with.contains("\"credit\":0.75"), "真实 credit 需透传: {with}");
+        assert!(
+            with.contains("\"credit\":0.75"),
+            "真实 credit 需透传: {with}"
+        );
         assert!(
             with.contains("\"prompt_cache_write_tokens\":1200"),
             "缓存写入双键同发: {with}"
         );
         // Trae 形态：无计费字段 → 完全不出现该键
-        let without = collect(
-            r#"{"prompt_tokens":40000,"completion_tokens":500}"#,
-        );
+        let without = collect(r#"{"prompt_tokens":40000,"completion_tokens":500}"#);
         assert!(
             !without.contains("\"credit\""),
             "上游无真实值时不得下发 credit（尤其不能是 0）: {without}"

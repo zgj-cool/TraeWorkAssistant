@@ -5,8 +5,8 @@
 
 /** 将 API Key 打码：保留前4后4，中间用 **** 替代 */
 export function maskApiKey(key: string): string {
-  if (!key) return '';
-  if (key.length <= 8) return '****';
+  if (!key) return "";
+  if (key.length <= 8) return "****";
   return `${key.slice(0, 4)}****${key.slice(-4)}`;
 }
 
@@ -24,7 +24,7 @@ export function normZero(n: number): number {
 
 /** 积分格式化：千分位 + 最多 2 位小数，-0 显示为 0 */
 export function fmtCredits(n: number): string {
-  return normZero(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  return normZero(n).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
 
 /**

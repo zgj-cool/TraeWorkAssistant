@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
-import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { invoke } from '@tauri-apps/api/core';
-import { Copy, Minus, Square, X } from 'lucide-react';
-import { useAppStore } from '../store';
-import { Modal } from './ui';
-import { APP_NAME } from '../lib/about';
-import { BrandMark } from './BrandMark';
-import { cn } from '../lib/cn';
+import { useEffect, useState } from "react";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
+import { Copy, Minus, Square, X } from "lucide-react";
+import { useAppStore } from "../store";
+import { Modal } from "./ui";
+import { APP_NAME } from "../lib/about";
+import { BrandMark } from "./BrandMark";
+import { cn } from "../lib/cn";
 
 const win = getCurrentWindow();
 
@@ -28,7 +28,7 @@ export default function TitleBar() {
       // 两种形态在视觉上都是满屏，标题栏图标应一致
       const [physical, logical] = await Promise.all([
         win.isMaximized().catch(() => false),
-        invoke<boolean>('window_logically_maximized').catch(() => false),
+        invoke<boolean>("window_logically_maximized").catch(() => false),
       ]);
       if (alive) setMaximized(physical || logical);
     };
@@ -47,7 +47,7 @@ export default function TitleBar() {
     // 若只看它会把「还原」误判成「最大化」（点一下没反应）
     const [physical, logical] = await Promise.all([
       win.isMaximized().catch(() => false),
-      invoke<boolean>('window_logically_maximized').catch(() => false),
+      invoke<boolean>("window_logically_maximized").catch(() => false),
     ]);
     const isMax = physical || logical;
     if (isMax) {
@@ -59,7 +59,9 @@ export default function TitleBar() {
       await win.maximize();
     }
     // 同步逻辑标记并刷新图标
-    await invoke('window_logical_zoom_set', { maximized: !isMax }).catch(() => {});
+    await invoke("window_logical_zoom_set", { maximized: !isMax }).catch(
+      () => {},
+    );
     setMaximized(!isMax);
   };
 
@@ -76,7 +78,7 @@ export default function TitleBar() {
           {/* onMouseDown 阻止冒泡：否则事件冒泡到外层 data-tauri-drag-region，Tauri 会启动窗口拖拽而吞掉 click，导致最小/最大化/关闭无响应 */}
           <button
             onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => void invoke('minimize_to_tray')}
+            onClick={() => void invoke("minimize_to_tray")}
             className={cn(winBtn)}
             aria-label="最小化"
             title="最小化到托盘"
@@ -87,8 +89,8 @@ export default function TitleBar() {
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => void toggleMaximize()}
             className={cn(winBtn)}
-            aria-label={maximized ? '还原' : '最大化'}
-            title={maximized ? '向下还原' : '最大化'}
+            aria-label={maximized ? "还原" : "最大化"}
+            title={maximized ? "向下还原" : "最大化"}
           >
             {maximized ? <Copy size={13} /> : <Square size={13} />}
           </button>
@@ -109,7 +111,10 @@ export default function TitleBar() {
         title="确认退出应用"
         footer={
           <>
-            <button className="btn-outline" onClick={() => setShowCloseConfirm(false)}>
+            <button
+              className="btn-outline"
+              onClick={() => setShowCloseConfirm(false)}
+            >
               取消
             </button>
             <button className="btn-danger" onClick={() => void win.close()}>
@@ -134,4 +139,4 @@ export default function TitleBar() {
 
 /** 窗口按钮（最小化 / 最大化）：统一的弱化色，hover 仅提亮底色 */
 const winBtn =
-  'flex h-8 w-10 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 active:bg-slate-200/70 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100';
+  "flex h-8 w-10 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 active:bg-slate-200/70 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100";

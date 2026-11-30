@@ -268,43 +268,6 @@ impl ApiLogger {
         )
     }
 
-    /// 记录一条 API 请求日志（附请求阶段字段，issue #149 P1，custom 池用）：
-    /// `stage`：请求阶段标签（main_first / main / tool / unknown），None 不输出该字段
-    #[allow(clippy::too_many_arguments)]
-    pub fn log_request_stage(
-        &self,
-        pool: &str,
-        method: &str,
-        path: &str,
-        model: &str,
-        stream: bool,
-        status: u16,
-        uid: &str,
-        duration_ms: u64,
-        key_name: &str,
-        acct_name: &str,
-        stage: Option<&str>,
-        error: Option<&str>,
-    ) {
-        self.log_request_inner(
-            pool,
-            method,
-            path,
-            model,
-            stream,
-            status,
-            uid,
-            duration_ms,
-            None,
-            key_name,
-            acct_name,
-            error,
-            stage,
-            None,
-            None,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn log_request_inner(
         &self,
@@ -707,7 +670,7 @@ pub struct ApiLogEntry {
     pub path: String,
     /// 网关 API Key 展示名（匿名 = "-"）
     pub key_name: String,
-    /// 实际服务池（trae/buddy/buddy-ai/qoder/custom；调度早退行 = "-"）
+    /// 实际服务池（trae/buddy/qoder；调度早退行 = "-"）
     pub pool: String,
     pub model: String,
     /// 实际服务账号名（未取号 = "-"）
@@ -719,7 +682,7 @@ pub struct ApiLogEntry {
     pub duration_ms: u64,
     /// TTFT（首字延迟，仅流式成功路径记录）
     pub ttfb_ms: Option<u64>,
-    /// custom 池阶段标记
+    /// 请求阶段标记（历史日志兼容解析）
     pub stage: Option<String>,
     /// 上游实扣积分（Qoder 池终局行；上游未下发 usage 时为 None，不伪造）
     pub credits: Option<f64>,

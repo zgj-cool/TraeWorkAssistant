@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode } from "react";
 
 /** 页头：标题 + 描述 + 右侧操作区。
  *  清爽化：去掉重色竖条装饰，靠字号/字距/留白建立层次，长描述限宽提升可读性。 */
@@ -31,7 +31,9 @@ export default function PageHeader({
           </div>
         )}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && (
+        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+      )}
     </div>
   );
 }

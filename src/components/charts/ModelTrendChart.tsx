@@ -7,9 +7,12 @@ import {
   Tooltip,
   XAxis,
   YAxis,
-} from 'recharts';
-import { axisPropsOf, useChartTheme } from '../../lib/chartTheme';
-import { REST_SERIES_KEY, type TrendSeries } from '../../pages/dashboard/modelTrend';
+} from "recharts";
+import { axisPropsOf, useChartTheme } from "../../lib/chartTheme";
+import {
+  REST_SERIES_KEY,
+  type TrendSeries,
+} from "../../pages/dashboard/modelTrend";
 
 /**
  * 各模型消耗趋势折线图（issue #160）：每个模型一条折线，逐日展示消耗
@@ -38,11 +41,22 @@ export default function ModelTrendChart({
   return (
     <div className="h-64">
       <ResponsiveContainer>
-        <LineChart data={rows} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} opacity={0.25} vertical={false} />
+        <LineChart
+          data={rows}
+          margin={{ top: 12, right: 16, left: 0, bottom: 4 }}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke={chart.grid}
+            opacity={0.25}
+            vertical={false}
+          />
           <XAxis dataKey="label" {...axisProps} minTickGap={24} />
           <YAxis {...axisProps} axisLine={false} width={56} />
-          <Tooltip contentStyle={chart.tooltip} formatter={(v: number, name: string) => [fmtValue(v), name]} />
+          <Tooltip
+            contentStyle={chart.tooltip}
+            formatter={(v: number, name: string) => [fmtValue(v), name]}
+          />
           <Legend wrapperStyle={{ fontSize: 12 }} />
           {series.map((s, i) => (
             <Line
@@ -51,7 +65,9 @@ export default function ModelTrendChart({
               dataKey={s.key}
               name={s.name}
               stroke={
-                s.key === REST_SERIES_KEY ? chart.rest : chart.ramp[i % chart.ramp.length]
+                s.key === REST_SERIES_KEY
+                  ? chart.rest
+                  : chart.ramp[i % chart.ramp.length]
               }
               strokeWidth={1.5}
               dot={showDots ? { r: 2, strokeWidth: 0 } : false}

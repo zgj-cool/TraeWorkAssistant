@@ -62,7 +62,11 @@ pub fn extract_billing(usage: Option<&Value>) -> (Option<f64>, Option<f64>) {
     let Some(u) = usage else {
         return (None, None);
     };
-    let num = |k: &str| u.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0);
+    let num = |k: &str| {
+        u.get(k)
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
     let credits = num("credits").or_else(|| num("credit"));
     let original = num("original_credits").or_else(|| num("original_credit"));
     (credits, original)
@@ -87,7 +91,10 @@ mod tests {
     #[test]
     fn plural_wins_over_zero_singular() {
         let mut out = json!({});
-        assert_eq!(merge_real_billing(&mut out, &json!({"credits": 7.0, "credit": 0})), Some(7.0));
+        assert_eq!(
+            merge_real_billing(&mut out, &json!({"credits": 7.0, "credit": 0})),
+            Some(7.0)
+        );
     }
 
     /// Buddy 形态：上游只给单数 credit → 原样下发
@@ -95,7 +102,10 @@ mod tests {
     fn singular_buddy_value_passes_through() {
         let mut out = json!({});
         let src = json!({"credit": 0.0009013568248638934, "prompt_tokens": 19});
-        assert_eq!(merge_real_billing(&mut out, &src), Some(0.0009013568248638934));
+        assert_eq!(
+            merge_real_billing(&mut out, &src),
+            Some(0.0009013568248638934)
+        );
         assert_eq!(out["credit"], json!(0.0009013568248638934));
     }
 
@@ -104,7 +114,10 @@ mod tests {
     fn trae_without_billing_writes_nothing() {
         let mut out = json!({"prompt_tokens": 19, "completion_tokens": 8});
         let before = out.clone();
-        assert_eq!(merge_real_billing(&mut out, &json!({"prompt_tokens": 19})), None);
+        assert_eq!(
+            merge_real_billing(&mut out, &json!({"prompt_tokens": 19})),
+            None
+        );
         assert_eq!(out, before, "不得写入任何积分键（尤其不能写 0）");
     }
 
@@ -112,7 +125,10 @@ mod tests {
     #[test]
     fn negative_values_ignored() {
         let mut out = json!({});
-        assert_eq!(merge_real_billing(&mut out, &json!({"credits": -3.0})), None);
+        assert_eq!(
+            merge_real_billing(&mut out, &json!({"credits": -3.0})),
+            None
+        );
         assert!(out.get("credit").is_none());
     }
 }

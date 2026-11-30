@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
-import { getVersion } from '@tauri-apps/api/app';
-import { open as shellOpen } from '@tauri-apps/plugin-shell';
-import { Github, Globe } from 'lucide-react';
-import { Modal } from './ui';
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
+import { Github, Globe } from "lucide-react";
+import { Modal } from "./ui";
 import {
   APP_NAME,
   APP_TAGLINE,
@@ -14,23 +14,29 @@ import {
   LINK_BLOG,
   LINK_REPO,
   promoBanner,
-} from '../lib/about';
+} from "../lib/about";
 
-export default function AboutDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function AboutDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
   // 版本号运行时读取（Tauri getVersion() ← Cargo.toml 单一来源），不再前端硬编码
-  const [appVersion, setAppVersion] = useState('');
+  const [appVersion, setAppVersion] = useState("");
 
   useEffect(() => {
     getVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('dev'));
+      .catch(() => setAppVersion("dev"));
   }, []);
 
   const openUrl = async (url: string) => {
     try {
       await shellOpen(url);
     } catch {
-      window.open(url, '_blank');
+      window.open(url, "_blank");
     }
   };
 
@@ -40,7 +46,15 @@ export default function AboutDialog({ open, onClose }: { open: boolean; onClose:
         {/* 品牌头 */}
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-md dark:from-brand-400 dark:to-brand-600">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-6 w-6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
               <path d="M12 8V4H8" />
               <rect width="16" height="12" x="4" y="8" rx="2" />
               <path d="M2 14h2" />
@@ -56,13 +70,17 @@ export default function AboutDialog({ open, onClose }: { open: boolean; onClose:
                 v{appVersion}
               </span>
             </div>
-            <div className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">{APP_TAGLINE}</div>
+            <div className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+              {APP_TAGLINE}
+            </div>
           </div>
         </div>
 
         {/* 概述 */}
         <div>
-          <div className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-400 dark:text-zinc-500">概述</div>
+          <div className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-400 dark:text-zinc-500">
+            概述
+          </div>
           <p className="leading-relaxed">{APP_OVERVIEW}</p>
         </div>
 
@@ -101,7 +119,9 @@ export default function AboutDialog({ open, onClose }: { open: boolean; onClose:
         <div className="space-y-0.5 text-xs text-slate-500 dark:text-zinc-400">
           <div>作者：{APP_AUTHOR}</div>
           <div>{APP_COPYRIGHT}</div>
-          <div className="pt-1 text-[11px] leading-relaxed text-slate-400 dark:text-zinc-500">{APP_DISCLAIMER}</div>
+          <div className="pt-1 text-[11px] leading-relaxed text-slate-400 dark:text-zinc-500">
+            {APP_DISCLAIMER}
+          </div>
         </div>
       </div>
     </Modal>

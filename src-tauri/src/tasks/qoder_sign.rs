@@ -253,11 +253,8 @@ pub fn decode_body_for_log(body: &[u8]) -> Option<String> {
     merged.extend_from_slice(&standard[length - third..]);
     merged.extend_from_slice(&standard[third..length - third]);
     merged.extend_from_slice(&standard[..third]);
-    let decoded = base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        &merged,
-    )
-    .ok()?;
+    let decoded =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &merged).ok()?;
     String::from_utf8(decoded).ok()
 }
 

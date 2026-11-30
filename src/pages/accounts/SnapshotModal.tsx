@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
-import { ArchiveRestore, DatabaseBackup, Trash2 } from 'lucide-react';
-import { Modal } from '../../components/ui';
-import { api } from '../../lib/tauri';
-import type { ProfileInfo } from '../../types';
+import { useEffect, useState } from "react";
+import { ArchiveRestore, DatabaseBackup, Trash2 } from "lucide-react";
+import { Modal } from "../../components/ui";
+import { api } from "../../lib/tauri";
+import type { ProfileInfo } from "../../types";
 
 function ProfileSize({ bytes }: { bytes: number }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState("");
   useEffect(() => {
     let cancel = false;
     api.profiles
@@ -20,7 +20,7 @@ function ProfileSize({ bytes }: { bytes: number }) {
       cancel = true;
     };
   }, [bytes]);
-  return <span>{text || '...'}</span>;
+  return <span>{text || "..."}</span>;
 }
 
 /** 登录态快照管理（原 ProfileModal）：查看/备份/恢复快照，删除确认由页面 DeleteSlotConfirmModal 承担 */
@@ -61,15 +61,23 @@ export function ProfileModal({
           </div>
         )}
         {profiles.length === 0 ? (
-          <div className="py-6 text-center text-xs text-slate-400">暂无快照</div>
+          <div className="py-6 text-center text-xs text-slate-400">
+            暂无快照
+          </div>
         ) : (
           <table className="w-full text-sm">
             <thead className="border-b border-slate-200/70 bg-slate-50/70 text-[11.5px] font-medium tracking-[0.01em] text-slate-500 dark:border-zinc-800/70 dark:bg-zinc-900/40 dark:text-zinc-400">
               <tr>
-                <th className="whitespace-nowrap px-3 py-2 text-left">账号 (user_id)</th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">文件数</th>
+                <th className="whitespace-nowrap px-3 py-2 text-left">
+                  账号 (user_id)
+                </th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">
+                  文件数
+                </th>
                 <th className="whitespace-nowrap px-3 py-2 text-right">大小</th>
-                <th className="whitespace-nowrap px-3 py-2 text-left">最后修改</th>
+                <th className="whitespace-nowrap px-3 py-2 text-left">
+                  最后修改
+                </th>
                 <th className="whitespace-nowrap px-3 py-2 text-right">操作</th>
               </tr>
             </thead>
@@ -79,13 +87,17 @@ export function ProfileModal({
                   key={p.slot}
                   className="row-hover border-t border-slate-200/70 dark:border-zinc-800"
                 >
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{p.slot}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{p.file_count}</td>
+                  <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">
+                    {p.slot}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                    {p.file_count}
+                  </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                     <ProfileSize bytes={p.size_bytes} />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-500">
-                    {p.last_modified || '-'}
+                    {p.last_modified || "-"}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     <div className="flex justify-end gap-1">

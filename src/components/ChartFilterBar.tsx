@@ -1,18 +1,18 @@
-import { type ReactNode } from 'react';
-import { RANGES, type RangeKey } from '../hooks/useDateRange';
-import { SegmentedTabs } from './ui';
+import { type ReactNode } from "react";
+import { RANGES, type RangeKey } from "../hooks/useDateRange";
+import { SegmentedTabs } from "./ui";
 
 /** 数据源口径（credits-dashboard-plan.md §3.4）：本地 / API 网关 / 官网。
  *  源切换控件由页面级第二层分类承载（不在业务面板内），此处仅提供类型与标签。 */
-export type BoardSource = 'local' | 'gateway' | 'official';
+export type BoardSource = "local" | "gateway" | "official";
 
 export const SOURCE_LABELS: Record<BoardSource, string> = {
-  local: '本地',
-  gateway: 'API网关',
-  official: '官网',
+  local: "本地",
+  gateway: "API网关",
+  official: "官网",
 };
 
-export const SOURCES: BoardSource[] = ['local', 'gateway', 'official'];
+export const SOURCES: BoardSource[] = ["local", "gateway", "official"];
 
 /**
  * 公共图表工具行（业务面板内）：标题 + 徽标区 + 会话总数 + 模型下拉 + 日期范围。
@@ -52,7 +52,7 @@ export default function ChartFilterBar({
           {title}
         </h3>
         <span className="text-[12px] text-slate-500 dark:text-zinc-400">
-          会话总数：{sessions != null ? sessions.toLocaleString() : '—'}
+          会话总数：{sessions != null ? sessions.toLocaleString() : "—"}
         </span>
         {badges}
       </div>

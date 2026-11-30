@@ -3,7 +3,7 @@
 > 本文是技术侧唯一总纲：技术选型、架构分层、数据模型、进程契约、API 协议参考、开发运维与排错。
 > 产品侧（需求/交互/界面）见 [product-design.md](product-design.md)；未排期优化项见 [backlog.md](backlog.md)（WorkBuddy 接入蓝本协议事实已归并至本文附录 B）。
 > **完整 Tauri 命令契约表以根目录 `AGENT.md` §5 为权威**，本文只保留契约概览与协议细节，避免双维护漂移。
-> **v3.7.0 变更**（2026-10-06，随 F-80 Qoder 支持同步）：① API 网关由三池升级为 **trae / buddy / qoder / custom 四池调度**，Qoder 池以 COSY 签名接入上游（§5.4–5.6）；② Qoder 账号三通道入池（PAT / OAuth 设备流 / IDE 登录态扫描）+ 双活动签到 + 积分看板三平台化（§3、§6、附录 C）；③ 切换器扩展为**七应用档案表**（新增 Qoder IDE / Qoder Work）与设备指纹覆写（§5.3）。
+> **v3.10 变更**：豆包 / BuddyAI（buddy-ai）/ 自定义上游组（custom）三个板块整体下线，网关收敛为 **trae / buddy / qoder 三池调度**，切换器为 5 应用档案表（Trae / WorkBuddy / CodeBuddy / Qoder / Qoder Work）。
 
 ## 1. 技术选型
 
@@ -35,8 +35,7 @@ Bridge        Tauri Commands（src-tauri/src/commands/，注册表见 main.rs `g
  ├─ env / cert / proxy        环境检测、CA 证书、MITM 代理生命周期
  ├─ accounts / oauth / jwt    账号 CRUD、OAuth 登录、JWT 解析与刷新
  ├─ checkin / misc / process  签到编排、schtasks（chcp 65001）、三级进程关闭
- ├─ switch / profile          登录态切换、快照管理（target_app 六应用参数化）
- ├─ doubao                    豆包账号池 / 凭证 / 保活 / 额度 / 对话备份导出
+ ├─ switch / profile          登录态切换、快照管理（target_app 五应用参数化）
  ├─ trae_apps                 本机 Trae 账号自动发现（dc id 与 Cloud-IDE id 双体系）
  ├─ qoder/                    Qoder 命令域（F-80）：accounts（PAT 导入）/ oauth（设备流登录）
  │                            / ide_store（IDE·Work 登录态扫描）/ checkin / credits / groups
@@ -48,8 +47,8 @@ Bridge        Tauri Commands（src-tauri/src/commands/，注册表见 main.rs `g
                               + WB 池（wb_route/wb_payload/wb_sse/wb_upstream/wb_responses/wb_images/wb_sticky/wb_toolexec/wb_catalog/wb_model_route）
                               + Qoder 池（qoder_route：hedge 竞速 / 排队退避 / 模型级冷却 / 粘性选号，
                                 上游签名与协议在 tasks/qoder_sign.rs + qoder_upstream.rs）
-                              + 四池调度（dispatch/unified_catalog/custom_models/custom_route/retry/api_keys/gateway_settings/config_cache/efforts）
-Rust Tasks    tasks/（trae_checkin / wb_checkin / wb_common / wb_credits / ui_click / doubao_session / doubao_quota / doubao_chats
+                              + 三池调度（dispatch/unified_catalog/retry/api_keys/gateway_settings/config_cache/efforts）
+Rust Tasks    tasks/（trae_checkin / wb_checkin / wb_common / wb_credits / ui_click
               / qoder_checkin / qoder_credits / qoder_refresh / qoder_catalog / qoder_common / qoder_sign / qoder_upstream / qoder_device
               —— Qoder 上游 COSY 签名与协议层集中于 tasks/qoder_sign.rs + qoder_upstream.rs，网关与签到共用
               / scheduler——应用内定时调度器，schtasks 的跨平台补充）+ device_proxy/（MITM 代理模块，hyper+rustls 自建）
@@ -96,10 +95,9 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 | `credits_history` / `credits_daily` / `remaining_credits`（表） | 积分明细 / 每日三线快照 / 剩余积分缓存（裁剪 90~365 天） |
 | `checkin_results`（表） | 签到最终态按日落库（T8，保留 90 天） |
 | `account_cooldowns`（表） | 签到错误冷却状态 |
-| `api_pool`（kv） | 四池配置：账号池 enabled_uids + `strategy`(expire_first/credit_first/random/weighted/p2c) + `group_ids` + **每池独立开关** `trae_enabled` / `wb_enabled` / `qoder_enabled` 及各池同构参数（详见 §5.5） |
+| `api_pool`（kv） | 三池配置：账号池 enabled_uids + `strategy`(expire_first/credit_first/random/weighted/p2c) + `group_ids` + **每池独立开关** `trae_enabled` / `wb_enabled` / `qoder_enabled` 及各池同构参数（详见 §5.5） |
 | `api_keys`（表）/ `api_usage`（表）/ `api_models`（kv） | 多 API Key+每日配额 / 用量按日统计（`(bucket, day)` 复合主键，Qoder 桶 `UsageBucket::Qoder`）/ 模型目录 |
-| `data/profiles*/`、`doubao_chats/`、`exports/`、`certs/` | 快照槽（current_account.txt + <uid> 槽位 + .bak 单代回滚）/ 对话备份 / 导出产物 / 自签 CA——保留文件形态不入库 |
-| `doubao_accounts`（表）/ `doubao_captured_credentials`（kv）/ `doubao_health_events`（表） | 豆包账号池 / 抓包凭证回写 / 运维健康史 |
+| `data/profiles*/`、`exports/`、`certs/` | 快照槽（current_account.txt + <uid> 槽位 + .bak 单代回滚）/ 导出产物 / 自签 CA——保留文件形态不入库 |
 | `qoder_accounts`（表） | Qoder 账号池（行文档，pk 例外采用 seq 自增保序）：`QoderAccount`{ id(`qd-<hex12>`) / uid / plan(free·pro·pro+·teams) / `credential_source`(pat·ide_store·qoderwork_store·mitm·cli) / `needs_relogin` / `device_profile` } |
 | `qoder_tokens`（表）+ kv `qoder_tokens_meta` | token store；敏感字段**不落库**（见下方加密说明） |
 | `qoder_checkin_results`（表） | 双活动签到结果，pk = `{date}\|{uid}\|{tail}`，90 天逐 pk DELETE 滚动 |
@@ -157,12 +155,12 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 - **IDE 类客户端的聊天请求不读系统代理**（2026-11-30 定位，关键坑）：Qoder / Trae 是 Code OSS 派生，主进程 `resolveProxy` 取值链为 `http.proxy 设置 → HTTPS_PROXY/http_proxy 环境变量 → 无`，注册表系统代理**完全不参与**。因此「代理已启动 + 系统代理指向本机」时只能抓到配置类 GET，`agent_chat_generation` 一条都看不到。`do_start` 现会自动把端口写入 `%APPDATA%\{QoderCN,Trae CN}\User\settings.json` 的 `http.proxy`（附 `http.proxySupport=override`、`http.systemCertificates=true`），已有非空值时不覆盖。
 - **握手必须下发完整链**：`with_single_cert` 只发叶子时，未预装 CA 的 Electron/Node 栈回 `CertificateUnknown`（Chromium 侧 `net_error -202`）。现下发 `叶子 → CA`（`CaAuthority::chain_with`）；`CertificateUnknown`/`BadCertificate`/`UnknownCA` 计入自适应降级统计。
 - **CA 探测必须按指纹而非 CN**：`installed_in_windows_root_for(ca_der)` 用 `CERT_FIND_HASH` 精确比对。只按 `CN=TraeDeviceProxyCA` 匹配时，CA 重新生成后系统里残留的同名旧证书会让探测谎报「已安装」，而客户端校验必然失败。
-- 同时承担豆包凭证抓包（doubao.com Cookie sessionid/sid_guard/ttwid 落盘供回写）。
+- 同时承担 Qoder 官网会话抓包（Webview 采集另见 commands/qoder/web_collect.rs）。
 
 ### 5.3 `switcher/`（登录态切换器，原 PS 切换桥 Rust 化）
 
-- Action：`Switch / SaveCurrentLogin / ResetMachineId / ResetDeviceIds / BackupCurrent / RestoreOnly / KeepAlive`；入参 `target_app: Trae|Doubao|WorkBuddy|CodeBuddy|Qoder|QoderWork`（六应用档案表，`switcher/mod.rs::TargetApp`，未知值直接报错，TraeWork 别名已随双应用合并退役，存量持久化字符串由 store 迁移改写）、`proxy_port`（>0 注入 `--proxy-server`）、`include_indexeddb`、`expected_current_uid`（防误覆盖守卫）、`machine_id_override`（F-80 Qoder 专用）。
-- icube 布局（Trae + Qoder IDE）：精准备份核心文件清单由档案表 `icube_items` 驱动（Trae 系 15 项 / Qoder 用 `QODER_IDE_ITEMS`，数据目录实测 `%APPDATA%\QoderCN`）；chromium 布局（豆包）：白名单目录快照 + `snapshot_meta.json`（schemaVersion=1）+ 完整性三层校验 + `.bak` 单代回滚 + ExpectedCurrentUid 防误覆盖守卫；authfile 布局（WorkBuddy/CodeBuddy）：L1 auth 文件 + L2 storage/user-* + L3（仅 CodeBuddy）vscdb 登录真源（含 -wal/-shm 边车）；**electron_root 布局（Qoder Work，2026-10-02 实测新增）**：数据目录 `%APPDATA%\com.qodercn.app.stable` 根级 Network/Cookies + Local State + Preferences 会话快照，与豆包多 Profile 布局不同构故独立管线，`graceful_wait_secs=8` 等 leveldb 落盘；进程名 `Qoder CN` 与 IDE 壳同名 → **精确匹配只停 Work 本体**（wildcard 会误杀 Qoder CN IDE），与 Qoder IDE 为两套独立登录态。
+- Action：`Switch / SaveCurrentLogin / ResetMachineId / ResetDeviceIds / BackupCurrent / RestoreOnly`；入参 `target_app: Trae|WorkBuddy|CodeBuddy|Qoder|QoderWork`（五应用档案表，`switcher/mod.rs::TargetApp`，未知值直接报错，TraeWork 别名已随双应用合并退役，存量持久化字符串由 store 迁移改写）、`proxy_port`（>0 注入 `--proxy-server`）、`expected_current_uid`（防误覆盖守卫）、`machine_id_override`（F-80 Qoder 专用）。
+- icube 布局（Trae + Qoder IDE）：精准备份核心文件清单由档案表 `icube_items` 驱动（Trae 系 15 项 / Qoder 用 `QODER_IDE_ITEMS`，数据目录实测 `%APPDATA%\QoderCN`）；authfile 布局（WorkBuddy/CodeBuddy）：L1 auth 文件 + L2 storage/user-* + L3（仅 CodeBuddy）vscdb 登录真源（含 -wal/-shm 边车）；**electron_root 布局（Qoder Work，2026-10-02 实测新增）**：数据目录 `%APPDATA%\com.qodercn.app.stable` 根级 Network/Cookies + Local State + Preferences 会话快照，`graceful_wait_secs=8` 等 leveldb 落盘；进程名 `Qoder CN` 与 IDE 壳同名 → **精确匹配只停 Work 本体**（wildcard 会误杀 Qoder CN IDE），与 Qoder IDE 为两套独立登录态。
 - **Qoder 设备指纹覆写（F-80 §5.10.2）**：`switch_profile` 在 `is_qoder` 分支从账号池取 `device_profile.machine_id`（`commands/qoder/common.rs::machine_id_of`）→ `Session.machine_id_override` → 切号/恢复成功后、启动前 `apply_fingerprint_override` → `switcher/machine.rs::apply_qoder_fingerprint` 写三处：① `machineid` 文件（无 BOM 32-hex）② `storage.json` 的 `telemetry.machineId / sqmId / devDeviceId` ③ `state.vscdb ItemTable` 的 `storage.serviceMachineId`。指纹由 `tasks/qoder_device.rs::QoderDeviceProfile` 在**入池时生成一次、永不轮换**（`machine_id = sha256(uuid4)[..32]`、`device_id/umid = uuid4`、随机 `machine_token`）；`merge_device_profile` 三级优先：真实捕获 > 绑定指纹 + 现场随机 machine_token > 不注入；`ensure_pool_profiles` 持池锁惰性回填。
 - 当前登录账号探测：icube 布局以命令层预探测为唯一可靠源（Qoder 保存链经 vscdb `secret://userInfo` 解密传入；池 id 为 `qd-<hex>` 形态不可混用 Trae uid），空才回退日志探测（仅 Trae 系）；QoderWork 由 `live_work_account_id` 解密 `auth.v1.dat` 预探测。
 - 保存前预检登录会话（Cookie 存在性检测），未登录态拒绝入槽；全局互斥拒绝并发切换。
@@ -173,10 +171,10 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 | 端点 | 说明 |
 |---|---|
 | `GET /health`（免鉴权）/ `GET /status` | 健康检查 / 账号池状态 |
-| `GET /v1/models` | 统一模型目录（Trae 官网同步 + WB 目录 + 自定义三源合并），官网同步后无需重启 |
+| `GET /v1/models` | 统一模型目录（Trae 官网同步 + WB 目录 + Qoder 目录合并），官网同步后无需重启 |
 | `POST /v1/chat/completions` | OpenAI 协议（流式 + 非流式） |
 | `POST /v1/messages` | Anthropic Messages 协议（message_start → content_block_* → message_delta → message_stop） |
-| `POST /v1/responses` | Codex Responses API 投影（统一调度：Buddy / Trae / Qoder / Custom 全池） |
+| `POST /v1/responses` | Codex Responses API 投影（统一调度：Buddy / Trae / Qoder 全池） |
 | `POST /v1/images/generations` / `/v1/images/edits` | 生图双端点（WB 上游，模型需 `supports_image=true`） |
 | `POST /v1/completions` | legacy text completion（prompt 转 user message 复用链路） |
 | `/v1/embeddings` | 明确 501（上游无对应能力，不做假实现） |
@@ -186,14 +184,13 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 - 账号池 app 无关：Trae 账号入池即被同一网关服务（通用积分 208）。
 - **Qoder 池（v3.7.0）**：命中 Qoder 源模型时由 `qoder_route.rs` 执行，上游为 Qoder agent 网关（非 OpenAI 兼容协议，需 COSY 签名 + 请求体加密 + SSE 信封翻译，详见 §5.6 与附录 C）。
 
-### 5.5 多池调度与统一模型目录（v3.3.x 起；v3.7.0 扩四池；v3.8.x custom 转正第五池）
+### 5.5 多池调度与统一模型目录（v3.10 起三池）
 
-- **资源池**：`trae`（SOLO `llm_utils_chat`，积分 208）/ `buddy`（copilot.tencent.com 或 www.workbuddy.ai `/v2/chat/completions`）/ `qoder`（`gateway.qoder.com.cn` agent 上游，COSY 签名，见 §5.6）/ `custom`（自定义 OpenAI 兼容**上游组**，`custom_models` 表，同名多条 = 上游组；**v3.8.x 起为第五资源池参与统一调度，默认候选序尾部兜底**，纯 custom 模型唯一源直达）。
+- **资源池**：`trae`（SOLO `llm_utils_chat`，积分 208）/ `buddy`（copilot.tencent.com `/v2/chat/completions`）/ `qoder`（`gateway.qoder.com.cn` agent 上游，COSY 签名，见 §5.6）。
 - **池开关（`ApiPoolFile`，`models.rs`；持久化为 kv 键 `api_pool`，非独立文件）**：`trae_enabled`(默认 true) / `wb_enabled`(默认 false) / **`qoder_enabled`(默认 false)**，运行期镜像为 `ApiSharedState` 的 `AtomicBool` 三兄弟，`pool_set` 命令保存后热更新（`Ordering::Relaxed` store），无需重启。Qoder 池同构参数组：`qoder_enabled_uids`（`qd-` 前缀白名单，空 = fail-open 全池入池）/ `qoder_group_ids` / `qoder_strategy` / `qoder_hedge_threshold_ms` / `qoder_sticky_enabled` / `qoder_account_concurrency_limit`(默认 1) / `qoder_pool_sticky_ttl_secs`(默认 300) / `qoder_sticky_ttl_secs`(默认 1800)；trae_/wb_ 各有同构三参数。
-- **池间策略（`dispatch.rs` → kv 键 `dispatch_policy`）**：`TargetPool { Trae, Buddy, Custom, Qoder, BuddyAi }`；`smart`（默认：复合键 `SmartKey = (模型倍率小者, 池内最早积分到期, 健康账号积分总和多)`，倍率相对差 ≤20% 视为成本相当并列 → 再按到期「先到期先消耗」，custom 倍率键取组内最小 rate、到期/积分后置，并列回退固定序）/ `priority`（严格按 priority 数组取首个可用池）；默认优先级 `["buddy","trae","qoder"]`（尾部补全循环追加 custom 兜底位）；`per_model` 模型级覆盖优先于智能重排（值可写 `"custom"` 任意位置）；`fallback` 开关控制多源模型是否跨池回退。`TargetPool::parse` 接受 trae/buddy/qoder/**custom**（`custom/模型名` 前缀锁池直达；Key 绑定 "custom" 同语义：优先 + 不可用按序回退）。
-- **`resolve_target` 主流程**：② Buddy 模型归一化（含 buddy-ai Intl 目录折入）→ ③ Trae 源解析 → ③⁻ Qoder 源解析（`qoder_upstream::resolve(model, QoderRegion::Cn)`，**v1 调度恒 CN 区执行**）→ 源集合（buddy + trae + qoder + custom 上游组四源并行判定）→ 池开关检查（`DispatchError::{TraeDisabled, WbDisabled, QoderDisabled}`，custom 源存在时不早退）→ Key 绑定池 → 池粘性 `pool_sticky` → 候选序 → `pool_health`（custom 侧查组内任一上游未熔断；Qoder 侧查 `model_cooling_remaining_secs` + `has_selectable_in`）→ 跨池 fallback。
-- **统一模型目录（`unified_catalog.rs`）**：`api_unified_models` 命令与 `GET /v1/models` 共用**多源合并视图**（Trae 官网同步 + WB 目录 + Qoder 目录 + 自定义模型上游组），canonical_id 归并（trim+lowercase）；同 canonical 多条 custom 条目聚合为单行（倍率取组内最小）；模型元数据四层兜底（L1 人工覆盖 `trae_model_meta.json` → L2 官网同步 → L3 默认 128K/倍率参考 → L4 系列/思考档位/图片支持推断）。
-- **自定义模型上游组（`custom_models.rs` / `custom_lb.rs` / `custom_route.rs`）**：upsert 校验（name/base_url 必填、仅拒绝完全重复「同名+同 base_url+同 api_key」、id `cm-<12hex>` 自动生成；条目含 `weight`/`standby`）；组内 `custom_lb::pick_upstream` 加权轮询（粘性 TTL 60s、standby 备胎 failover）+ 实例级熔断（30s×2ⁿ 封顶 480s，401/403/402 长 600s，成功即清重启清零）；执行路径专用 agent 连接 3s 快速失败、`!sent_any` 组内轮换（≤ min(N,3)）；`chat_url` 归一（base 含 `/v1` 与否两种形态）；`custom_model_test` 连通性测试与保存同口径预检；`custom_lb_status` 熔断快照。
+- **池间策略（`dispatch.rs` → kv 键 `dispatch_policy`）**：`TargetPool { Trae, Buddy, Qoder }`；`smart`（默认：复合键 `SmartKey = (模型倍率小者, 池内最早积分到期, 健康账号积分总和多)`，倍率相对差 ≤20% 视为成本相当并列 → 再按到期「先到期先消耗」，并列回退固定序）/ `priority`（严格按 priority 数组取首个可用池）；默认优先级 `["buddy","trae","qoder"]`；`per_model` 模型级覆盖优先于智能重排；`fallback` 开关控制多源模型是否跨池回退。`TargetPool::parse` 接受 trae/buddy/qoder（`trae|buddy|qoder/模型名` 前缀锁池直达）。
+- **`resolve_target` 主流程**：② Buddy 模型归一化 → ③ Trae 源解析 → ③？ Qoder 源解析（`qoder_upstream::resolve(model, QoderRegion::Cn)`，**v1 调度恒 CN 区执行**）→ 源集合（buddy + trae + qoder 三源并行判定）→ 池开关检查（`DispatchError::{TraeDisabled, WbDisabled, QoderDisabled}`）→ Key 绑定池 → 池粘性 `pool_sticky` → 候选序 → `pool_health`（Qoder 侧查 `model_cooling_remaining_secs` + `has_selectable_in`）→ 跨池 fallback。
+- **统一模型目录（`unified_catalog.rs`）**：`api_unified_models` 命令与 `GET /v1/models` 共用**多源合并视图**（Trae 官网同步 + WB 目录 + Qoder 目录），canonical_id 归并（trim+lowercase）；模型元数据四层兜底（L1 人工覆盖 `trae_model_meta.json` → L2 官网同步 → L3 默认 128K/倍率参考 → L4 系列/思考档位/图片支持推断）。
 - **热路径缓存（`config_cache.rs`）**：调度配置 5s TTL + 写失效，避免每请求读 SQLite（F-79 过渡方案之一）。
 - **WB 池细节**：headers 三铁律 / 请求体改写 / 五态机 / 分级重试 / 会话粘性 / ck_ 子 Key 等，完整契约见 `AGENT.md` §5.2（权威）。
 
@@ -437,18 +434,7 @@ node scripts/rename_release.mjs    # 校验 MSI 产物并输出 SHA256
 
 身份 JSON 固定键序 → AES-128-CBC（key=iv）→ RSA-1024 PKCS#1 v1.5 加密 AES key → payload base64 → `MD5(payload\nkey\ntimestamp\nbody\npath)` → `Authorization: Bearer COSY.<payload>.<sig>`；`GATEWAY_COSY_VERSION="1.1.38"`、chat 域 `CLIENT_TYPE="5"`（openapi 积分域 `cosy-clienttype: 10`）、19 个 `Cosy-*` 头、`signature_path` 剥 `/algo`。上游升级换版本即全线失效（见 §8 风险表）。
 
-## 11. 附录 D：豆包对话协议情报（原 doubao-api-feasibility.md 精华归并）
-
-> E-01/E-02/E-03 的需求与实现路径见 [backlog.md](backlog.md)；本节保留协议层事实。
-
-- **对话端点**：`POST www.doubao.com/samantha/chat/completion`（SSE）；三模式 `doubao` / `doubao-think` / `doubao-expert` → `completion_option` 参数组。
-- **风控形态**：验证码墙而非拒绝服务——错误码 `710012001`（sessionid 吊销）/ `710022004`（需验证码，人工过后恢复）/ `712010702`（Cookie/设备指纹缺失或编码错误）；HTTP 200 无数据流 = 连续失败退避信号。
-- **签名体系**：`msToken`（URL query + Cookie 双处）+ `a_bogus`（192 字符 = SM3 双哈希 + RC4 固定 keystream + s4 自定义 base64，**绑定单次请求的 query+UA+时间戳，必须纯算法生成**，嗅探只能短窗重放）。
-- **设备指纹**：`ttwid` / `passport_csrf_token` / `device_id` / `web_id` / `tea_uuid`（19 位）；**必须与账号绑定且保持一致**——频繁更换 device_id 是风控高危信号；MITM 嗅探按账号落库（E-02）。
-- **多模态**：生图 SSE `block_type=2074`（`creations[]`，`image.status==2` 完成，URL 优先级 `image_ori > image_raw > thumb`，漏图轮询 `/message_node_info` 兜底）；生视频 `content_type=2020` 下发 → `fin_reason.async_task.id` → `/samantha/chat/async/stream` 等 `2021`（1~3 分钟，需任务桥 + event_id 游标重连）；文件中转站 TOS 上传 ≤1GB 得永久 URI；多模态 bot_id `7338286299411103781`。
-- **反封号组合拳**：限速 + 随机延迟 + 指数退避，UA 保持真实采样值；设备指纹静态化。
-
-## 12. 附录 E：开源参考仓库映射（learn-the-design, write-our-own-code）
+## 11. 附录 E：开源参考仓库映射（learn-the-design, write-our-own-code）
 
 > 原 oss-ecosystem-value-analysis.md（28+5 仓库调研快照）与 workbuddy-product-design.md §7.2 归并；克隆件在 `%TEMP%\oss-research\<repo>`。实施前拉最新源码核对。
 
@@ -462,9 +448,6 @@ node scripts/rename_release.mjs    # 校验 MSI 产物并输出 SHA256
 | tonny0812/workbuddy2api · muskke/trae-api-proxy（Go） | `/v1/responses` 投影 / 工具代执行（web_search 代理侧代执行回喂） |
 | Tom6814/WorkBuddy2API | reasoning_content 透传 / 生图双端点 / 反封号组合拳 |
 | xiaolizi0v0/CliProxy | 多 CLI 账号环境隔离 + 严格账号模式 + 接口脱敏（F-66） |
-| wangchuxiaoji-oss/doubao2api · lzA6/doubao-2api | 豆包端点/SSE/风控错误码权威参考；多账号 Cookie 轮换与指纹静态化 |
-| Evil0ctal/Douyin_TikTok_Download_API | `crawlers/douyin/web/abogus.py`——a_bogus 纯算法移植母本（注意 GPL/Apache 许可差异） |
-| Jackchaos2025/Doubao-Image-Proxy | 生图 SSE 解析 + message_node_info 兜底 + image_ori 优先级 |
 | laojichao/trae-local-api · laojichao/trae-api | tc 加密格式确认 + 四版本（cn/solo/sg/solo-sg）端点路由表；3 级回退 + 5 档竞速调度（F-72） |
 | BlueChonk/trae-credential-reverse-engineering | tc 解密（AES-128-CBC+SHA-512）+ ECDSA P-256 刷新签名 + 98 API 清单（F-70） |
 | xhrxgr/trae-work-cn-account-manager（Tauri 2 同栈） | `--user-data-dir` 多实例并行 + 插件共享实例隔离（F-67 底座；原 W-01 多活会话编排底座，W-01 已排除） |

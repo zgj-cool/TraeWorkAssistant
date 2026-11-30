@@ -534,10 +534,6 @@ fn read_current_account_marker(dir: &std::path::Path) -> Option<String> {
 /// 与 `is_current_workbuddy` / `is_current_codebuddy` 徽标同源；文件不存在 → None。
 pub fn current_account_marker(state: &AppState, app: &str) -> Option<String> {
     let dir = match app {
-        // 国际版：WorkBuddy AI / CodeBuddy AI 独立槽目录（CodeBuddyAI 修复：
-        // 两客户端为独立安装，登录态/快照互不混用）
-        "WorkBuddyAI" => "profiles_workbuddy_ai",
-        "CodeBuddyAI" => "profiles_codebuddy_ai",
         "CodeBuddy" => "profiles_codebuddy",
         _ => "profiles_workbuddy",
     };
@@ -585,19 +581,9 @@ pub fn pool_account_id_by_uid(state: &AppState, uid: &str) -> Option<String> {
 /// 登录/切换改写（实测：恢复某账号快照启动后该值变为该账号 uid）。
 /// None = 文件不存在/未登录/解析失败（调用方 fail-open）。
 pub fn codebuddy_live_uid() -> Option<String> {
-    cb_live_uid_inner("CodeBuddy CN")
-}
-
-/// 国际版 CodeBuddy AI 客户端 live uid（%APPDATA%\CodeBuddy\User\globalStorage\
-/// storage.json genie.userId；2026-10-16 本机实测两客户端 roaming 目录隔离）
-pub fn codebuddy_ai_live_uid() -> Option<String> {
-    cb_live_uid_inner("CodeBuddy")
-}
-
-fn cb_live_uid_inner(roaming_dir: &str) -> Option<String> {
     let appdata = std::env::var("APPDATA").ok()?;
     let p = std::path::PathBuf::from(appdata)
-        .join(roaming_dir)
+        .join("CodeBuddy CN")
         .join("User")
         .join("globalStorage")
         .join("storage.json");
@@ -692,13 +678,11 @@ pub fn workbuddy_account_import_auth(
     log_atrest_if_imperfect(&state, &atrest);
     // token 键对齐 creds_of 超集 + 失败分类报错（issue #58，与 scan 同口径）
     let access = extract_access_token_with_hint(&raw, atrest.last_error.as_deref())?;
-    // §4.7 兼容窗口：CN 池不收国际凭证——auth 文件来自国际版客户端时直接拒绝，
-    // 国际账号统一走 BuddyAi 页导入（buddy-ai 独立池），防混居复发（迁移仅一次性兜底）
+    // §4.7 兼容窗口：CN 池不收国际凭证——auth 文件来自国际版客户端时直接拒绝
+    //（国际版支持已下线，不再提供独立池入口）
     let auth_domain = as_str(fs_utils::dig(&raw, &["domain"]));
     if is_intl_credential(auth_domain.as_deref(), Some(&access)) {
-        return Err(
-            "该凭证属国际版账号（workbuddy.ai），请走 BuddyAi 页导入（buddy-ai 独立池）".into(),
-        );
+        return Err("该凭证属国际版账号（workbuddy.ai），当前版本不支持国际版入池".into());
     }
     let refresh = as_str(fs_utils::dig(&raw, &["refreshToken", "refresh_token"]));
     let id = account_id_of(&access);
@@ -1025,7 +1009,6 @@ pub(crate) fn wb_upstream_accounts(
             token,
             domain: domain.clone(),
             enterprise_id: eid,
-            global_region: domain.contains(".workbuddy.ai"),
             credits: a.credits_balance,
             credits_expire_at: a.credits_expire_at,
             // 条目级快照采集时间（issue #91 缓存保鲜）：宽容解析 → unix 秒（B1），
@@ -1172,7 +1155,7 @@ pub fn workbuddy_accounts_import(
             continue;
         }
         // §4.7 兼容窗口：凭证 rec 的 domain 含 .workbuddy.ai = 国际账号，拒绝入 CN 池
-        // （迁移仅一次性兜底，导入侧拦截防混居复发；国际账号统一走 BuddyAi 页导入）
+        // （导入侧拦截防混居；国际版支持已下线）
         let cred_domain = a
             .get("credential")
             .and_then(|c| c.get("domain"))
@@ -1180,7 +1163,7 @@ pub fn workbuddy_accounts_import(
         if is_intl_credential(cred_domain, None) {
             rejected.push(serde_json::json!({
                 "id": id,
-                "reason": "国际版账号（workbuddy.ai），请走 BuddyAi 页导入（buddy-ai 独立池）",
+                "reason": "国际版账号（workbuddy.ai），当前版本不支持入池",
             }));
             continue;
         }
