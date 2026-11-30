@@ -548,8 +548,8 @@ pub fn today_key() -> String {
 pub struct QoderSessionCtx {
     pub request_id: String,
     pub session_id: String,
-    /// 轮键（信封 chat_record_id；同一段消息+模型+输出上限派生同值，
-    /// 「展开会话看各轮明细」分组用；失败占位恒空）
+    /// 轮键（信封 chat_record_id；一轮对话一条——与会话同键派生，
+    /// 同一轮问题的续写/重试共享同值；失败占位恒空）
     pub record_id: String,
     pub ts: i64,
     pub preview: String,

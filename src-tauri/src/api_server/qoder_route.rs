@@ -323,7 +323,7 @@ fn session_ctx(peek: &Value) -> super::usage::QoderSessionCtx {
 /// issue #82 审查修复 K：信封顶层 request_id/session_id 提取。信封含完整对话历史
 /// （大 body），内层重试循环若每次记账都全量反序列化属热路径冗余；
 /// id 随信封恒定，应在信封生成后解析一次、循环内复用（本函数即一次解析的产物源）。
-/// 会话聚合扩展：三元组带 chat_record_id（轮键，「展开会话看各轮明细」分组用）。
+/// 会话聚合扩展：三元组带 chat_record_id（轮键，一轮对话一条）。
 fn extract_envelope_ids(body: &[u8]) -> Option<(String, String, String)> {
     let v = serde_json::from_slice::<Value>(body).ok()?;
     let get = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -578,7 +578,13 @@ fn race_qoder_first_byte(
         }
         // 租约先于凭证解析获取：失败路径随闭包局部变量 Drop 自动 -1
         let creds2 = (state2.qoder_identity.as_ref()?)(&picked2.uid).ok()?;
-        let converted2 = qoder_upstream::prepare_qoder_body(&peek2, &entry2, &creds2.uid).ok()?;
+        let converted2 = qoder_upstream::prepare_qoder_body_with_user_type(
+            &peek2,
+            &entry2,
+            &creds2.uid,
+            creds2.user_type.as_str(),
+        )
+        .ok()?;
         // G4：对冲信封 id 随租约带出，接管记账按对冲账号信封落定
         let session_ids = extract_envelope_ids(&converted2);
         let lease = QoderHedgeLease::acquire(&state2, &picked2.uid, session_ids);
@@ -1297,7 +1303,12 @@ pub(crate) fn run_qoder_stream(
         }
 
         // 请求体（agent 信封；依赖账号 uid 派生 session）
-        let converted = match qoder_upstream::prepare_qoder_body(&active_peek, &entry, &creds.uid) {
+        let converted = match qoder_upstream::prepare_qoder_body_with_user_type(
+            &active_peek,
+            &entry,
+            &creds.uid,
+            creds.user_type.as_str(),
+        ) {
             Ok(b) => b,
             Err(e) => {
                 state.logger.log_request(
@@ -2307,8 +2318,12 @@ pub async fn qoder_aggregate_chat(
                 tool_alias = None;
             }
 
-            let converted =
-                match qoder_upstream::prepare_qoder_body(&active_peek, &entry, &creds.uid) {
+            let converted = match qoder_upstream::prepare_qoder_body_with_user_type(
+                &active_peek,
+                &entry,
+                &creds.uid,
+                creds.user_type.as_str(),
+            ) {
                     Ok(b) => b,
                     Err(e) => return Err(e),
                 };
@@ -2376,8 +2391,11 @@ pub async fn qoder_aggregate_chat(
                             &model,
                         );
                         // P1-2：流式收集阶段按胜者尝试的别名表回改工具名（resp 已是原名）
-                        let (resp, error) =
-                            wb_sse::aggregate(translated, &agg_chat_id, tool_alias.as_ref());
+                        let (resp, error) = wb_sse::aggregate(
+                            translated,
+                            &agg_chat_id,
+                            tool_alias.as_ref(),
+                        );
                         let duration_ms = start_ts.elapsed().as_millis() as u64;
                         // P2-2：传输层掐断优先于一切结果——聚合遇 EOF 掐断会返回
                         // (Some(部分响应), None)，直接当成功交付会把截断数据（可能

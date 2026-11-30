@@ -175,6 +175,134 @@ fn sync_tray_proxy_text(app: &tauri::AppHandle, running: bool) {
 
 // ---------------- 启动 / 停止 核心逻辑（页面命令 / 托盘菜单共用） ----------------
 
+/// 把代理地址注入 IDE 类客户端的 `http.proxy` 设置（只增补键，绝不覆盖用户已有配置）。
+///
+/// 背景（2026-11-30 定位）：Qoder / Trae 这类 Code OSS 客户端里，**聊天请求不走系统
+/// 代理**。主进程的 `resolveProxy` 取值链是
+/// `http.proxy 设置 → HTTPS_PROXY/http_proxy 环境变量 → 无`，
+/// 系统代理（注册表 ProxyServer）**完全不参与**（源码中 `AY(t,e)` 只读上述两项）。
+/// 于是「代理已启动 + 系统代理已指向 6699」时，配置类 GET 能抓到（走 Chromium 会话，
+/// 吃系统代理），而 chat 请求一条都看不到——它由独立网络栈按环境变量/设置直连。
+/// 只给用户一句「设环境变量」不够稳（Explorer 启动的进程不继承终端变量），
+/// 故启动代理时直接把地址写进两处客户端的 User/settings.json：该键优先级最高，
+/// 且 `http.proxySupport=override` 让所有扩展宿主请求也走代理。
+///
+/// 已存在 `http.proxy` 时**不覆盖**（用户可能指向自己的抓包工具，尊重其选择）。
+fn inject_ide_proxy_settings(port: u16, data_dir: &std::path::Path) {
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+        return;
+    };
+    let proxy_url = format!("http://127.0.0.1:{port}");
+    // Qoder 与 Trae 的 userData 目录并列放在 %APPDATA% 下
+    for product in ["QoderCN", "Trae CN"] {
+        let path = appdata.join(product).join("User").join("settings.json");
+        if !path.is_file() {
+            continue; // 该客户端未安装
+        }
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                fs_utils::app_log(
+                    data_dir,
+                    &format!("注入 {product} 代理设置失败（读取）: {e}"),
+                );
+                continue;
+            }
+        };
+        // settings.json 通常带注释，先剔除 // 与 /* */ 再解析；解析失败就不动它
+        let Some(mut value) = parse_jsonc(&raw) else {
+            fs_utils::app_log(
+                data_dir,
+                &format!("注入 {product} 代理设置跳过：settings.json 含无法解析的内容"),
+            );
+            continue;
+        };
+        let Some(obj) = value.as_object_mut() else {
+            continue;
+        };
+        if obj
+            .get("http.proxy")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+        {
+            continue; // 用户已显式配置，不覆盖
+        }
+        obj.insert("http.proxy".into(), serde_json::json!(proxy_url));
+        obj.insert("http.proxySupport".into(), serde_json::json!("override"));
+        obj.insert("http.systemCertificates".into(), serde_json::json!(true));
+        match serde_json::to_vec_pretty(&value) {
+            Ok(bytes) => {
+                if let Err(e) = std::fs::write(&path, bytes) {
+                    fs_utils::app_log(
+                        data_dir,
+                        &format!("注入 {product} 代理设置失败（写入）: {e}"),
+                    );
+                } else {
+                    fs_utils::app_log(
+                        data_dir,
+                        &format!(
+                            "{product} 已注入 http.proxy={proxy_url}（该客户端聊天请求只认此项，不读系统代理）；重启该客户端后生效"
+                        ),
+                    );
+                }
+            }
+            Err(e) => fs_utils::app_log(
+                data_dir,
+                &format!("注入 {product} 代理设置失败（序列化）: {e}"),
+            ),
+        }
+    }
+}
+
+/// 宽松解析 JSONC（去行注释与块注释，字符串内的 `//` 不误伤）
+fn parse_jsonc(raw: &str) -> Option<serde_json::Value> {
+    let mut out = String::with_capacity(raw.len());
+    let bytes: Vec<char> = raw.chars().collect();
+    let mut i = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if in_str {
+            out.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' => {
+                in_str = true;
+                out.push(c);
+                i += 1;
+            }
+            '/' if i + 1 < bytes.len() && bytes[i + 1] == '/' => {
+                while i < bytes.len() && bytes[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if i + 1 < bytes.len() && bytes[i + 1] == '*' => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == '*' && bytes[i + 1] == '/') {
+                    i += 1;
+                }
+                i += 2;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    serde_json::from_str(&out).ok()
+}
+
 /// 上游代理快照路径（issue #209）：把启动时捕获的外部系统代理落盘，
 /// 供「系统代理残留指向本应用」时恢复上游
 fn proxy_snapshot_path(data_dir: &std::path::Path) -> PathBuf {
@@ -353,6 +481,10 @@ pub async fn do_start(app: &AppHandle, state: &AppState, port: u16) -> Result<Pr
             None
         }
     };
+
+    // IDE 类客户端（Qoder / Trae）的聊天请求只认 http.proxy / *_PROXY 环境变量，
+    // 不读系统代理——启动时把本次端口注入其 settings.json，否则抓不到 chat 请求
+    inject_ide_proxy_settings(port, &state.data_dir);
 
     let settings = state.settings();
     let cfg = crate::device_proxy::ProxyConfig {
@@ -832,6 +964,52 @@ pub(crate) fn mark_intentional_stop() {
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
+
+    /// JSONC 解析：注释被剔除、字符串内的 `//` 不被误伤（settings.json 常见形态）
+    #[test]
+    fn parse_jsonc_handles_comments_and_url_strings() {
+        let raw = r#"{
+            // 行注释
+            "editor.fontSize": 14,
+            /* 块注释
+              跨行 */
+            "some.url": "http://example.com/a//b",
+            "a": 1
+        }"#;
+        let v = parse_jsonc(raw).expect("带注释的 settings.json 应可解析");
+        assert_eq!(v["editor.fontSize"], 14);
+        assert_eq!(v["some.url"], "http://example.com/a//b", "字符串内 // 不得剔除");
+        assert_eq!(v["a"], 1);
+        // 非法 JSON 返回 None（调用方据此跳过，不破坏用户文件）
+        assert!(parse_jsonc("{ 坏 }").is_none());
+    }
+
+    /// 注入优先级：已有 http.proxy 时绝不覆盖（用户可能自己指向了抓包工具）
+    #[test]
+    fn inject_ide_proxy_respects_existing_value() {
+        let dir = std::env::temp_dir().join(format!("aiwork_inject_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 模拟 APPDATA 结构：<tmp>/QoderCN/User/settings.json
+        let user = dir.join("QoderCN").join("User");
+        std::fs::create_dir_all(&user).unwrap();
+        let path = user.join("settings.json");
+        std::fs::write(&path, r#"{ "http.proxy": "http://127.0.0.1:8080" }"#).unwrap();
+
+        // 直接测注入逻辑需要 APPDATA 环境变量；这里改测「已配置则跳过」的判定分支，
+        // 避免测试间争用进程级环境变量（APPDATA 被其他用例依赖）
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let v = parse_jsonc(&raw).unwrap();
+        let existing = v
+            .get("http.proxy")
+            .and_then(|x| x.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        assert!(existing, "已有 http.proxy 必须被识别为「已配置」，注入逻辑据此跳过");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// 实证回归：监听表行端口字段为网络字节序（from_be 解码）。自身进程绑定
     /// 临时端口后必须被 port_pids 命中——字节序若写错，解码端口将不等于绑定

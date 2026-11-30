@@ -18,6 +18,7 @@ import { api } from '../../lib/tauri';
 import { withMinDelay } from '../../lib/delay';
 import { useAppStore } from '../../store';
 import { useIsDark } from '../../lib/useIsDark';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import type {
   ViewKey,
   CodeBuddyEnvCheck,
@@ -76,6 +77,8 @@ export default function BuddyOverview() {
   const setView = useAppStore((s) => s.setView);
   const proxy = useAppStore((s) => s.proxy);
   const isDark = useIsDark();
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   const [env, setEnv] = useState<WorkBuddyEnvCheck | null>(null);
   const [codebuddyEnv, setCodebuddyEnv] = useState<CodeBuddyEnvCheck | null>(null);
   const [accounts, setAccounts] = useState<WorkBuddyAccountView[]>([]);
@@ -199,7 +202,7 @@ export default function BuddyOverview() {
   const cbAccount = accounts.find((a) => a.is_current_codebuddy) ?? null;
   const cbLoginName = cbAccount?.nickname || codebuddyEnv?.nickname || null;
   const cbPlan = cbAccount?.edition_type || null;
-  // 告警提醒：Token 24h 内将过期（含已过期）账号数 + 积分包 7 日内将过期包数（仍有剩余）
+  // 告警提醒：Token 24h 内将过期（含已过期）账号数 + 积分包在到期提醒窗口内将过期包数（仍有剩余）
   const nowSec = Math.floor(Date.now() / 1000);
   const tokenSoon = accounts.filter(
     (a) => a.access_token_expires_at != null && a.access_token_expires_at <= nowSec + 86400,
@@ -208,7 +211,7 @@ export default function BuddyOverview() {
     (n, acc) =>
       n +
       (acc.packages ?? []).filter(
-        (p) => p.expire_ts != null && p.expire_ts <= nowSec + 7 * 86400 && p.remaining > 0,
+        (p) => p.expire_ts != null && p.expire_ts <= nowSec + expiryDays * 86400 && p.remaining > 0,
       ).length,
     0,
   );
@@ -329,7 +332,7 @@ export default function BuddyOverview() {
         <StatCard
           label="告警提醒"
           value={alertCount}
-          hint={`Token 24h 内过期 ${tokenSoon} · 积分包 7 日内过期 ${pkgSoon}`}
+          hint={`Token 24h 内过期 ${tokenSoon} · 积分包 ${expiryDays} 日内过期 ${pkgSoon}`}
           tone={alertCount > 0 ? 'red' : 'slate'}
         />
       </div>

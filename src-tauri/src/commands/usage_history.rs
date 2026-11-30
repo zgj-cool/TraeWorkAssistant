@@ -684,7 +684,7 @@ pub struct UsageSessionView {
     pub cache_write_tokens: u64,
     pub preview: String,
     /// 轮键（Qoder 侧 chat_record_id；Trae/Buddy 上游无此字段恒空）。
-    /// 同一段消息 + 同一模型 + 同一输出上限派生同值——「展开会话看各轮」分组用
+    /// 一轮对话一条：同一轮问题的续写/重试共享同值（与会话同键派生）
     pub record_id: String,
     // ── Qoder 官网采集专有字段（其余平台不填，前端仅在该源展示） ──
     /// 原价积分（original_credits；折扣前名义消耗）

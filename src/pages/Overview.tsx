@@ -18,6 +18,7 @@ import type {
 } from '../types';
 import { buildOverview, type OverviewData } from './overview/overviewModel';
 import { PlatformCard, PLATFORMS } from './overview/OverviewCards';
+import { useCreditsExpiryDays } from '../hooks/useCreditsExpiryDays';
 
 type Data = Omit<OverviewData, 'nowMs'>;
 /** 局部刷新可单独覆盖的 Qoder 字段（采集完成 → 只重拉这几项并合并） */
@@ -28,6 +29,8 @@ type QoderPatch = Partial<
 export default function Overview() {
   const openPlatformView = useAppStore((s) => s.openPlatformView);
   const pushToast = useAppStore((s) => s.pushToast);
+  // 积分到期提醒窗口（设置项 3 / 5 / 7 天）：影响本页卡片 KPI 与到期明细
+  const expiryDays = useCreditsExpiryDays();
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   // Qoder 官网采集单独计时：与全量拉取并发，按钮不必等采集跑完
@@ -147,7 +150,10 @@ export default function Overview() {
     return () => window.clearTimeout(timer);
   }, [officialRefreshing, load]);
 
-  const view = useMemo(() => (data ? buildOverview({ ...data, nowMs: Date.now() }) : null), [data]);
+  const view = useMemo(
+    () => (data ? buildOverview({ ...data, nowMs: Date.now(), expiryDays }) : null),
+    [data, expiryDays],
+  );
   const kpis = view?.kpis;
 
   // Qoder 采集完成后的局部刷新：只重拉 Qoder 四项并合并进当前快照。
@@ -251,7 +257,7 @@ export default function Overview() {
           }
           tone="violet"
         />
-        <StatCard label="7 天内到期积分" value={kpis?.expiringIn7d != null ? fmtCredits(kpis.expiringIn7d) : '—'} hint="剩余积分包" tone={(kpis?.expiringIn7d ?? 0) > 0 ? 'amber' : 'slate'} />
+        <StatCard label={`${expiryDays} 天内到期积分`} value={kpis?.expiringIn7d != null ? fmtCredits(kpis.expiringIn7d) : '—'} hint="剩余积分包" tone={(kpis?.expiringIn7d ?? 0) > 0 ? 'amber' : 'slate'} />
         <StatCard
           label="账号告警"
           value={kpis?.alerts ?? '—'}
@@ -268,6 +274,7 @@ export default function Overview() {
                 summary={p}
                 creditRows={view.credits.rows.filter((r) => r.platform === p.key)}
                 poolTokens={view.tokens.byPlatform[p.key]}
+                expiryDays={expiryDays}
                 onGo={(target, nav) => goPlatform(p.key, target, nav)}
               />
             ))

@@ -18,6 +18,7 @@ import { api } from '../../lib/tauri';
 import { dateStrToEndTs } from '../../lib/format';
 import { useAppStore } from '../../store';
 import { useIsDark } from '../../lib/useIsDark';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import type {
   ViewKey,
   QoderAccountView,
@@ -76,6 +77,8 @@ export default function QoderOverview() {
   const pushToast = useAppStore((s) => s.pushToast);
   const setView = useAppStore((s) => s.setView);
   const isDark = useIsDark();
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   const [env, setEnv] = useState<QoderEnvCheck | null>(null);
   const [accounts, setAccounts] = useState<QoderAccountView[]>([]);
   const [credits, setCredits] = useState<QoderCreditsResult | null>(null);
@@ -161,9 +164,9 @@ export default function QoderOverview() {
   const reloginSet = new Set(accounts.filter((a) => a.needs_relogin).map((a) => a.id));
   // 凭证类告警并集去重：同一账号可能既 token 临期又需重登，相加会重复计数
   const credAlertSet = new Set([...tokenSoonSet, ...reloginSet]);
-  // 积分 7 天内到期账号数（口径对齐到期日历 ExpiryTab：剩余未知或 > 0 的包计入，
+  // 积分在到期提醒窗口内到期账号数（口径对齐到期日历 ExpiryTab：剩余未知或 > 0 的包计入，
   // 无 plan 包明细回退 plan_expires_at 兜底；plan 包随订阅周期重置同样计入）
-  const windowEnd = nowSec + 7 * 86400;
+  const windowEnd = nowSec + expiryDays * 86400;
   const creditsSoonSet = new Set(
     (credits?.accounts ?? [])
       .filter((a) => {
@@ -302,7 +305,7 @@ export default function QoderOverview() {
         <StatCard
           label="告警提醒"
           value={alertCount}
-          hint={`Token 24h 内过期 ${tokenSoonSet.size} · 需重新登录 ${reloginSet.size} · 积分 7 天内到期 ${creditsSoonSet.size}`}
+          hint={`Token 24h 内过期 ${tokenSoonSet.size} · 需重新登录 ${reloginSet.size} · 积分 ${expiryDays} 天内到期 ${creditsSoonSet.size}`}
           tone={alertCount > 0 ? 'red' : 'slate'}
         />
       </div>

@@ -74,6 +74,9 @@ time = "0.3"
 futures-util = "0.3"
 regex = "1"
 flate2 = "1"
+# 抓包日志解压：Qoder IDE 的 chat 请求体固定 Content-Encoding: zstd（缺它抓包全是乱码）
+zstd = "0.13"
+brotli = "7"
 # upstream.rs：UpstreamConnector 实现 tower::Service<Uri>（hyper legacy Client 连接器接口）
 tower-service = "0.3"
 webpki-roots = "0.26"

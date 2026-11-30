@@ -328,7 +328,7 @@ pub async fn qoder_account_import_pat(
     // spawn_blocking：fetch_userinfo/fetch_plan 为阻塞 ureq 网络请求（15s 超时），
     // async 命令体内直接执行会占用 async worker 线程
     let pat2 = pat.clone();
-    let (uid, nickname, plan) = tauri::async_runtime::spawn_blocking(move || {
+    let (uid, nickname, plan, user_type) = tauri::async_runtime::spawn_blocking(move || {
         let agent = crate::tasks::http_agent(15);
         let creds = QoderCreds {
             access_token: pat2,
@@ -337,11 +337,13 @@ pub async fn qoder_account_import_pat(
         };
         let (uid, nickname) = qoder_common::fetch_userinfo(&agent, &creds);
         // 套餐回填（R-7 抓包固化：GET /api/v2/user/plan → plan_tier_name，如 "Pro Trial"；失败容错）
-        let (tier, _user_type, _end) = qoder_common::fetch_plan(&agent, &creds);
+        // user_type 一并回填：官方 IDE 把它放进 chat 信封的 aliyun_user_type
+        let (tier, user_type, _end) = qoder_common::fetch_plan(&agent, &creds);
         (
             uid.unwrap_or_default(),
             nickname.unwrap_or_default(),
             tier.unwrap_or_default(),
+            user_type.unwrap_or_default(),
         )
     })
     .await
@@ -357,7 +359,7 @@ pub async fn qoder_account_import_pat(
     let id2 = id.clone();
     let pat3 = pat;
     tauri::async_runtime::spawn_blocking(move || -> Result<QoderAccountView, String> {
-        let (display, uid, nickname, plan) = (display, uid, nickname, plan);
+        let (display, uid, nickname, plan, user_type) = (display, uid, nickname, plan, user_type);
         // P2 审查修复：入池匹配补 uid 兜底（对齐 oauth import_device_creds / data_io
         // merge_account 的 uid 优先语义）——同账号先经 OAuth/IDE 扫描入池（token 派生
         // id 不同）后再导入 PAT 时，uid 命中保留原 id，防同 uid 重复账号
@@ -379,6 +381,10 @@ pub async fn qoder_account_import_pat(
                 if !plan.is_empty() {
                     a.plan = plan.clone();
                 }
+                // 套餐标识回填（chat 信封 aliyun_user_type 的来源）
+                if !user_type.is_empty() {
+                    a.user_type = user_type.clone();
+                }
                 // P2 审查修复：credential_source 保守更新——id 命中即同 token、凭证本体
                 // 未变，仅来源字段为空时回填；uid 兜底命中且派生 id 不同 = 换了新凭证
                 // （OAuth/IDE → PAT），徽标随之更新（对齐 oauth.rs 同款判据）
@@ -399,6 +405,7 @@ pub async fn qoder_account_import_pat(
                     nickname: display.or_else(|| if nickname.is_empty() { None } else { Some(nickname.clone()) })
                         .unwrap_or_else(|| format!("Qoder {}", &id2[3..9])),
                     plan,
+                    user_type,
                     credential_source: "pat".into(),
                     // 入池即生成稳定指纹（§5.10：一次生成永不轮换）
                     device_profile: Some(crate::tasks::qoder_device::QoderDeviceProfile::generate()),

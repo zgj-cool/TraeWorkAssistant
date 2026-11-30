@@ -944,7 +944,6 @@ fn main() {
             commands::qoder::qoder_web_usage_get,
             commands::qoder::qoder_credits_history_list,
             commands::qoder::qoder_sessions_query,
-            commands::qoder::qoder_session_detail_query,
             commands::custom::custom_sessions_query,
             commands::custom::custom_session_detail_query,
             commands::qoder::qoder_accounts_export,

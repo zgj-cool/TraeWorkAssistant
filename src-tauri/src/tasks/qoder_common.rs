@@ -80,6 +80,11 @@ pub struct QoderCreds {
     pub machine_id: String,
     #[serde(default)]
     pub machine_token: String,
+    /// 上游账号套餐标识（账号池 `user_type` 的传递副本，如
+    /// `personal_professional_trial`）：填进 chat 信封的 `aliyun_user_type`。
+    /// 与凭证一起流转，使信封构造处无需反查账号池。
+    #[serde(default)]
+    pub user_type: String,
 }
 
 // 手写脱敏 Debug（derive(Debug) 会把 access_token/refresh_token/pat/machine_token
@@ -170,6 +175,9 @@ pub fn creds_of(source: &Value) -> QoderCreds {
             source,
             &["machine_token", "machineToken", "cosy_machine_token"],
         )),
+        // 套餐标识可能随凭证落库（导入时一并写入）；缺失时由 effective_creds
+        // 从账号池补齐（池是唯一真源）
+        user_type: s_of(fs_utils::dig(source, &["user_type", "userType"])),
     }
 }
 
@@ -334,7 +342,25 @@ pub fn effective_creds(state: &AppState, acct_id: &str) -> QoderCreds {
         .unwrap_or_default();
     let profile = load_device_profile(state, acct_id);
     super::qoder_device::merge_device_profile(&mut creds, profile.as_ref());
+    // 套餐标识随凭证带出（chat 信封 aliyun_user_type 的来源）：账号池是唯一真源，
+    // 与设备指纹同一次池读取口径，避免信封构造处再查池
+    creds.user_type = load_account_user_type(state, acct_id);
     creds
+}
+
+/// 从账号池读取 `user_type`（`/api/v2/user/plan` 回填；缺失返回空串）
+fn load_account_user_type(state: &AppState, acct_id: &str) -> String {
+    let pool = crate::store::docs::qoder_pool_load(&crate::store::db(&state.data_dir));
+    pool.get("accounts")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .find(|a| a.get("id").and_then(Value::as_str) == Some(acct_id))
+        })
+        .and_then(|a| a.get("user_type"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 /// 从账号池读取账号绑定指纹（§5.10；缺失返回 None → 不注入）
@@ -2342,6 +2368,7 @@ mod tests {
                 },
                 &creds.uid,
                 None,
+                creds.user_type.as_str(),
             )
         };
 

@@ -782,13 +782,25 @@ pub fn fetch_credits(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            row["plan_tier"] = json!(if qoder_common::need_plan_fetch(row_ok, &stored_plan) {
-                qoder_common::fetch_plan(&agent, &creds)
-                    .0
-                    .unwrap_or_default()
+            if qoder_common::need_plan_fetch(row_ok, &stored_plan) {
+                let (tier, user_type, _end) = qoder_common::fetch_plan(&agent, &creds);
+                row["plan_tier"] = json!(tier.unwrap_or_default());
+                // 顺带回填账号的套餐标识（chat 信封 aliyun_user_type 的来源），
+                // 避免为这一个字段额外多打一次套餐接口
+                if let Some(ut) = user_type.filter(|s| !s.is_empty()) {
+                    let id = a.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    if !id.is_empty() {
+                        let _ = crate::commands::qoder::with_pool_mut(&state, |pool| {
+                            if let Some(acc) = pool.iter_mut().find(|x| x.id == id) {
+                                acc.user_type = ut.clone();
+                            }
+                            Ok(())
+                        });
+                    }
+                }
             } else {
-                stored_plan
-            });
+                row["plan_tier"] = json!(stored_plan);
+            }
             row
         })
         .collect();

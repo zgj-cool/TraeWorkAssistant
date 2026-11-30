@@ -622,10 +622,10 @@ function ApiRecentRequests() {
               <th className="w-[6%] px-2 py-2 text-center font-medium">状态</th>
               <th className="w-[7%] px-2 py-2 text-right font-medium">耗时</th>
               <th className="w-[7%] px-2 py-2 text-right font-medium">TTFT</th>
-              {/* 积分双口径：Qoder 池终局行才带值（上游 usage.credits / original_credits） */}
+              {/* 积分：Qoder 与 Buddy 池上游 usage 带真实计费字段；Trae 上游不返回，故为空 */}
               <th
                 className="w-[9%] px-2 py-2 text-right font-medium"
-                title="上游实扣积分，括号内为峰谷折扣前原价；仅 Qoder 池且上游下发 usage 时才有值"
+                title="上游实扣积分，括号内为峰谷折扣前原价；Qoder / Buddy 池上游下发 usage 时才有值，Trae 池上游不返回积分"
               >
                 积分
               </th>

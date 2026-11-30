@@ -4,6 +4,7 @@ import { Badge, EmptyState } from '../../components/ui';
 import ExpiryCalendar, { type ExpiryItem } from '../../components/ExpiryCalendar';
 import { PoolStatusBadge } from '../accounts/PoolStatusBadge';
 import { usePoolStatus } from '../../hooks/usePoolStatus';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import { fmtCredits, dateStrToEndTs } from '../../lib/format';
 import type { AccountView, QoderCreditsResult, TraeExpiredEntsResult, WbCreditsResult } from '../../types';
 import type { PlatformScope } from './KpiRow';
@@ -54,6 +55,8 @@ export default function ExpiryTab({
   const traePool = usePoolStatus('trae');
   const wbPool = usePoolStatus('wb');
   const qoderPool = usePoolStatus('qoder');
+  // 到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days，日历高亮同口径
+  const expiryDays = useCreditsExpiryDays();
   const rows = useMemo<AccountRow[]>(() => {
     const nowSec = Date.now() / 1000;
     const out: AccountRow[] = [];
@@ -390,6 +393,7 @@ export default function ExpiryTab({
         <h3 className="mb-3 text-[14px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-zinc-50">积分到期日历</h3>
         <ExpiryCalendar
           items={expiryItems}
+          urgentDays={expiryDays}
           emptyHint="暂无到期项：待账号完成签到/积分查询后展示积分包与会员到期时间。"
         />
       </div>

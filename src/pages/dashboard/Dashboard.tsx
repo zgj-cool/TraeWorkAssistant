@@ -12,6 +12,7 @@ import KpiRow, { type PlatformKpi, type PlatformScope } from './KpiRow';
 // D2/D3（审查修复清单 v1.4.9）：KPI「今日新增」按账号筛选推导
 import { aggregateQoderWebAccounts, qoderEarnedByDateFiltered, traeEarnedByDateFiltered, wbEarnedByDateFiltered } from './adapters';
 import { syncQoderWebAccounts } from '../../lib/qoderWebSync';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import ExpiryTab from './ExpiryTab';
 import CreditsTab from './CreditsTab';
 import QoderWebCollectDialog from './QoderWebCollectDialog';
@@ -73,6 +74,8 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
 
   const isTrae = platform === 'trae';
   const isQoder = platform === 'qoder';
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days，KPI 与到期日历同口径
+  const expiryDays = useCreditsExpiryDays();
 
   const [tab, setTab] = useState<BoardTab>('credits');
   const [loading, setLoading] = useState(false);
@@ -577,7 +580,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // ---- Trae KPI（口径对齐原积分看板）----
   const traeKpi = useMemo<PlatformKpi>(() => {
     const nowSec = Date.now() / 1000;
-    const horizon = nowSec + 7 * 86400;
+    const horizon = nowSec + expiryDays * 86400;
     let totalCredits = 0;
     let packages = 0;
     let expiring = 0;
@@ -633,7 +636,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       todayConsumed,
       expiring7d: expiring,
     };
-  }, [visibleAccounts, creditsDaily, creditsHistory, visibleUsage, traeFilteredEarned, today]);
+  }, [visibleAccounts, creditsDaily, creditsHistory, visibleUsage, traeFilteredEarned, today, expiryDays]);
 
   // Trae「可用积分总数」卡细分（对齐原积分看板 totalHint）；账号无通用/Work 字段时回退通用文案
   const traeTotalHint = useMemo(() => {
@@ -649,7 +652,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
   // ---- Buddy KPI（§2.1/§2.2）----
   const buddyKpi = useMemo<PlatformKpi>(() => {
     const nowSec = Date.now() / 1000;
-    const horizon = nowSec + 7 * 86400;
+    const horizon = nowSec + expiryDays * 86400;
     const accs = visibleWbCredits?.accounts ?? [];
     let totalCredits = 0;
     let packages = 0;
@@ -686,12 +689,12 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       todayConsumed,
       expiring7d: expiring,
     };
-  }, [visibleWbCredits, wbCheckin, wbSnapshots, wbOfficial, visibleUids, today]);
+  }, [visibleWbCredits, wbCheckin, wbSnapshots, wbOfficial, visibleUids, today, expiryDays]);
 
   // ---- Qoder KPI（官网采集消耗 + 快照/签到获得）----
   const qoderKpi = useMemo<PlatformKpi>(() => {
     const nowSec = Date.now() / 1000;
-    const horizon = nowSec + 7 * 86400;
+    const horizon = nowSec + expiryDays * 86400;
     const accs = visibleQoderCredits?.accounts ?? [];
     let totalCredits = 0;
     let packages = 0;
@@ -741,7 +744,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
       todayConsumed,
       expiring7d: expiring,
     };
-  }, [visibleQoderCredits, qoderSnapshots, qoderCheckin, qoderWebScoped, visibleUids, today]);
+  }, [visibleQoderCredits, qoderSnapshots, qoderCheckin, qoderWebScoped, visibleUids, today, expiryDays]);
 
   const kpi = isTrae ? traeKpi : isQoder ? qoderKpi : buddyKpi;
 
@@ -812,6 +815,7 @@ export default function CreditsDashboard({ platform }: { platform: 'trae' | 'bud
           totalHint={traeTotalHint}
           earnedHint={earnedHint}
           consumedHint={consumedHintShown}
+          expiryDays={expiryDays}
         />
       </div>
 

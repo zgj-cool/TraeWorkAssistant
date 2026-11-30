@@ -332,8 +332,8 @@ pub fn init(conn: &Connection) -> Result<(), String> {
         "accounts",
         "TEXT NOT NULL DEFAULT '{}'",
     )?;
-    // 会话聚合（轮键落账）：chat_record_id = 同一段消息+模型+输出上限的确定性
-    // 派生值，「展开会话看各轮明细」分组用；老库幂等补列（存量行空值回落 preview 口径）
+    // 会话聚合（轮键落账）：chat_record_id = 一轮对话一条的确定性派生值
+    // （与会话同键，续写/重试共享）；老库幂等补列（存量行空值回落 preview 口径）
     ensure_column(
         conn,
         "qoder_sessions",

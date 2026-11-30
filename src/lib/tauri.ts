@@ -804,7 +804,7 @@ export const api = {
     webUsageGet: () => invoke<QoderWebUsage | null>('qoder_web_usage_get'),
     creditsHistoryList: () =>
       invoke<{ snapshots: QoderCreditsSnapshot[] }>('qoder_credits_history_list'),
-    /** Qoder 会话明细：优先官网采集行级明细（Webview 同源 fetch），未采集时回退网关本地流水 */
+    /** Qoder 会话明细（逐请求一行，无行聚合/展开） */
     usageSessions: (opts: {
       start: string;
       end: string;
@@ -820,14 +820,6 @@ export const api = {
         userId: opts.userId ?? null,
         page: opts.page ?? null,
         pageSize: opts.pageSize ?? null,
-      }),
-    /** Qoder 会话展开明细（按会话行代表键查请求级行；键口径 = session_id ∪ preview） */
-    sessionDetail: (opts: { date: string; uid: string; sessionId: string; preview: string }) =>
-      invoke<UsageSessionView[]>('qoder_session_detail_query', {
-        date: opts.date,
-        uid: opts.uid,
-        sessionId: opts.sessionId,
-        preview: opts.preview,
       }),
     /**
      * 账号池导出（M4；includeCredentials=true 必须提供 password——凭证经 AES-256-GCM

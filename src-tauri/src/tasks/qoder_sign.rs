@@ -215,6 +215,52 @@ pub fn encode_body(payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `encode_body` 的逆变换（仅供抓包日志展示）。
+///
+/// 抓包时若请求体是 `Encode=1` 的编码体，日志里只能看到无意义的重排 base64，
+/// 无法与网关自身构造的信封比对。这里按 `encode_body` 的规则反向还原：
+/// 自定义字母 → 标准字母（含 `$` → `=`）→ 按「尾/中/首」逆序拼回 → base64 解码。
+///
+/// 返回 None 表示输入不是本编码体（含表外字符，或不是合法 UTF-8/JSON）。
+pub fn decode_body_for_log(body: &[u8]) -> Option<String> {
+    // 编码体必为纯 ASCII
+    let text = std::str::from_utf8(body).ok()?;
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut reverse = [0u8; 256];
+    for (index, ch) in STD_ALPHABET.iter().enumerate() {
+        reverse[CUSTOM_ALPHABET[index] as usize] = *ch;
+    }
+    reverse[b'$' as usize] = b'=';
+    let mut standard = Vec::with_capacity(text.len());
+    for byte in text.bytes() {
+        let mapped = reverse[byte as usize];
+        // 表外字符（含空白）→ 不是本编码体
+        if mapped == 0 {
+            return None;
+        }
+        standard.push(mapped);
+    }
+    let length = standard.len();
+    let third = length / 3;
+    if third == 0 {
+        return None;
+    }
+    // encode 输出顺序为 [tail][mid][head]，此处反向拼回 [head][mid][tail]
+    let mut merged = Vec::with_capacity(length);
+    merged.extend_from_slice(&standard[length - third..]);
+    merged.extend_from_slice(&standard[third..length - third]);
+    merged.extend_from_slice(&standard[..third]);
+    let decoded = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &merged,
+    )
+    .ok()?;
+    String::from_utf8(decoded).ok()
+}
+
 /// 身份 JSON 固定键序手写（`uid / security_oauth_token / name / aid / email`）。
 ///
 /// 独立成函数便于单测断言精确串；转义见 [`build_cosy_headers`] 内注释。
@@ -365,6 +411,20 @@ mod tests {
     #[test]
     fn encode_body_rotates_and_remaps() {
         assert_eq!(encode_body(b"hi"), b"$HzP");
+        // 抓包日志解码器必须与 encoder 严格互逆（不同长度覆盖分段边界）
+        for payload in [
+            &b"hi"[..],
+            &b"{\"a\":1}"[..],
+            &b"{\"key\":\"dfmodel\",\"session_id\":\"s-1\"}"[..],
+            b"x",
+            b"abcdefghij",
+        ] {
+            let encoded = encode_body(payload);
+            let back = decode_body_for_log(&encoded).expect("自身编码体必须可解码");
+            assert_eq!(back.as_bytes(), payload, "编解码必须互逆");
+        }
+        // 非本编码体（普通 JSON / 二进制）不以乱码形式误判
+        assert!(decode_body_for_log(b"{\"plain\":\"json\"}").is_none());
     }
 
     /// 空体（GET 类请求的 body=None 形态）应返回空输出（third=0 三段循环全空，无下溢）

@@ -83,13 +83,59 @@ fn explain_certutil_exit(code: Option<i32>) -> String {
 pub fn cert_status(_app: AppHandle, state: State<AppState>) -> CertStatus {
     // Chrome/Edge 走 Windows 证书 API，HKLM 与 HKCU Root 合并参与链验证，
     // 任一命中即视为已安装（HKCU 降级安装的用户态路径）；检测实现收口至
-    // device_proxy::ca::installed_in_windows_root（与代理启动日志同源）
-    let installed = crate::device_proxy::ca::installed_in_windows_root();
-    let ca_exists = state.path("certs").join("ca.cer").is_file();
+    // device_proxy::ca（与代理启动日志同源）。
+    //
+    // 精确指纹比对（2026-11-30）：只按 CN 匹配时，系统里残留的**旧同名 CA**
+    // 会让本接口谎报已安装，而代理实际用的是磁盘上的新 CA，客户端链校验必然失败
+    // （Electron/Chromium 侧 net_error -202）。这里读磁盘当前 CA 的 DER，
+    // 按 SHA1 哈希精确查找；读不到 DER（尚未生成）时退回按 CN 探测。
+    let certs_dir = state.path("certs");
+    let ca_der = std::fs::read(certs_dir.join("ca.cer"))
+        .or_else(|_| {
+            std::fs::read_to_string(certs_dir.join("ca.crt")).and_then(|pem| {
+                let body: String = pem
+                    .lines()
+                    .filter(|l| !l.starts_with("-----"))
+                    .collect::<Vec<_>>()
+                    .join("");
+                base64_decode(&body).ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "PEM 解码失败")
+                })
+            })
+        })
+        .unwrap_or_default();
+    let installed = crate::device_proxy::ca::installed_in_windows_root_for(&ca_der);
+    let ca_exists = certs_dir.join("ca.cer").is_file();
     CertStatus {
         installed,
         ca_exists,
     }
+}
+
+/// 标准 base64 解码（PEM 正文用；避免为此引入依赖）
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits = 0u32;
+    for ch in s.bytes() {
+        let v = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        } as u32;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
 }
 
 #[tauri::command(async)]

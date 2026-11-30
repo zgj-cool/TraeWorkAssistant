@@ -154,6 +154,9 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 - 配置：数据根目录固定 `%APPDATA%\AIWorkAssistant`（state.rs，无环境变量注入）；端口经 `proxy_start(port)` 直传（默认 8899）；上游代理经 `ProxyConfig.upstream` 直传（http/socks5，含认证字段）；`AUTO_CAPTURE_JWT=1` 语义由模块内常量承接。
 - MITM 捕获 `trae.cn`/`trae.com.cn` 带 `Cloud-IDE-JWT` 的请求写回账号库（exp 防降级）；`mchost.guru` 解密记录对话摘要；WebSocket 隧道转发不记录内容。
 - 结构化日志 `logs/proxy_req_YYYY-MM-DD.log` 供 `proxy_logs_list/detail` 查询。
+- **IDE 类客户端的聊天请求不读系统代理**（2026-11-30 定位，关键坑）：Qoder / Trae 是 Code OSS 派生，主进程 `resolveProxy` 取值链为 `http.proxy 设置 → HTTPS_PROXY/http_proxy 环境变量 → 无`，注册表系统代理**完全不参与**。因此「代理已启动 + 系统代理指向本机」时只能抓到配置类 GET，`agent_chat_generation` 一条都看不到。`do_start` 现会自动把端口写入 `%APPDATA%\{QoderCN,Trae CN}\User\settings.json` 的 `http.proxy`（附 `http.proxySupport=override`、`http.systemCertificates=true`），已有非空值时不覆盖。
+- **握手必须下发完整链**：`with_single_cert` 只发叶子时，未预装 CA 的 Electron/Node 栈回 `CertificateUnknown`（Chromium 侧 `net_error -202`）。现下发 `叶子 → CA`（`CaAuthority::chain_with`）；`CertificateUnknown`/`BadCertificate`/`UnknownCA` 计入自适应降级统计。
+- **CA 探测必须按指纹而非 CN**：`installed_in_windows_root_for(ca_der)` 用 `CERT_FIND_HASH` 精确比对。只按 `CN=TraeDeviceProxyCA` 匹配时，CA 重新生成后系统里残留的同名旧证书会让探测谎报「已安装」，而客户端校验必然失败。
 - 同时承担豆包凭证抓包（doubao.com Cookie sessionid/sid_guard/ttwid 落盘供回写）。
 
 ### 5.3 `switcher/`（登录态切换器，原 PS 切换桥 Rust 化）
@@ -212,6 +215,16 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 **上游协议与 COSY 签名（`tasks/qoder_upstream.rs` + `tasks/qoder_sign.rs`）**
 - 双区：`QoderRegion::Global` = `api3.qoder.sh`、`Cn` = `gateway.qoder.com.cn`；**目录双区、调度执行 v1 恒 CN 区**。
 - 聊天端点：`QODER_CHAT_URL = https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1`（SSE，`QoderTranslate` 翻译为 OpenAI chunk 流；`build_upstream_body` 构造 agent 信封）。
+- **`aliyun_user_type` 取账号真实套餐标识**：官方 IDE 从 `GET /api/v3/user/status` 的 `userType` 取值（如 `personal_professional_trial`）填入信封。网关在账号池 `QoderAccount.user_type` 保存该值（由 `fetch_plan` 的 `/api/v2/user/plan` 在余额刷新/导入时顺带回填），`effective_creds` 读池时注入 `QoderCreds.user_type` 随凭证流转，信封构造处直接取用；未知时发空串。
+- **`business.model_key` 是官网模型名的真源**（2026-11-30 抓包实证，Auto 归类根因）：官方 IDE 的 chat 信封在 `business` 里带 `model_key`（如 `dfmodel`），上游据此给用量记录标注模型；缺该字段会被归入 `auto` 类目。`model_config.key` **不参与**该归类。官方 `business` 其余字段：`product=ide`、`version=1.42.1`、`type=agent|memory`、`stage=start|complete|error`、`relation={}`；对话结束另有 `POST /algo/api/v2/service/business/finish`（网关暂未调用）。
+- **信封其余对齐项**（同上实证）：`session_type=assistant`（官方枚举值，非 `qodercli`）、`task_definition_type=system`、`is_reply=false`（首轮）、`parameters` 含 `max_new_tokens`+`context_length`、`chat_context` 含 `workspaceLanguages`/`language`/`localeLang`/`preferredLanguage`/`features` 且**不含 `extra`**、顶层 `metadata`（`mode=agent` + `workspace` 摘要）、`model_config` 回传完整目录元数据（`api_key`/`thinking_config` 必须剔除）。
+- **尚未对齐（已知差异，按需再补）**：① 消息体结构——官方 `messages[]` 为 `content:""` + `contents:[{type:"text",text:...}]` 多段块，并带 `response_meta`（全零 usage）与 `reasoning_content_signature:""`，网关目前压平为 `content` 字符串；② `patches`——官方按模型注入系统提示词（`{g51|o*|o47:[{action:"edit_system_prompt",content:...}]}`）；③ `model_config.thinking_config` 官方原样回传（且 `parameters` 不带 `enable_thinking`，靠 `reasoning_effort` 表达意图），网关为保「关闭思考」仍剔除该字段。
+- **抓包读官方请求体的两级解码**：`Content-Encoding: zstd` 解压 → `Encode=1` 编码体还原（base64 三段重排 `尾/中/首` + 自定义字母表替换，`$` 代 `=`）。日志层已内置（`logger::decompress_body` + `qoder_sign::decode_body_for_log`），请求体预览上限 256KB。
+- **`model_config.is_reasoning` 必须取上游目录原值**：该字段随信封发往上游并影响计费档位（同一会话仅切此字段：false 计 0.00253、true 计 0.00642）。目录解析**不得**用 `thinking_config` 做 OR 兜底——目录里几乎每个模型都带 `thinking_config`，会把上游标 `is_reasoning: false` 的模型（DeepSeek-Flash、Kimi-K3.1-Pro）误判成 true。`thinking_config` 只用于提取可选档位（efforts）。存量落盘目录在启动加载时按此口径纠正。
+- **官网把 DeepSeek 系显示成「Auto」未定位到客户端可修复点**（2026-11-30 全面对照实验）：`session_type`（`qodercli` → 官方默认 `assistant`）、`mode:"agent"`、模型 key 位置（`chat_context.extra.modelConfig` → 官方顶层 `extra.modelConfig`）、`parameters.reasoning_effort`/`max_input_tokens`（按官方 IDE 日志实值）、`chat_context` 结构、`session_id` 形态（网关 16hex 基座 → 纯 UUID），乃至把 `x-model-key` 换成 `gmodel`，**官网一律仍记 `Auto`**。已确认官网 histories 无 `model` 字段（模型名只来自服务端 `model_category`），上游 SSE 回显 `model` 恒为 `auto`。同一账号同 CLI 通道下 GLM/MiniMax/Qwen 归类均正常，仅 DeepSeek 两个 key 落入 `Auto`；官方 IDE 发同模型则正常 → 判定为上游按 key 与调用通道组合做的服务端归类，暂不可由网关修正。
+- **记录键粒度 = 一轮对话一条**：`chat_record_id` / `request_set_id` 只由会话标识（账号 + 模型 + 本轮问题种子）派生，**不哈希消息体 / 工具集 / 输出上限**，否则同一轮的续写与重试会各自成条、官网一次任务散成多条。
+- **`business.id` 是上游的用量记录主键**（2026-11-30 抓包实证）：官网用 `GET /sash/api/v1/me/usages/big_model_credits/histories?businessID=<id>` 单条回查记录。故 `business.id` 必须按会话派生（`business_id_for`，与 `record_id_for` 同源同粒度，输出的 RFC 4122 v4 形态），**不能**每次 `uuid::new_v4()`——否则等于每条请求都声明自己是新记录。
+- **`business.product` 决定官网记录的 `source` 标签**：实测官方 IDE 记录 `source=IDE`、CLI 记录 `source=CLI`，对应 `business.product` 取 `ide` / `cli`。网关按 IDE 口径上报（`BUSINESS_PRODUCT="ide"`、`BUSINESS_VERSION="1.42.1"`），不做客户端类型自动识别。
 - **COSY 签名六步**（`qoder_sign.rs`，常量 `GATEWAY_COSY_VERSION = "1.1.38"`、`CLIENT_TYPE = "5"`）：① 身份 JSON 固定键序 → ② AES-128-CBC 加密（**key = iv**）→ ③ RSA-1024 PKCS#1 v1.5 加密 AES 密钥 → ④ payload base64 → ⑤ 签名 `MD5(payload \n key \n timestamp \n body \n path)` → ⑥ 头 `Authorization: Bearer COSY.<payload>.<sig>`；`build_cosy_headers` 产出 19 个 `Cosy-*` 头；请求体 `encode_body` 三段轮转 base64 + 字母表替换；`signature_path` 先剥 `/algo` 前缀。
 
 **命令层（`commands/qoder/`，注册见 `main.rs::generate_handler!`——项目无 lib.rs）**
@@ -231,7 +244,7 @@ Store         store/（SQLite 存储层——全量状态库 aiwork.sqlite：kv 
 | `qoder-refresh` | 每 6h | `ensure_fresh(lazy_hours=7)` 遍历池刷新 token，顺带 fresh 拉积分暖缓存 | `qoder_token_renew_enabled`（默认开） |
 | `qoder-catalog-sync` | 固定 05:50 | 真 COSY 签名拉 `model/list` → `adopt_remote` 替换 CN 缓存（按池序逐账号，任一成功即收口；空池静默跳过） | `qoder_catalog_sync_hhmm` / `qoder_catalog_sync_enabled` |
 
-> 已移除：`qoder-sessions-compact`（会话流水定时合并）。它只压缩本地流水表体积，对看板展示无影响（展示由 `qoder_sessions_query` 读时聚合），实际收益不可感知；上游「一次任务一条会话」的诉求改由**转发侧会话 ID 稳定派生**解决（见下一条）。
+> 已移除：`qoder-sessions-compact`（会话流水定时合并）。它只压缩本地流水表体积，对看板展示无影响（展示由 `qoder_sessions_query` 读时逐请求产出），实际收益不可感知；上游「一次任务一条会话」的诉求改由**转发侧会话 ID 稳定派生**解决（见下一条）。
 
 双轨机制：以上为应用内轨道（60s tick + 启动补跑 + 30min `RETRY_COOLDOWN_MS` + `scheduler_state.json` + `scheduler_status` 命令）；另一轨为 Windows `schtasks` 每日任务经主 exe `--task-run <name>` 兜底直调，注册命令 `qoder_checkin_task_register(times)`（配套 `_status` / `_unregister`）。
 

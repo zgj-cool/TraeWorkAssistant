@@ -6,6 +6,7 @@ import { fmtCredits, fmtTokens } from '../../lib/format';
 import type { AppKey, ViewKey } from '../../types';
 import type { BoardNavIntent } from '../../store';
 import { APP_LOGOS } from '../../lib/appLogos';
+import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../lib/creditsExpiry';
 import type {
   CreditUsageRow,
   PlatformKey,
@@ -59,6 +60,19 @@ const TONE: Record<PlatformKey, 'brand' | 'blue' | 'violet'> = {
 
 function valueOrDash(v: number | null, suffix = ''): string {
   return v == null ? '—' : `${fmtCredits(v)}${suffix}`;
+}
+
+/** 最近到期时间展示：当日到期（按日粒度比较）显示「今天到期」，否则 YYYY/MM/DD */
+function fmtNearestExpire(ts: number | null): string {
+  if (ts == null || ts <= 0) return '到期日未知';
+  const d = new Date(ts * 1000);
+  const ymd = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  return sameDay ? `${ymd}（今天）` : ymd;
 }
 
 /** 指标格尺寸：hero = 主指标（卡片最高优先级）、md = 核心指标、sm = 辅助指标 */
@@ -196,6 +210,7 @@ export function PlatformCard({
   summary,
   creditRows,
   poolTokens,
+  expiryDays = DEFAULT_CREDITS_EXPIRY_DAYS,
   onGo,
 }: {
   summary: PlatformSummary;
@@ -203,10 +218,13 @@ export function PlatformCard({
   creditRows?: CreditUsageRow[];
   /** 该平台池的今日网关 Token（缺失时按无数据渲染） */
   poolTokens?: TokenPoolSummary;
+  /** 到期提醒窗口（天，3 / 5 / 7）：与设置项 credits_expiry_days 同源，缺省 7 天 */
+  expiryDays?: number;
   /** 跳转目标页（可附带积分看板 Tab/数据源，如 Token 统计 + 网关源；账号页忽略该参数） */
   onGo: (view: ViewKey, nav?: BoardNavIntent) => void;
 }) {
   const meta = PLATFORMS[summary.key];
+  const days = normalizeCreditsExpiryDays(expiryDays);
   const alert = summary.alertAccounts > 0;
   const credits = creditRows ?? [];
   const creditsWithData = credits.filter((r) => r.credits != null);
@@ -263,7 +281,7 @@ export function PlatformCard({
       : tab === 'tokens'
         ? `今日 Token：合计 ${fmtTokens(tokens.total ?? 0)}，${tokens.rows.length} 账号有明细`
         : tab === 'expiry'
-          ? `${summary.expiringDetails.length} 个账号有 7 日内到期积分`
+          ? `${summary.expiringDetails.length} 个账号有 ${days} 日内到期积分`
           : `${summary.alerts.length} 个待处理账号`;
 
   return (
@@ -326,7 +344,7 @@ export function PlatformCard({
         />
         <MetricCell
           size="sm"
-          label="7 天内到期"
+          label={`${days} 天内到期`}
           value={valueOrDash(summary.expiringIn7d)}
           hint="剩余积分包"
           onClick={() => onGo(meta.credits, { tab: 'expiry' })}
@@ -412,17 +430,22 @@ export function PlatformCard({
         {tab === 'expiry' &&
           (summary.expiringDetails.length === 0 ? (
             <p className="px-3.5 py-3 text-[13px] leading-relaxed text-slate-500 dark:text-zinc-400">
-              7 日内无积分包到期。
+              {days} 日内无积分包到期。
             </p>
           ) : (
             summary.expiringDetails.map((d) => (
               <ListRow
                 key={d.id}
                 title={d.name || d.user_id}
-                sub={d.reason}
+                /* 次级说明：最近到期日期 + 该账号窗口内到期积分（口径说明放悬停提示） */
+                sub={`最近到期 ${fmtNearestExpire(d.nearestExpire)} · ${
+                  d.credits == null ? '金额未刷新' : `${fmtCredits(d.credits)} 积分`
+                }`}
                 right={d.credits == null ? '金额未刷新' : fmtCredits(d.credits)}
                 rightClass="text-amber-600 dark:text-amber-400"
-                hint="查看积分包明细"
+                hint={`${d.reason}；最近到期 ${fmtNearestExpire(d.nearestExpire)}，共 ${
+                  d.credits == null ? '金额未刷新' : fmtCredits(d.credits)
+                } 积分。点击查看积分包明细`}
                 onClick={() => onGo(d.view, { tab: 'expiry' })}
               />
             ))

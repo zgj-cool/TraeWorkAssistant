@@ -6,6 +6,88 @@
 
 ---
 
+## [Unreleased] · 2026-11-30 · 积分到期提醒窗口可配（7 / 5 / 3 天）
+
+### 新增
+
+- **积分到期提醒窗口可配置**：系统设置 ·「通用与通知」新增「积分到期提醒」，可选 7 / 5 / 3 天（默认 7 天）。**一处设置影响全平台所有到期提示**：总览页「N 天内到期」卡片与各平台到期明细、积分看板 KPI「N 天内到期」、到期日历「即将到期」高亮、各平台概述页告警计数（Trae / Buddy / Qoder / BuddyAI）、账号页「N 日内到期」徽标、Buddy 积分包明细「即将到期」标记。Buddy 后端 `expire_soon` 也随该窗口重算。
+- **总览页到期明细显示最近到期日期与积分**：每个账号一行现在直接展示「最近到期 2026/12/05 · 2 个积分包 5 天内到期」，右侧为窗口内到期积分合计；悬停显示完整说明。
+
+### 变更
+
+- **会话明细的勾选引导条改为按需出现**：未选中任何会话时不再显示占位提示条（原「点击任意行即可选中/取消…（同 Windows 文件选择）」整条移除），选中后才出现合计条。
+
+---
+
+## [Unreleased] · 2026-11-30 · 积分只下发上游真实值（移除 Trae 估算与开关）
+
+### 变更
+
+- **移除「下发积分估算值」开关**：接口配置页不再有该复选框，网关设置也删除了 `estimate_credit` 字段。**改为只下发上游真实值**，不再做任何估算——Trae 上游不返回计费字段，因此 Trae 请求的响应里**完全不含 `credit` 字段**（不是下发 0，客户端显示为空）。
+- **Buddy 积分改为透传**：实测确认 Buddy 上游 `/v2/chat/completions` 的 usage **自带真实 `credit`**（与官网逐条一致），此前被 `normalize_openai_usage` 的字段重建丢弃。现原样透传，不再参与估算。
+- **Qoder 积分键名归一**：CodeBuddy IDE 只读单数 `rawUsage.credit`，而 Qoder 上游下发复数 `credits`（单数 `credit` 是恒 0 的旧字段）。现统一归一为单数 `credit` 下发（两值同现取较大者），同时保留原始键。
+- **请求日志记录真实积分**：Buddy 成功请求改走 `log_request_billing`，日志带 ` credits=` / ` orig_credits=`，与 IDE 显示值和官网账单同源；Trae 因无真实值不带该列。请求日志页「积分」列相应只展示真实值。
+
+### 说明
+
+- **Trae 为什么不做估算**：其上游 `token_usage` 只有 prompt/completion/total，且 2026-10-28 起 `cached_tokens` 恒 0；而官方明细实测上下文缓存命中率达 91~95%，按「倍率 × token」估算与账单相差 3~4 倍，误差过大不如不显示。
+- **日志合计与官网仍可能有差异**：日志只记终态行（换号重试的中间态不记账），且不含未经网关的请求；若需精确对账，可用官方明细的 `request_id` + `ts` 逐条比对。
+
+---
+
+## [Unreleased] · 2026-11-30 · 网关下发缓存写入与积分消耗（IDE 客户端可见）
+
+### 新增
+
+- **网关下发「积分消耗」**：CodeBuddy IDE 等客户端每轮对话下方的「积分消耗」卡片只读响应 `usage.credit`，而 Trae / Buddy 上游 `token_usage` 事件从不携带计费字段，此前该卡片恒为 0。
+  - **Qoder 池**：上游 usage 自带真实 `credits`，现在直接随响应下发（OpenAI 与 Anthropic 两种协议出口都带），与官方扣费一致。
+  - **Trae / Buddy / 自定义池**：新增「接口配置 → 下发积分估算值」开关（默认关）。开启后按「模型目录倍率 × token 用量」估算一个 `credit` 随响应下发。系数由本机真实用量标定（每积分 ≈ 4168.7 加权 token；缓存读权重 0.2879、输出权重 3.4988），在标定模型上误差接近 0，跨模型/峰谷折扣下约 ±40%，**仅供展示量级，与官方账单存在偏差**。Qoder 池始终使用上游真实值，不受本开关影响。
+
+### 变更
+
+- **OpenAI 协议出口补齐缓存写入字段**：此前只有 Anthropic 出口下发 `cache_creation_input_tokens`，OpenAI 出口丢弃写侧，导致 IDE「缓存写入」柱与缓存命中率分母恒为 0。现 OpenAI 出口同时下发 `prompt_cache_write_tokens` 与 `cache_creation_input_tokens`（仅正值时出现，保持旧响应形态）。
+- **缓存命中率随之上线**：IDE 侧命中率由 usage 的输入/命中/写入三项自行计算——走 Buddy / Qoder 池（上游确实带缓存字段）时即可显示真实命中率；Trae 池上游自 2026-10-28 起显式下发 `cached_tokens=0`，命中率如实为 0（不做任何伪造）。
+
+---
+
+## [Unreleased] · 2026-11-30 · Qoder 官网模型名显示「Auto」修复 + 一轮对话一条记录
+
+### 修复
+
+- **信封再对齐两项（抓包 diff 收尾）**：① 移除自造字段 `chat_context.extra`（官方 `chat_context` 只有 `text`/`workspaceLanguages`/`language`/`localeLang`/`preferredLanguage`/`features`/`chatPrompt`/`imageUrls`，等价信息已在 `chat_context.text` 与 `model_config` 顶层）；② 补上官方顶层 `metadata`（`mode: "agent"` + `workspace` 摘要；网关无工作区扫描能力，`file_count`/`languages`/`domains` 清零而不编造）。
+- **`aliyun_user_type` 按账号真实套餐上报**：官方 IDE 取 `GET /api/v3/user/status` 的 `userType`（如 `personal_professional_trial`）填进 chat 信封，网关此前恒发空串。现账号池新增 `user_type` 字段，由已有的 `fetch_plan`（`/api/v2/user/plan`，余额刷新/导入时本就会调）顺带回填，经 `QoderCreds` 流转到信封；账号未知时仍发空串（不猜测）。
+- **官网把 Qoder 请求记成「Auto」模型（根因已定位并修复）**：抓包解出官方 IDE 的真实 chat 请求后逐字段比对，发现 **`business.model_key` 才是官网模型名的真源**（官方为 `dfmodel`），网关此前完全没发这个字段——上游取不到模型标识，就把记录归入 `auto` 类目。同时对齐了官方信封的其他差异：`session_type` 由 `qodercli` 改为官方枚举值 `assistant`、补 `task_definition_type: "system"`、`is_reply` 改为官方首轮的 `false`、`parameters` 补 `max_new_tokens` 与 `context_length`、`chat_context` 补齐 `workspaceLanguages`/`language`/`localeLang`/`preferredLanguage`/`features`、`model_config` 由「仅 4 个字段」改为回传完整目录元数据（`api_key` 与 `thinking_config` 仍严格剔除）。**实测验证：官网模型名已恢复正常显示。**
+- **存量目录缓存自动纠正**：升级后首次启动会按上游原值修正已落盘的 `is_reasoning`（仅这两类已知模型，倍率等字段不动），无需手动重新同步；也可在 Qoder 页面点「同步模型」立即刷新。
+- **Qoder 一轮对话在官网散成多条记录**：此前记录键（`chat_record_id` / `request_set_id`）由「消息全文 + 工具集 + 输出上限」哈希派生，同一轮对话里的每次续写（工具轮、重试、换号重发）都会得到新键，上游据此逐条记账。现改为只由会话标识派生（**一轮问题一条记录**，与 Trae / Buddy 池同口径）：同一轮问题下的所有请求共享同一条记录，新问题另起一条。
+- **`business.id` 改为按会话稳定派生**：抓包发现上游用 `business.id` 作为用量记录主键，官网按 `histories?businessID=<id>` 单条回查；而旧实现每次请求都 `uuid::new_v4()`，等于每条请求都声明自己是新记录，官网必然逐条落账。现与会话同源派生（同一轮问题的续写/重试共享同一 id，新问题换新 id），与上面的「一轮一条」同粒度。
+- **`business.product` 由 `cli` 改为 `ide`**：上游按该字段给官网用量记录打来源标签（实测：官方 IDE 记录为 `IDE`、CLI 记录为 `CLI`）。网关承载的是 IDE/CLI 客户端对话，按官方 IDE 口径上报（`version` 同步取 `1.42.1`）。这是抓包实证后的口径修正，不做客户端类型自动识别——对上游归类无收益，写死更稳定。
+- **抓包日志能解压 zstd / brotli 请求体，并自动还原 Qoder `Encode=1` 编码体**：Qoder IDE 的 `agent_chat_generation` 请求体固定 `Content-Encoding: zstd`，而日志此前只解压 gzip/deflate，且**只对响应体解压、请求体直接按字符串输出**——结果 chat 请求体在日志里全是乱码（原始字节被 UTF-8 替换字符破坏），根本无法比对官方请求。现请求体也按 `Content-Encoding` 解压（补 zstd / brotli），预览上限由 4KB 提到 256KB，并对 `Encode=1` 编码体自动解码成明文 JSON（新增 `qoder_sign::decode_body_for_log`，附编解码互逆测试）。
+- **抓包抓不到 IDE 聊天请求（Qoder / Trae）**：这两类 Code OSS 客户端的**聊天请求不走系统代理**——主进程的 `resolveProxy` 取值链是 `http.proxy 设置 → HTTPS_PROXY/http_proxy 环境变量 → 无`，注册表里的系统代理完全不参与。因此「代理已启动、系统代理已指向本机」时，只有配置类 GET 能被抓到，chat 请求一条都没有。现改为启动代理时自动把本次端口写入 `%APPDATA%\QoderCN\User\settings.json` 与 `%APPDATA%\Trae CN\User\settings.json` 的 `http.proxy`（连同 `http.proxySupport=override`、`http.systemCertificates=true`），并在日志中提示需重启客户端。已有非空 `http.proxy` 时**不覆盖**（尊重用户自己指向的抓包工具）。
+- **抓包代理对证书不受信的客户端不再空转**：握手证书链此前只下发叶子证书，未预装本机 CA 的进程（Qoder IDE 的 Electron / Node 网络栈不读 Windows 根存储）会在握手阶段回 `fatal alert: CertificateUnknown`。由于该告警未被计入自适应降级的失败统计，同一域名会持续重试解密并全部失败——日志不断刷屏，且一个包都抓不到。现两处修复：① 握手改为下发 `叶子 → CA` 完整链；② 把 `CertificateUnknown` / `BadCertificate` / `UnknownCA` 等「客户端明确拒绝证书」的告警纳入降级统计，达到阈值后自动透明直通（日志会提示为进程设置 `NODE_EXTRA_CA_CERTS`）。
+- **CA 被重新生成后「已安装」误报，导致代理证书全部不受信**：`cert_status` 与代理启动日志此前只按 `CN=TraeDeviceProxyCA` 匹配受信任根存储，不校验指纹。CA 文件换过（新密钥/新序列号）后，系统里残留的**同名旧 CA** 仍会命中，界面与日志都显示「已安装 ✅」，而代理实际用新 CA 签发叶子证书 —— 客户端链校验必然失败。在 Chromium/Electron 侧表现为 `net_error -202 (ERR_CERT_AUTHORITY_INVALID)`，且代理日志里**没有任何**解密记录，极难与「证书压根没装」区分。现改为读磁盘当前 CA 的 DER，按 **SHA1 哈希**在根存储中精确查找；只有同一张证书才算已安装，旧残留不再误报。若你此前出现过「明明显示已安装却抓不到包」，重新点一次「安装证书」即可（会把当前这张 CA 真正装进根存储）。
+
+### 排查记录（已定位根因，保留取证过程）
+
+- **官网把 Qoder 请求显示成「Auto」的根因：缺少 `business.model_key`。** 结论来自抓包解出官方 IDE 的真实 chat 请求后逐字段 diff。
+- 官网 histories 接口**没有 `model` 字段**，模型名只来自服务端返回的 `model_category`；上游 SSE 回显的 `model` 对所有模型恒为 `auto`（**该字段与官网模型名无关**，不要试图改它）。
+- 此前逐个试过、**均无效**的变量：`session_type`、`mode`、`modelConfig` 位置、`parameters.reasoning_effort` / `max_input_tokens`、`chat_context` 结构、`session_id` 形态，甚至把 `x-model-key` 换成 `gmodel`——因为它们都不是模型标识的来源。
+- 官方 IDE chat 请求抓包要点（2026-11-30）：`User-Agent: Go-http-client/1.1`、`Cosy-Clienttype: 0`、`Content-Encoding: zstd`、路径 `algo/api/v2/service/pro/sse/agent_chat_generation?Encode=1`；**请求体是 zstd 与 `Encode=1` 双重编码**（base64 三段重排 + 自定义字母表），需两级解码才能读。
+- 官方 `business` 实证：`product=ide`、`version=1.42.1`、`type=agent|memory`、`stage=start|complete|error`、**`model_key=dfmodel`**、`relation={}`；对话结束另有 `POST /algo/api/v2/service/business/finish`（`stage=complete`），**网关当前不调用**，是否影响归类待验证。
+- 官方 `aliyun_user_type` 取自 `GET /api/v3/user/status` 的 `userType`（如 `personal_professional_trial`）；网关侧暂发空串。
+
+
+---
+
+## [Unreleased] · 2026-11-29 · Qoder 会话明细改为逐请求一行
+
+### 变更
+
+- **Qoder 会话明细不再做会话行聚合**：此前同一会话的多条请求会被归并成一行（并带「N 次请求」徽标、可展开看各轮）。实际上 Qoder 一条网关转发即一次上游调用，归并只会把不同轮次的时间/模型压成一条、隐去逐次扣费，与官网采集源的逐请求粒度也不一致，故改为**一条请求一行**，行上的积分 / Token / 原价折扣 / 费用均为该次请求的实测值（行和仍恒等于区间积分合计）。
+- **移除「展开各轮」交互**：Qoder 页表格去掉行首展开箭头与明细子表（表格少一列），后端对应命令 `qoder_session_detail_query` 一并删除。勾选合计、Shift 连选、分页与每页条数等行为不变。
+- Custom 池的会话明细（「会话行 + 展开看各轮请求阶段」）保持原样，原共用的归并核心已迁入 custom 模块内部，行为无变化。
+
+---
+
 ## [Unreleased] · 2026-11-28 · 官网会话记录粒度改为「一个问题一条」
 
 ### 修复

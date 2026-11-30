@@ -305,6 +305,7 @@ pub(crate) fn responses_object(
 ///   （tx.is_closed()），断连即终止转发（上游连接与账号并发槽随 Drop 释放）
 // 宏内末次赋值（text_block_open）在收尾路径后不再读取，属预期行为（对齐 sse.rs）
 #[allow(unused_assignments)]
+#[allow(dead_code)]
 pub fn stream_forward_ex(
     lines: InterruptibleLines,
     tx: &Sender,
@@ -450,6 +451,11 @@ pub fn stream_forward_ex(
                     }
                     if written > 0 {
                         delta_usage["cache_creation_input_tokens"] = json!(written);
+                    }
+                    // 真实计费字段透传 + 归一化（Qoder usage.credits → credit 单数键）：
+                    // Anthropic 协议无该字段，但 IDE 类客户端按 usage.credit 显示积分
+                    if let Some(u) = &usage {
+                        super::credit::merge_real_billing(&mut delta_usage, u);
                     }
                     let _ = tx.blocking_send(Ok(bytes::Bytes::from(format!(
                         "event: message_delta\ndata: {}\n\n",
@@ -837,8 +843,10 @@ pub fn stream_forward_ex(
                                 if let Some(x) = &usage {
                                     // usage 归一化投影（同 solo 管线 sse.rs 口径）：
                                     // WB 原始字段 → OpenAI 标准
-                                    // prompt_tokens_details.cached_tokens，下游只认标准字段
-                                    chunk["usage"] = normalize_openai_usage(x);
+                                    // prompt_tokens_details.cached_tokens，下游只认标准字段；
+                                    // 缓存写入双键 + 真实积分（上游无值则省略该键）
+                                    chunk["usage"] =
+                                        normalize_openai_usage(x);
                                 }
                                 send!(format!("data: {}\n\n", chunk));
                                 sent_any = true;
@@ -864,7 +872,8 @@ pub fn stream_forward_ex(
                                 });
                                 if let Some(x) = &usage {
                                     // usage 归一化投影（同 OpenAi 分支口径）
-                                    chunk["usage"] = normalize_openai_usage(x);
+                                    chunk["usage"] =
+                                        normalize_openai_usage(x);
                                 }
                                 send!(format!("data: {}\n\n", chunk));
                                 sent_any = true;
@@ -1151,6 +1160,7 @@ pub fn aggregate<L: Iterator<Item = String>>(
         "choices": [{ "index": 0, "message": message, "finish_reason": if finish.is_empty() { "stop" } else { &finish } }],
     });
     if let Some(u) = usage {
+        // 原样透传上游 usage（Buddy 自带 `credit` 与缓存四分量），不做估算
         resp["usage"] = u;
     }
     (Some(resp), None)
@@ -1230,6 +1240,11 @@ pub fn completion_to_anthropic(
     }
     if written > 0 {
         usage["cache_creation_input_tokens"] = json!(written);
+    }
+    // 真实计费字段透传 + 归一化（Qoder 上游 usage.credits → 单数 credit）：
+    // Anthropic 协议本身无 credit 概念，但 IDE 类客户端统一从 usage 读它显示积分
+    if let Some(src) = v.get("usage") {
+        super::credit::merge_real_billing(&mut usage, src);
     }
     // P1 修复：stop_reason 读上游 finish_reason 映射（原硬编码 end_turn 丢失
     // tool_use/max_tokens 语义）；有 tool_calls 时强制 tool_use 兜底
@@ -2127,6 +2142,55 @@ mod tests {
         assert!(
             md.contains("\"cache_creation_input_tokens\":5"),
             "需透传写侧 tokens: {md}"
+        );
+    }
+
+    /// OpenAI 流式出口：上游真实 credit（Buddy）原样下发；上游无计费字段
+    /// （Trae）时完全省略该键；缓存写入双键同发（IDE 读这两键）
+    #[test]
+    fn openai_stream_credit_from_upstream_only() {
+        let collect = |usage: &str| -> String {
+            let (tx, mut rx) =
+                tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(256);
+            let data = format!(
+                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}]}}"
+            );
+            let fin = format!(
+                "data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}],\"usage\":{usage}}}"
+            );
+            let src = lines(&[&data, "", &fin, "", "data: [DONE]", ""]);
+            let _ = stream_forward_ex(
+                src,
+                &tx,
+                crate::api_server::routes::Protocol::OpenAi,
+                "c_credit",
+                "glm-5.3",
+                &HashSet::new(),
+                None,
+            );
+            drop(tx);
+            let mut body = String::new();
+            while let Ok(f) = rx.try_recv() {
+                body.push_str(&String::from_utf8_lossy(&f.unwrap()));
+            }
+            body
+        };
+        // Buddy 形态：上游自带 credit → 透传
+        let with = collect(
+            r#"{"prompt_tokens":40000,"completion_tokens":500,"cache_read_input_tokens":8000,"cache_creation_input_tokens":1200,"credit":0.75}"#,
+        );
+        assert!(with.contains("\"credit\":0.75"), "真实 credit 需透传: {with}");
+        assert!(
+            with.contains("\"prompt_cache_write_tokens\":1200"),
+            "缓存写入双键同发: {with}"
+        );
+        // Trae 形态：无计费字段 → 完全不出现该键
+        let without = collect(
+            r#"{"prompt_tokens":40000,"completion_tokens":500}"#,
+        );
+        assert!(
+            !without.contains("\"credit\""),
+            "上游无真实值时不得下发 credit（尤其不能是 0）: {without}"
         );
     }
 

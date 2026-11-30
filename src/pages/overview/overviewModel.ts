@@ -1,4 +1,5 @@
 import { dateStrToEndTs } from '../../lib/format';
+import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../lib/creditsExpiry';
 import type {
   AccountView,
   QoderAccountView,
@@ -18,7 +19,8 @@ import type {
 export const PERPETUAL_TS = 4102444800;
 const DAY_SEC = 86_400;
 const ALERT_SEC = 24 * 3600;
-const EXPIRY_SEC = 7 * DAY_SEC;
+/** 缺省到期提醒窗口（天）：与设置项 credits_expiry_days 默认值一致，可经 data.expiryDays 覆盖 */
+const EXPIRY_DAYS = DEFAULT_CREDITS_EXPIRY_DAYS;
 
 /** 总览只展示积分型平台（豆包为额度口径，不参与本页） */
 export type PlatformKey = 'trae' | 'buddy' | 'qoder';
@@ -97,8 +99,10 @@ export interface ExpiringDetail {
   user_id: string;
   name: string;
   reason: string;
-  /** 7 日内到期的积分；null = 仅有到期时间、无包级金额 */
+  /** 窗口内到期的积分；null = 仅有到期时间、无包级金额 */
   credits: number | null;
+  /** 窗口内最近一次到期时间（Unix 秒）；null = 无可靠到期时间 */
+  nearestExpire: number | null;
   view: ViewKey;
 }
 
@@ -110,12 +114,12 @@ export interface PlatformSummary {
   available: number | null;
   /** 今日已用积分；null = 数据源缺失，不与 0 混淆 */
   usedToday: number | null;
-  /** 7 天内到期积分金额 */
+  /** 到期提醒窗口（天，3 / 5 / 7）内的积分金额 */
   expiringIn7d: number | null;
   alertAccounts: number;
   /** 仅凭证类告警（临期 / 需重登） */
   alerts: PlatformAlert[];
-  /** 7 日内积分到期明细（逐账号，金额可为 null） */
+  /** 窗口内积分到期明细（逐账号，金额可为 null） */
   expiringDetails: ExpiringDetail[];
   notes: string[];
 }
@@ -137,6 +141,8 @@ export interface OverviewData {
   /** API 网关五桶今日用量（Token 消耗统计来源；缺省 = 未接入/加载失败） */
   gwUsage?: Partial<Record<GatewayPoolKey, UsageDayView[] | null>>;
   nowMs?: number;
+  /** 到期提醒窗口（天，3 / 5 / 7）：缺省 7 天；读取设置项 credits_expiry_days */
+  expiryDays?: number;
 }
 
 export interface OverviewKpis {
@@ -202,9 +208,12 @@ export function summarizeTrae(
   accounts: AccountView[],
   usage: UsageHistoryResult | null,
   nowMs = Date.now(),
+  /** 到期提醒窗口（天，缺省 7）：设置项 credits_expiry_days */
+  expiryDays = EXPIRY_DAYS,
 ): PlatformSummary {
+  const days = normalizeCreditsExpiryDays(expiryDays);
   const nowSec = Math.floor(nowMs / 1000);
-  const windowEnd = nowSec + EXPIRY_SEC;
+  const windowEnd = nowSec + days * DAY_SEC;
   const today = localDate(nowMs);
   const todayValues = (usage?.accounts ?? [])
     .map((a) => a.daily.find((d) => d.date.slice(0, 10) === today)?.credits)
@@ -228,8 +237,9 @@ export function summarizeTrae(
         id: `trae-exp-${a.user_id}`,
         user_id: a.user_id,
         name: a.name,
-        reason: `${soon.length} 个积分包 7 天内到期`,
+        reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
+        nearestExpire: Math.min(...soon.map((p) => p.expire_time)),
         view: 'credits',
       });
     } else if (
@@ -242,8 +252,9 @@ export function summarizeTrae(
         id: `trae-exp-${a.user_id}`,
         user_id: a.user_id,
         name: a.name,
-        reason: '积分 7 天内到期（未刷新明细）',
+        reason: `积分 ${days} 天内到期（未刷新明细）`,
         credits: null,
+        nearestExpire: a.credits_expire_at,
         view: 'credits',
       });
     }
@@ -277,9 +288,12 @@ export function summarizeBuddy(
   checkin: WbCheckinRecord[],
   official: WbUsageOfficialAll | null,
   nowMs = Date.now(),
+  /** 到期提醒窗口（天，缺省 7）：设置项 credits_expiry_days */
+  expiryDays = EXPIRY_DAYS,
 ): PlatformSummary {
+  const days = normalizeCreditsExpiryDays(expiryDays);
   const nowSec = Math.floor(nowMs / 1000);
-  const windowEnd = nowSec + EXPIRY_SEC;
+  const windowEnd = nowSec + days * DAY_SEC;
   const today = localDate(nowMs);
   const alerts: PlatformAlert[] = [];
   const expiringDetails: ExpiringDetail[] = [];
@@ -309,8 +323,9 @@ export function summarizeBuddy(
         id: `buddy-exp-${a.user_id}`,
         user_id: a.user_id,
         name: a.name,
-        reason: `${soon.length} 个积分包 7 天内到期`,
+        reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
+        nearestExpire: Math.min(...soon.map((p) => p.expire_ts as number)),
         view: 'buddy-credits',
       });
     }
@@ -349,9 +364,12 @@ export function summarizeQoder(
   nowMs = Date.now(),
   /** 逐账号今日消耗（buildOverview 预计算；缺省时按官网采集自行推导，供单测直接调用） */
   usedByUid?: Map<string, QoderUsedEntry>,
+  /** 到期提醒窗口（天，缺省 7）：设置项 credits_expiry_days */
+  expiryDays = EXPIRY_DAYS,
 ): PlatformSummary {
+  const days = normalizeCreditsExpiryDays(expiryDays);
   const nowSec = Math.floor(nowMs / 1000);
-  const windowEnd = nowSec + EXPIRY_SEC;
+  const windowEnd = nowSec + days * DAY_SEC;
   const today = localDate(nowMs);
   const alerts: PlatformAlert[] = [];
   const expiringDetails: ExpiringDetail[] = [];
@@ -382,12 +400,13 @@ export function summarizeQoder(
         id: `qoder-exp-${a.user_id}`,
         user_id: a.user_id,
         name: a.name,
-        reason: `${soon.length} 个积分包 7 天内到期`,
+        reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
+        nearestExpire: Math.min(...soon.map((p) => dateStrToEndTs(p.expire_at) as number)),
         view: 'qoder-credits',
       });
     }
-    // 订阅额度 7 天内重置：与积分看板同口径——明细未含 plan 包时按 plan_credits
+    // 订阅额度在窗口内重置：与积分看板同口径——明细未含 plan 包时按 plan_credits
     // 全额计入合计（原先仅在「无任何包明细」时补条目且漏加 expiring，
     // 有其它包在窗口内时订阅额度整体丢失，总览小于看板）
     const planEnd = dateStrToEndTs(a.plan_expires_at);
@@ -404,8 +423,9 @@ export function summarizeQoder(
         id: `qoder-exp-plan-${a.user_id}`,
         user_id: a.user_id,
         name: a.name,
-        reason: '订阅积分 7 天内重置',
+        reason: `订阅积分 ${days} 天内重置`,
         credits: amount,
+        nearestExpire: planEnd,
         view: 'qoder-credits',
       });
     }
@@ -643,11 +663,20 @@ export function buildOverview(data: OverviewData): {
   credits: CreditUsageSummary;
 } {
   const now = data.nowMs ?? Date.now();
+  // 到期提醒窗口（天）：设置项 credits_expiry_days，缺省 7 天
+  const expiryDays = normalizeCreditsExpiryDays(data.expiryDays);
   // 逐账号消耗先算一份，KPI 与明细共用（保证「KPI 合计 = 明细合计」）
   const qoderUsed = qoderUsedByUid(data);
   const platforms = [
-    summarizeTrae(data.traeAccounts, data.traeUsage, now),
-    summarizeBuddy(data.wbAccounts, data.wbCredits, data.wbCheckin, data.wbOfficial, now),
+    summarizeTrae(data.traeAccounts, data.traeUsage, now, expiryDays),
+    summarizeBuddy(
+      data.wbAccounts,
+      data.wbCredits,
+      data.wbCheckin,
+      data.wbOfficial,
+      now,
+      expiryDays,
+    ),
     summarizeQoder(
       data.qoderAccounts,
       data.qoderCredits,
@@ -655,6 +684,7 @@ export function buildOverview(data: OverviewData): {
       data.qoderWeb ?? null,
       now,
       qoderUsed,
+      expiryDays,
     ),
   ];
   return {

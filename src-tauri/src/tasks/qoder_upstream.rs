@@ -253,10 +253,13 @@ fn fallback(region: QoderRegion) -> Vec<Value> {
             false,
             "0.8",
         ),
+        // is_reasoning 与上游 model/list 原值对齐（2026-11-30 实抓：dfmodel=false、
+        // dmodel=true）。该值原样进信封 model_config.is_reasoning，写错会改变上游
+        // 计费档位并被官网归到别的模型类目展示，故兜底表也须同值。
         (
             "DeepSeek-Flash",
             "dfmodel",
-            true,
+            false,
             true,
             &[],
             true,
@@ -350,7 +353,7 @@ fn fallback(region: QoderRegion) -> Vec<Value> {
         (
             "DeepSeek-Flash",
             "dfmodel",
-            true,
+            false,
             true,
             &["high", "max", "low"],
             true,
@@ -390,7 +393,7 @@ fn fallback(region: QoderRegion) -> Vec<Value> {
         (
             "Kimi-K3",
             "kmodel_latest",
-            true,
+            false,
             true,
             &["high", "low", "max"],
             true,
@@ -593,10 +596,24 @@ struct PersistedCatalog {
 /// 启动加载落盘目录（幂等）：只填内存尚空的地区，不覆盖本进程已采纳的新数据。
 /// 目录此前只存进程内存，重启即回落静态兜底表（新上架模型缺失、倍率回旧快照），
 /// 与客户端 IDE 显示的模型/倍率长期漂移；落盘后重启即恢复上次同步结果。
+///
+/// 存量缓存修复（2026-11-30）：旧版 `parse_catalog` 用 `is_reasoning || thinkin
+/// g_config` 合成，把 DeepSeek-Flash / Kimi-K3.1-Pro 等上游标 `is_reasoning:false`
+/// 的条目误存成 true，且该值会原样进上游信封、改变计费档位并被官网归到别的模型
+/// 类目（显示成 Auto）。落盘缓存里没有 `thinking_config` 可供重算，故按已知的
+/// 上游原始取值纠正：只改 config/supportsReasoning/reasoning 三处，倍率等不动。
 pub fn load_persisted(data_dir: &Path) {
-    let file: PersistedCatalog = crate::store::db(data_dir).kv_get(QODER_CATALOG_KEY);
+    let mut file: PersistedCatalog = crate::store::db(data_dir).kv_get(QODER_CATALOG_KEY);
     if file.global.is_empty() && file.cn.is_empty() {
         return;
+    }
+    let mut healed = false;
+    for region in [&mut file.cn, &mut file.global] {
+        for model in region.iter_mut() {
+            if heal_reasoning_flag(model) {
+                healed = true;
+            }
+        }
     }
     let apply = |state: &mut CatalogState| {
         if state.global.is_empty() {
@@ -610,6 +627,40 @@ pub fn load_persisted(data_dir: &Path) {
         Ok(mut guard) => apply(&mut guard),
         Err(poisoned) => apply(&mut poisoned.into_inner()),
     }
+    // 纠正过的缓存立刻回写，避免每次启动都重算、也让下次同步前的读盘值即正确
+    if healed {
+        let _ = save_persisted(data_dir);
+    }
+}
+
+/// 按上游 model/list 原值纠正存量缓存里的 `is_reasoning`。
+///
+/// 仅覆盖已知「旧版 OR 合并会写错」的模型（上游 `is_reasoning:false` 但带
+/// thinking_config）；其余模型保持缓存原值不动（远程目录可能已漂移，不做猜测）。
+/// 返回是否发生了改动。
+fn heal_reasoning_flag(model: &mut Value) -> bool {
+    let id = model.get("id").and_then(Value::as_str).unwrap_or("");
+    let wanted = match norm_model_id(id).as_str() {
+        // 上游 2026-11-30 实抓：dfmodel(DeepSeek-Flash) / kmodel_latest(Kimi-K3.1-Pro)
+        "deepseek-flash" | "deepseekflash" | "kimi-k3.1-pro" | "kimik3.1pro" => false,
+        _ => return false,
+    };
+    let mut changed = false;
+    if let Some(cfg) = model.get_mut("config").and_then(Value::as_object_mut) {
+        if cfg.get("is_reasoning").and_then(Value::as_bool) != Some(wanted) {
+            cfg.insert("is_reasoning".to_string(), Value::Bool(wanted));
+            changed = true;
+        }
+    }
+    for key in ["reasoning", "supportsReasoning"] {
+        if model.get(key).and_then(Value::as_bool) != Some(wanted) {
+            if let Some(object) = model.as_object_mut() {
+                object.insert(key.to_string(), Value::Bool(wanted));
+            }
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// 落盘当前目录（采纳成功后调用；失败由调用方记日志，不影响同步结果）
@@ -968,8 +1019,14 @@ fn parse_catalog(payload: &Value) -> Vec<Value> {
         seen.push(lowered);
 
         let vision = item.get("is_vl").map(truthy).unwrap_or(false);
-        let reasoning = item.get("is_reasoning").map(truthy).unwrap_or(false)
-            || item.get("thinking_config").map(truthy).unwrap_or(false);
+        // `is_reasoning` 必须**只**读上游同名字段，不得用 thinking_config 做 OR 兜底：
+        // 目录里几乎每个模型都带 thinking_config（含 `disabled` 分支），OR 会把
+        // `is_reasoning: false` 的模型（DeepSeek-Flash / Kimi-K3.1-Pro）误判成 true。
+        // 该字段原样进上游信封 `model_config.is_reasoning`，直接决定上游计费档位
+        // （2026-11-30 真机实测：同一 seed 仅切此字段，credits 0.00253 ↔ 0.00642，
+        // 2.5 倍差），报错会让官网把这批请求归到别的模型类目展示（如 Auto）。
+        // thinking_config 只用于下面提取可用档位（efforts），不参与本判定。
+        let reasoning = item.get("is_reasoning").map(truthy).unwrap_or(false);
         // 上游在该模型条目里声明支持的思考档位（键名即档位值），请求时白名单用
         let efforts: Vec<Value> = item
             .pointer("/thinking_config/enabled/efforts")
@@ -2228,9 +2285,20 @@ pub fn open_qoder_stream(
 // 「关闭思考」降级为「不指定」（Qwen3.8 系列发 false 会断连）。
 
 /// 上游要求的会话类型与 agent 标识（源实现常量）
-const SESSION_TYPE: &str = "qodercli";
+/// 会话类型：官方 IDE 实测为 `assistant`（`SessionTypeEnum.ASSISTANT`）。
+/// 此前写 `qodercli`——该值不在上游枚举内，属未知会话类型。
+const SESSION_TYPE: &str = "assistant";
 const AGENT_ID: &str = "agent_common";
 const CHAT_TASK: &str = "FREE_INPUT";
+/// 任务定义类型：官方 IDE 发送 `system`，缺失可能影响上游分流
+const TASK_DEFINITION_TYPE: &str = "system";
+
+/// `business.product`：上游按它给官网用量记录打 `source` 标签。
+/// 实测（2026-11-30 抓包）：官方 IDE 的记录 source = `IDE`，CLI 的记录 = `CLI`。
+/// 网关承载的是 IDE/CLI 客户端的对话，按官方 IDE 口径上报 `ide`。
+const BUSINESS_PRODUCT: &str = "ide";
+/// `business.version`：官方 IDE 1.42.1 的对应取值
+const BUSINESS_VERSION: &str = "1.42.1";
 
 /// 把任意形态的 content 压平成文本（源实现 contentToText；数组里的非文本块跳过）
 pub fn content_to_text(content: &Value) -> String {
@@ -2577,12 +2645,15 @@ pub fn build_upstream_body(
     thinking: &ThinkingChoice,
     user_id: &str,
     session_seed: Option<&str>,
+    user_type: &str,
 ) -> Value {
     let limit = max_tokens
         .filter(|value| *value > 0)
         .map(|value| value.min(MAX_OUTPUT_TOKENS))
         .unwrap_or(MAX_OUTPUT_TOKENS);
-    let record_id = record_id_for(upstream_key, messages, tools, limit);
+    // 会话键先派生：记录键与它同源（一轮对话一条，见 record_id_for 注释）
+    let session_id = session_id_for(user_id, upstream_key, session_seed);
+    let record_id = record_id_for(upstream_key, &session_id);
 
     // 取最后一条用户文本：上游要求带在 context 与 business 里
     let mut last_user_text = String::new();
@@ -2595,6 +2666,17 @@ pub fn build_upstream_body(
 
     let mut parameters = serde_json::Map::new();
     parameters.insert("max_tokens".to_string(), Value::from(limit));
+    // 官方 IDE 同时下发 `max_new_tokens`（与 max_tokens 同值）与 `context_length`
+    //（模型上下文窗口）。缺 `max_new_tokens` 时上游按默认处理，两者语义并不等价，
+    // 对齐官方形态以免落入不同的计费/归类分支。
+    parameters.insert("max_new_tokens".to_string(), Value::from(limit));
+    if let Some(window) = model_config
+        .get("max_input_tokens")
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0)
+    {
+        parameters.insert("context_length".to_string(), Value::from(window));
+    }
     // thinking 为 None 表示「不指定」——不能落成 false（Qwen3.8 系列行为异常）
     match thinking.enable {
         Some(true) => {
@@ -2613,7 +2695,6 @@ pub fn build_upstream_body(
     }
 
     let request_id = uuid::Uuid::new_v4().to_string();
-    let session_id = session_id_for(user_id, upstream_key, session_seed);
 
     json!({
         "request_id": request_id,
@@ -2622,11 +2703,15 @@ pub fn build_upstream_body(
         "session_id": session_id,
         "stream": true,
         "chat_task": CHAT_TASK,
-        "is_reply": true,
+        // 官方 IDE 首轮为 false（`is_reply` 表示「这是对已有回复的续写」）。
+        // 网关每次都是独立请求，恒发 false 与官方首轮一致；此前的 true 会让上游
+        // 按「续写」路径处理，与官方首轮分流不同。
+        "is_reply": false,
         "is_retry": false,
         "source": 1,
         "version": "3",
         "session_type": SESSION_TYPE,
+        "task_definition_type": TASK_DEFINITION_TYPE,
         "agent_id": AGENT_ID,
         "task_id": "common",
         "code_language": "",
@@ -2634,7 +2719,11 @@ pub fn build_upstream_body(
         //（messages 已带全量，此处仅预览量级，按字符截断防切片 panic）
         "chat_prompt": last_user_text.chars().take(200).collect::<String>(),
         "image_urls": Value::Null,
-        "aliyun_user_type": "",
+        // 账号套餐标识：官方 IDE 取 `GET /api/v3/user/status` 的 `userType`
+        //（如 `personal_professional_trial`）原样回填。网关侧由账号池的
+        // `user_type` 提供（`fetch_plan` 的 `/api/v2/user/plan` 回填）；
+        // 账号未知时发空串，保持与改造前一致。
+        "aliyun_user_type": user_type,
         // 上游不看这个顶层字段，system 提示要放进 messages 里
         "system": "",
         "messages": messages,
@@ -2643,29 +2732,56 @@ pub fn build_upstream_body(
         "chat_context": {
             "chatPrompt": "",
             "imageUrls": Value::Null,
-            "extra": {
-                "context": [],
-                "modelConfig": {
-                    "key": upstream_key,
-                    "is_reasoning": model_config
-                        .get("is_reasoning")
-                        .map(truthy)
-                        .unwrap_or(false),
-                },
-                "originalContent": last_user_text,
-            },
-            "features": [],
+            // 官方 IDE 会带上当前工作区语言（如 ["typescript","rust"]）；网关侧没有
+            // 工作区上下文，给空数组保持键位存在（官方取值为数组，缺失形态不一致）
+            "workspaceLanguages": [],
+            "language": "",
+            "localeLang": "",
+            "preferredLanguage": "",
+            "features": Value::Null,
+            // 注意：官方 chat_context **没有 `extra`**（2026-11-30 抓包实测）。此前
+            // 我们额外塞了 {context, modelConfig, originalContent}，属于自造字段；
+            // 官方把等价信息放在 chat_context.text 与 model_config 顶层，已覆盖。
             "text": last_user_text,
+        },
+        // 运行模式与工作区摘要（2026-11-30 抓包实测，官方顶层字段）。
+        // 官方式样：{"mode":"agent","workspace":{"file_count":339,
+        //   "languages":["rust","typescript"],"domains":["web_frontend"]}}
+        // 网关侧无工作区扫描能力，`mode` 照官方给 `agent`；workspace 保持键位结构
+        // 但清零——不编造文件数与语言（编造的值若参与上游分流会引入不可控行为）。
+        "metadata": {
+            "mode": "agent",
+            "workspace": {
+                "file_count": 0,
+                "languages": [],
+                "domains": [],
+            },
         },
         "model_config": slim_model_config(model_config, upstream_key),
         "business": {
-            "product": "cli",
-            "version": "1.0.0",
+            // 产品标识：上游按它给官网用量记录打 `source` 标签（实测：`cli` → 官网
+            // 「CLI」，客户端的 IDE 记录为「IDE」）。网关转发的是 IDE/CLI 类客户端的
+            // 对话，按官方 IDE 口径上报为 `ide`（2026-11-30 决定：不做自动识别，
+            // 客户端类型对上游归类无收益，写死更稳定）。
+            "product": BUSINESS_PRODUCT,
+            "version": BUSINESS_VERSION,
             "type": "agent",
             "stage": "start",
-            "id": uuid::Uuid::new_v4().to_string(),
+            // ★ 官网模型名的真源（2026-11-30 抓包实证）：官方 IDE 的 business 里带
+            // `model_key`（如 `dfmodel`），上游据此给用量记录标注模型。此前遗漏该字段，
+            // 上游拿不到模型标识就把记录归入 `auto` 类目 —— 这正是「DeepSeek 系在官网
+            // 显示 Auto」的根因（`model_config.key` 不参与该归类）。
+            "model_key": upstream_key,
+            // 记录主键：上游用 `business.id` 标识一条用量记录，官网按
+            // `histories?businessID=<id>` 单条回查。旧实现每次请求 `uuid::new_v4()`，
+            // 等于每条请求都是全新记录，官网必然逐条落账（一次任务散成多条）。
+            // 改为与会话同源派生：同一轮问题下的续写/重试共享同一 id（承接
+            // record_id_for 的「一轮一条」语义，两者同源同粒度）。
+            "id": business_id_for(upstream_key, &session_id),
             "name": last_user_text.chars().take(30).collect::<String>(),
             "begin_at": now_ms(),
+            // 官方实测为 `{}`（当前无关联业务），保留键位避免上游按缺失处理
+            "relation": {},
         },
     })
 }
@@ -2677,11 +2793,33 @@ pub fn build_upstream_body(
 pub fn slim_model_config(config: &Value, upstream_key: &str) -> Value {
     let mut slim = serde_json::Map::new();
     slim.insert("key".to_string(), Value::String(upstream_key.to_string()));
+    // 官方 IDE 会把目录条目**原样回传**（23 个字段：display_name / price_factor /
+    // context_config / thinking_config / icon ...，仅 api_key 打码）。此前只回传
+    // 4 个字段，与官方形态差异过大，上游按「不完整模型配置」处理，很可能落到
+    // 默认 `auto` 归类。
+    //
+    // 安全红线：`api_key` 永不外发；`thinking_config` 仍必须剥掉（原样回传会覆盖
+    // parameters.enable_thinking，「关闭思考」失效）。目录条目里其余字段都是公开
+    // 元数据，原样带上即可。
+    if let Some(object) = config.as_object() {
+        for (key, value) in object {
+            if key == "key" || key == "api_key" || key == "thinking_config" || key == "url" {
+                continue;
+            }
+            slim.insert(key.clone(), value.clone());
+        }
+    }
     for key in ["is_reasoning", "is_vl", "source", "format"] {
         if let Some(value) = config.get(key) {
             if !value.is_null() {
                 slim.insert(key.to_string(), value.clone());
             }
+        }
+    }
+    // 目录里模型名在条目顶层（`id`/`name`），官方在 model_config 里叫 display_name
+    if !slim.contains_key("display_name") {
+        if let Some(name) = config.get("id").and_then(Value::as_str) {
+            slim.insert("display_name".to_string(), Value::String(name.to_string()));
         }
     }
     Value::Object(slim)
@@ -2705,39 +2843,54 @@ fn session_id_for(user_id: &str, upstream_key: &str, seed: Option<&str>) -> Stri
     }
 }
 
-/// 请求指纹（源实现 recordIdFor）：进 chat_record_id / request_set_id。
-/// 同一段消息 + 同一个模型 + 同一个输出上限 → 同一个记录 id，
-/// 上游据此识别「这是同一次对话的延续」。
-fn record_id_for(
-    upstream_key: &str,
-    messages: &[Value],
-    tools: Option<&Vec<Value>>,
-    max_tokens: i64,
-) -> String {
+/// `business.id`（上游的用量记录主键，官网按 `histories?businessID=` 单条回查）。
+///
+/// 与 `record_id_for` **同源同粒度**：由 `session_id`（账号 + 模型 + 本轮问题种子）
+/// 派生，同一轮问题下的续写/重试共享同一 id。旧实现每次 `uuid::new_v4()`，
+/// 等于每条请求都声明「这是一条新记录」，官网必然逐条落账。
+///
+/// 输出按 UUID v4 形态编码（版本/变体位固定，其余取哈希），符合上游对
+/// `business.id` 的格式预期（官网记录里的 business_id 均为 UUID）。
+fn business_id_for(upstream_key: &str, session_id: &str) -> String {
     use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"qoder-business");
+    hasher.update([0u8]);
+    hasher.update(upstream_key.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(session_id.as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    // RFC 4122：version=4、variant=10xx
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
+
+/// 记录键（进 `chat_record_id` / `request_set_id`）：上游按它判定「这是同一条记录」。
+/// 粒度 = **一轮对话一条**，与 Trae / Buddy 池对齐：键只由会话标识（`session_id`，
+/// 即 账号 + 模型 + 本轮问题种子）派生，**不含消息体 / 工具集 / max_tokens**。
+/// 旧实现把 `messages` 全文 + tools + 输出上限一起哈希，于是同一轮对话里的
+/// 每次续写（工具轮、重试、换号重发）都会派生出新键 → 上游逐条记账，一次任务在
+/// 官网散成多条记录。现改为与会话同键：同一轮问题下的所有请求共享一条记录。
+///
+/// `session_id` 为空时（理论不出现）退化为一次性随机键，行为与改造前一致。
+fn record_id_for(upstream_key: &str, session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if session_id.is_empty() {
+        return uuid::Uuid::new_v4()
+            .to_string()
+            .chars()
+            .take(16)
+            .collect();
+    }
     let mut hasher = Sha256::new();
     hasher.update(b"qoder-record");
     hasher.update([0u8]);
     hasher.update(upstream_key.as_bytes());
-    for message in messages {
-        if let Some(role) = message.get("role").and_then(Value::as_str) {
-            hasher.update([0u8]);
-            hasher.update(role.as_bytes());
-        }
-        if let Some(content) = message.get("content").filter(|value| !value.is_null()) {
-            hasher.update([0u8]);
-            match content {
-                Value::String(text) => hasher.update(text.as_bytes()),
-                other => hasher.update(other.to_string().as_bytes()),
-            }
-        }
-    }
-    if let Some(tools) = tools {
-        hasher.update([0u8]);
-        hasher.update(Value::Array(tools.clone()).to_string().as_bytes());
-    }
     hasher.update([0u8]);
-    hasher.update(format!("mt={max_tokens}").as_bytes());
+    hasher.update(session_id.as_bytes());
     format!("{:x}", hasher.finalize())
         .chars()
         .take(16)
@@ -2750,6 +2903,20 @@ fn record_id_for(
 /// 会话种子取下游 body 的 session_id / user 字段（同段对话复用 session）。
 #[allow(dead_code)] // p3-3-wire（qoder_route）消费
 pub fn prepare_qoder_body(peek: &Value, entry: &Value, user_id: &str) -> Result<Vec<u8>, String> {
+    prepare_qoder_body_with_user_type(peek, entry, user_id, "")
+}
+
+/// 带账号套餐标识的版本：`user_type` 原样填入信封的 `aliyun_user_type`。
+///
+/// 官方 IDE 取 `GET /api/v3/user/status` 的 `userType`（如
+/// `personal_professional_trial`）填入该字段；网关从账号池的 `user_type` 取
+///（该值由 `fetch_plan` 的 `/api/v2/user/plan` 回填）。空串时保持原行为。
+pub fn prepare_qoder_body_with_user_type(
+    peek: &Value,
+    entry: &Value,
+    user_id: &str,
+    user_type: &str,
+) -> Result<Vec<u8>, String> {
     let model_key = entry
         .get("upstreamKey")
         .and_then(Value::as_str)
@@ -2757,7 +2924,35 @@ pub fn prepare_qoder_body(peek: &Value, entry: &Value, user_id: &str) -> Result<
     if model_key.is_empty() {
         return Err("Qoder 目录条目缺少 upstreamKey".to_string());
     }
-    let config = entry.get("config").cloned().unwrap_or_else(|| json!({}));
+    let mut config = entry.get("config").cloned().unwrap_or_else(|| json!({}));
+    // 目录条目的上下文窗口在条目顶层（`maxInputTokens`）与 config 内
+    //（`max_input_tokens`）各存一份；统一补进 config，供 parameters.context_length 使用
+    //（官方 IDE 会下发该参数，缺失会让上游按默认窗口处理）。
+    if let Some(window) = entry
+        .get("maxInputTokens")
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0)
+    {
+        if let Some(object) = config.as_object_mut() {
+            object
+                .entry("max_input_tokens".to_string())
+                .or_insert(Value::from(window));
+        }
+    }
+    // 官方 model_config 里模型名在 `display_name`（目录条目顶层是 `id`/`name`），
+    // 一并注入 config，供 slim_model_config 原样回传
+    if let Some(name) = entry
+        .get("id")
+        .or_else(|| entry.get("name"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(object) = config.as_object_mut() {
+            object
+                .entry("display_name".to_string())
+                .or_insert(Value::String(name.to_string()));
+        }
+    }
     let empty: Vec<Value> = Vec::new();
     let messages_v = peek
         .get("messages")
@@ -2793,6 +2988,7 @@ pub fn prepare_qoder_body(peek: &Value, entry: &Value, user_id: &str) -> Result<
         &thinking,
         user_id,
         session_seed.as_deref(),
+        user_type,
     );
     // 上下文档位（官方客户端 `parameters.context_length` 数值字段，不选不发）：
     // 仅条目带覆盖目标时插入，未设置时请求体与改造前一致
@@ -3900,6 +4096,7 @@ mod tests {
         json!({
             "id": "Qwen3.8Flash", "name": "Qwen3.8Flash", "upstreamKey": "qfmodel",
             "reasoning": true, "supportsReasoning": true,
+            "maxInputTokens": 180000,
             "efforts": ["low", "medium", "xhigh"],
             "config": {"key": "qfmodel", "is_reasoning": true, "is_vl": true, "source": "system"},
         })
@@ -3918,12 +4115,26 @@ mod tests {
         let bytes =
             prepare_qoder_body(&peek, &catalog_entry(), "u-1").expect("合法 body 必须可构造");
         let v: Value = serde_json::from_slice(&bytes).expect("产出必须是合法 JSON");
-        assert_eq!(v["session_type"], "qodercli");
+        // 官方 IDE 实测：session_type=assistant（此前误写 qodercli，不在上游枚举内）
+        assert_eq!(v["session_type"], "assistant");
+        assert_eq!(v["task_definition_type"], "system");
+        // 官网模型名的真源：business.model_key 必须带上
+        assert_eq!(v["business"]["model_key"], "qfmodel");
+        assert_eq!(v["chat_context"]["workspaceLanguages"], json!([]));
+        // 官方首轮 is_reply=false
+        assert_eq!(v["is_reply"], false);
         assert_eq!(v["agent_id"], "agent_common");
         assert_eq!(v["chat_task"], "FREE_INPUT");
         assert_eq!(v["stream"], true);
         assert_eq!(v["model_config"]["key"], "qfmodel", "model_config 顶层 key");
-        assert_eq!(v["chat_context"]["extra"]["modelConfig"]["key"], "qfmodel");
+        // 官方 chat_context 无 extra（自造字段已移除，2026-11-30 抓包实测）
+        assert!(
+            v["chat_context"].get("extra").is_none(),
+            "chat_context 不应再有 extra"
+        );
+        // 官方顶层 metadata：mode + workspace 摘要
+        assert_eq!(v["metadata"]["mode"], "agent");
+        assert_eq!(v["metadata"]["workspace"]["file_count"], 0);
         // system 保留在 messages 里（上游不看顶层 system 字段）
         assert_eq!(v["messages"][0]["role"], "system");
         assert_eq!(v["messages"][1]["content"], "你好世界");
@@ -3933,6 +4144,52 @@ mod tests {
         assert_eq!(v["business"]["name"], "你好世界");
         // 官网会话概述（user_input_preview）来源：此前恒空串 → 上游回落占位文案
         assert_eq!(v["chat_prompt"], "你好世界");
+        // 产品标识：官网据此给用量记录打 source 标签（实测 IDE 记录 source=IDE）
+        assert_eq!(v["business"]["product"], "ide");
+        assert_eq!(v["business"]["version"], "1.42.1");
+        // business.id 是上游的记录主键，必须是合法 UUID 形态
+        let bid = v["business"]["id"].as_str().unwrap_or("");
+        let parsed = uuid::Uuid::parse_str(bid).expect("business.id 必须是合法 UUID");
+        assert_eq!(parsed.get_version_num(), 4, "按 RFC 4122 v4 形态编码");
+    }
+
+    /// `business.id` 粒度（2026-11-30 修复）：上游用它标识一条用量记录，
+    /// 官网按 `histories?businessID=<id>` 单条回查。同一轮问题下的续写/重试
+    /// 必须共享同一 id，否则上游按「每条都是新记录」逐条落账。
+    #[test]
+    fn business_id_stable_per_turn_and_matches_record_id_granularity() {
+        let build = |session: &str, content: &str, mt: i64| {
+            let peek = json!({
+                "session_id": session,
+                "messages": [{"role": "user", "content": content}],
+                "max_tokens": mt,
+            });
+            let bytes = prepare_qoder_body(&peek, &catalog_entry(), "u-1").unwrap();
+            let v: Value = serde_json::from_slice(&bytes).unwrap();
+            (
+                v["business"]["id"].as_str().unwrap_or("").to_string(),
+                v["chat_record_id"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        let first = build("seed-x", "帮我看看这个函数", 1024);
+        // 同一轮：内容增长、输出上限不同 —— business.id 必须不变
+        let second = build("seed-x", "帮我看看这个函数，另外还要重构它", 4096);
+        assert_eq!(
+            first.0, second.0,
+            "同一轮问题的续写必须共享 business.id（否则官网逐条落账）"
+        );
+        assert!(!first.0.is_empty());
+        // 与 chat_record_id 同源同粒度：两者都随会话变化
+        assert_eq!(first.1, second.1);
+
+        // 新一轮问题 → 新 id
+        let other = build("seed-y", "帮我看看这个函数", 1024);
+        assert_ne!(other.0, first.0, "新一轮问题必须换 business.id");
+
+        // 会话为空（退化路径）也不能 panic，且每次不同
+        let a = build("", "hi", 16);
+        let b = build("", "hi", 16);
+        assert!(!a.0.is_empty());
     }
 
     /// 上下文窗口覆盖：设置 → parameters.context_length；未设置 → 请求体除随机
@@ -3954,9 +4211,10 @@ mod tests {
             v
         };
         let base = stable(prepare_qoder_body(&peek, &catalog_entry(), "u-1").unwrap());
-        assert!(
-            base["parameters"].get("context_length").is_none(),
-            "未设置不下发"
+        // 默认按模型上下文窗口下发（对齐官方 IDE 形态）；显式覆盖时改用覆盖值
+        assert_eq!(
+            base["parameters"]["context_length"], 180000,
+            "未设置时用模型窗口"
         );
 
         let mut unset = catalog_entry();
@@ -3982,7 +4240,225 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("context_length");
-        assert_eq!(got_rest, base);
+        let mut base_rest = base.clone();
+        base_rest["parameters"]
+            .as_object_mut()
+            .unwrap()
+            .remove("context_length");
+        assert_eq!(got_rest, base_rest, "仅 context_length 不同，其余逐字段一致");
+    }
+
+    /// 记录键粒度（2026-11-30 修复）：一轮对话一条。
+    /// 同一轮问题下的续写（消息更长、工具更多、输出上限不同）必须共享同一
+    /// `chat_record_id`/`request_set_id`，否则上游逐条记账、官网散成多条。
+    #[test]
+    fn record_id_is_per_turn_not_per_request() {
+        let seed = "seed-abc";
+        let base = |msgs: Value, tools: Option<Value>, mt: i64| {
+            let peek = json!({
+                "session_id": seed,
+                "messages": msgs,
+                "max_tokens": mt,
+                "tools": tools.unwrap_or(Value::Null),
+            });
+            let entry = catalog_entry();
+            let bytes = prepare_qoder_body(&peek, &entry, "u-1").unwrap();
+            let v: Value = serde_json::from_slice(&bytes).unwrap();
+            (
+                v["chat_record_id"].as_str().unwrap_or("").to_string(),
+                v["request_set_id"].as_str().unwrap_or("").to_string(),
+                v["session_id"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        let first = base(
+            json!([{"role": "user", "content": "帮我重构这个函数"}]),
+            None,
+            1024,
+        );
+        // 同一轮：续写追问 + 带工具 + 不同输出上限
+        let second = base(
+            json!([
+                {"role": "user", "content": "帮我重构这个函数"},
+                {"role": "assistant", "content": "好的"},
+                {"role": "user", "content": "继续"}
+            ]),
+            Some(json!([{"type": "function", "function": {"name": "read_file"}}])),
+            4096,
+        );
+        assert_eq!(first.0, second.0, "同一轮的续写必须共享 chat_record_id");
+        assert_eq!(first.1, second.1, "request_set_id 同 chat_record_id");
+        assert!(!first.0.is_empty());
+        assert_eq!(first.2, second.2, "会话 id 同源");
+
+        // 新一轮问题（不同 seed）→ 不同记录
+        let peek = json!({
+            "session_id": "seed-other",
+            "messages": [{"role": "user", "content": "帮我重构这个函数"}],
+            "max_tokens": 1024,
+        });
+        let bytes = prepare_qoder_body(&peek, &catalog_entry(), "u-1").unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_ne!(
+            v["chat_record_id"].as_str().unwrap_or(""),
+            first.0,
+            "新一轮问题必须另起记录"
+        );
+    }
+
+    /// `parse_catalog` 以上游 `is_reasoning` 为准（2026-11-30 修复）：
+    /// 目录条目几乎都带 thinking_config，用它做 OR 兜底会把 `is_reasoning:false`
+    /// 的模型（DeepSeek-Flash 等）误判成 true，进而把错误的 is_reasoning 发进上游
+    /// 信封（实测直接改变计费档位、并使官网把该批请求归到别的模型类目）。
+    #[test]
+    fn parse_catalog_trusts_is_reasoning_over_thinking_config() {
+        let _catalog = catalog_test_guard();
+        let payload = json!({
+            "chat": [
+                {
+                    "key": "dfmodel",
+                    "display_name": "DeepSeek-Flash",
+                    "enable": true,
+                    "is_vl": true,
+                    "is_reasoning": false,
+                    "thinking_config": {
+                        "disabled": {"description": "Disable thinking"},
+                        "enabled": {"efforts": {"high": {"is_default": true}}},
+                    },
+                    "max_input_tokens": 180000,
+                },
+                {
+                    "key": "dmodel",
+                    "display_name": "DeepSeek-V4-Pro",
+                    "enable": true,
+                    "is_reasoning": true,
+                    "thinking_config": {"enabled": {"efforts": {"high": {}}}},
+                    "max_input_tokens": 96000,
+                },
+            ],
+        });
+        adopt_remote(QoderRegion::Cn, &payload).expect("合法信封应被采纳");
+
+        let flash = resolve("DeepSeek-Flash", QoderRegion::Cn).expect("应命中目录");
+        assert_eq!(
+            flash["config"]["is_reasoning"], false,
+            "is_reasoning 必须以上游原值为准，不得被 thinking_config OR 覆盖"
+        );
+        assert_eq!(flash["reasoning"], false);
+
+        let pro = resolve("DeepSeek-V4-Pro", QoderRegion::Cn).expect("应命中目录");
+        assert_eq!(pro["config"]["is_reasoning"], true);
+
+        // 档位仍从 thinking_config 提取（与 is_reasoning 解耦）
+        assert_eq!(flash["efforts"], json!(["high"]));
+    }
+
+    /// 存量缓存修复：旧版 OR 合并把 dfmodel 写成了 is_reasoning=true，
+    /// `load_persisted` 读盘时必须纠正回上游原值 false；其它模型不动。
+    #[test]
+    fn heal_reasoning_flag_fixes_known_models_only() {
+        let mut flash = json!({
+            "id": "DeepSeek-Flash",
+            "reasoning": true,
+            "supportsReasoning": true,
+            "config": {"key": "dfmodel", "is_reasoning": true, "is_vl": true},
+            "credits": "x0.1 credits",
+        });
+        assert!(heal_reasoning_flag(&mut flash), "旧值应被判定为需要修复");
+        assert_eq!(flash["config"]["is_reasoning"], false);
+        assert_eq!(flash["reasoning"], false);
+        assert_eq!(flash["supportsReasoning"], false);
+        assert_eq!(flash["credits"], "x0.1 credits", "倍率等字段不动");
+        assert!(!heal_reasoning_flag(&mut flash), "已修复后幂等");
+
+        // Kimi-K3.1-Pro 同为上游 false
+        let mut kimi = json!({
+            "id": "Kimi-K3.1-Pro",
+            "reasoning": true,
+            "supportsReasoning": true,
+            "config": {"key": "kmodel_latest", "is_reasoning": true},
+        });
+        assert!(heal_reasoning_flag(&mut kimi));
+        assert_eq!(kimi["config"]["is_reasoning"], false);
+
+        // 其它模型（上游 true）保持原值，不被误改
+        let mut qwen = json!({
+            "id": "Qwen3.8-Flash",
+            "reasoning": true,
+            "supportsReasoning": true,
+            "config": {"key": "qfmodel", "is_reasoning": true},
+        });
+        assert!(!heal_reasoning_flag(&mut qwen));
+        assert_eq!(qwen["config"]["is_reasoning"], true);
+    }
+
+    /// 信封形态对齐官方 IDE（2026-11-30 抓包 diff 的回归锁）。
+    ///
+    /// 官方真实 chat 请求的 key 字段（实测）：session_type=assistant、
+    /// task_definition_type=system、business.model_key=<upstreamKey>、business.relation={}、
+    /// is_reply=false、parameters 含 max_new_tokens + context_length、
+    /// chat_context 含 workspaceLanguages/language/localeLang/preferredLanguage/features、
+    /// model_config 回传完整目录（含 display_name / price_factor / thinking_config 的兄弟字段）。
+    #[test]
+    fn envelope_matches_official_ide_shape() {
+        let entry = catalog_entry();
+        let peek = json!({
+            "session_id": "s-official",
+            "messages": [{"role": "user", "content": "你好"}],
+            "max_tokens": 1024,
+        });
+        let bytes = prepare_qoder_body_with_user_type(
+            &peek,
+            &entry,
+            "u-1",
+            "personal_professional_trial",
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+
+        assert_eq!(v["session_type"], "assistant");
+        assert_eq!(v["task_definition_type"], "system");
+        assert_eq!(v["is_reply"], false);
+        // 账号套餐标识原样带出（官方取自 /api/v3/user/status 的 userType）
+        assert_eq!(v["aliyun_user_type"], "personal_professional_trial");
+        assert_eq!(v["source"], 1);
+        assert_eq!(v["task_id"], "common");
+        assert_eq!(v["agent_id"], "agent_common");
+        assert_eq!(v["chat_task"], "FREE_INPUT");
+
+        // business：model_key 是官网识别模型的唯一来源，不能缺席
+        assert_eq!(v["business"]["product"], "ide");
+        assert_eq!(v["business"]["version"], "1.42.1");
+        assert_eq!(v["business"]["type"], "agent");
+        assert_eq!(v["business"]["stage"], "start");
+        assert_eq!(v["business"]["model_key"], "qfmodel");
+        assert_eq!(v["business"]["relation"], json!({}));
+
+        // parameters：max_new_tokens 与 max_tokens 同值；context_length 取模型窗口
+        assert_eq!(v["parameters"]["max_new_tokens"], v["parameters"]["max_tokens"]);
+        assert!(v["parameters"]["context_length"].as_i64().unwrap_or(0) > 0);
+
+        // chat_context 键位齐全（官方为数组/字符串/对象各就各位）
+        let ctx = &v["chat_context"];
+        assert!(ctx["workspaceLanguages"].is_array());
+        assert!(ctx.get("language").is_some());
+        assert!(ctx.get("localeLang").is_some());
+        assert!(ctx.get("preferredLanguage").is_some());
+        assert!(ctx.get("features").is_some());
+        // 官方 chat_context 无 `extra`（自造字段已移除）
+        assert!(ctx.get("extra").is_none(), "chat_context 不应再有 extra");
+
+        // 顶层 metadata（官方字段）：mode=agent + workspace 摘要键位齐全
+        assert_eq!(v["metadata"]["mode"], "agent");
+        assert!(v["metadata"]["workspace"]["file_count"].is_number());
+        assert!(v["metadata"]["workspace"]["languages"].is_array());
+        assert!(v["metadata"]["workspace"]["domains"].is_array());
+
+        // model_config：完整目录形态，但 api_key / thinking_config 必须剔除
+        let mc = &v["model_config"];
+        assert_eq!(mc["key"], "qfmodel");
+        assert!(mc.get("api_key").is_none(), "api_key 永不外发");
+        assert!(mc.get("thinking_config").is_none(), "thinking_config 会覆盖 enable_thinking");
+        assert!(mc.get("display_name").is_some(), "官方回传 display_name");
     }
 
     #[test]

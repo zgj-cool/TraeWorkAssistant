@@ -154,6 +154,52 @@ describe('summarizeBuddy', () => {
   });
 });
 
+describe('到期提醒窗口（设置项 credits_expiry_days）', () => {
+  const accounts = [
+    {
+      user_id: 'u1',
+      name: '账号一',
+      remaining_credits: 300,
+      credit_packs: [
+        { remaining: 10, expire_time: NOW_SEC + 2 * DAY, total: 10, kind: '通用', source: '签到' },
+        { remaining: 20, expire_time: NOW_SEC + 4 * DAY, total: 20, kind: '通用', source: '签到' },
+        { remaining: 30, expire_time: NOW_SEC + 6 * DAY, total: 30, kind: '通用', source: '签到' },
+      ],
+    },
+  ] as AccountView[];
+
+  it('窗口收窄时到期金额与明细同步减少，最近到期日取窗口内最早', () => {
+    const s3 = summarizeTrae(accounts, null, NOW, 3);
+    expect(s3.expiringIn7d).toBe(10);
+    expect(s3.expiringDetails).toHaveLength(1);
+    expect(s3.expiringDetails[0].reason).toContain('3 天内到期');
+
+    const s5 = summarizeTrae(accounts, null, NOW, 5);
+    expect(s5.expiringIn7d).toBe(30);
+    expect(s5.expiringDetails[0].nearestExpire).toBe(NOW_SEC + 2 * DAY);
+    expect(s5.expiringDetails[0].reason).toContain('5 天内到期');
+
+    const s7 = summarizeTrae(accounts, null, NOW, 7);
+    expect(s7.expiringIn7d).toBe(60);
+  });
+
+  it('非法窗口值（0 / 9 / undefined）回退默认 7 天', () => {
+    expect(summarizeTrae(accounts, null, NOW, 0).expiringIn7d).toBe(60);
+    expect(summarizeTrae(accounts, null, NOW, 9).expiringIn7d).toBe(60);
+    expect(summarizeTrae(accounts, null, NOW).expiringIn7d).toBe(60);
+  });
+
+  it('buildOverview 透传 data.expiryDays 到各平台明细', () => {
+    const data = emptyData();
+    data.traeAccounts = accounts;
+    data.expiryDays = 5;
+    const view = buildOverview(data);
+    const trae = view.platforms.find((p) => p.key === 'trae')!;
+    expect(trae.expiringDetails[0].nearestExpire).toBe(NOW_SEC + 2 * DAY);
+    expect(trae.expiringIn7d).toBe(30);
+  });
+});
+
 describe('qoderUsedByUid 官网采集口径', () => {
   const webAccount = (id: string, name: string, todayUsage: number) => ({
     account_id: id,

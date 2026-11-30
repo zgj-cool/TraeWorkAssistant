@@ -192,6 +192,7 @@ fn rename_tool_back(map: Option<&ToolAliasReverse>, name: &mut String) {
 /// 由调用方决定重试（如 4001 改 function）或透传给客户端。
 /// 行源：wb_upstream::lines_with_first_byte_timeout 包装（首字 10s 超时 →
 /// 故障转移）产出的可中断行源
+#[allow(dead_code)]
 pub fn stream_convert_lines(
     lines: InterruptibleLines,
     sender: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
@@ -333,7 +334,7 @@ fn stream_convert_src(
                 "token_usage" => {
                     pending_usage = Some(normalize_openai_usage(
                         &ev.usage.clone().unwrap_or(json!({})),
-                    ));
+                        ));
                 }
                 "done" | "turn_completion" => {
                     // 审查 Low 修复：上游偶发双完成事件（done + turn_completion），
@@ -472,6 +473,7 @@ fn stream_convert_src(
 
 /// 流式转换：SOLO SSE → OpenAI legacy text completion SSE（/v1/completions，T9）
 /// delta.content → choices[].text 块；reasoning_content 无对应字段，跳过
+#[allow(dead_code)]
 pub fn stream_convert_text_lines(
     lines: InterruptibleLines,
     sender: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
@@ -539,7 +541,7 @@ fn stream_convert_text_src(
                 "token_usage" => {
                     pending_usage = Some(normalize_openai_usage(
                         &ev.usage.clone().unwrap_or(json!({})),
-                    ));
+                        ));
                 }
                 "done" | "turn_completion" => {
                     // 审查 Low 修复：上游偶发双完成事件（done + turn_completion），
@@ -820,6 +822,7 @@ fn collect_plain<R: Read + Send>(reader: R) -> PlainCollect {
 }
 
 /// 非流式聚合：读取完整 SOLO SSE，聚合为单个 OpenAI chat.completion
+#[allow(dead_code)]
 pub fn aggregate<R: Read + Send>(
     reader: R,
     chat_id: &str,
@@ -891,6 +894,8 @@ pub fn aggregate<R: Read + Send>(
         }],
     });
     if let Some(u) = c.usage {
+        let mut u = u;
+        // Trae 池上游无计费字段：真实值缺失即不下发 credit（不估算、不填 0）
         resp["usage"] = u;
     }
 
@@ -992,15 +997,34 @@ fn usage_i64(u: &Value, keys: &[&str]) -> Option<i64> {
 /// 归一化 OpenAI usage：WB token_usage 原始字段（cache_read_token 等）→
 /// OpenAI 标准（prompt_tokens/completion_tokens + prompt_tokens_details.cached_tokens）。
 /// 下游（CPA 等）只认标准字段，直接透传原始事件会导致缓存读恒为 0。
+///
+/// 同时补两类字段：
+/// - `cache_creation_input_tokens` / `prompt_cache_write_tokens`：IDE 的「缓存写入」
+///   柱与命中率分母读这两个键（`UsageUtils.getCacheCreationTokens`），此前只在
+///   Anthropic 出口下发、OpenAI 出口丢弃 → IDE 写侧恒 0。
+/// - `credit`：仅透传上游真实计费值（Buddy 单数 `credit` / Qoder 复数 `credits`，
+///   后者由 `merge_real_billing` 归一为单数）。**上游没有就完全不下发**——Trae 池
+///   即如此，此时客户端显示为空而不是 0（2026-11-30 决策：估算误差过大，已移除）。
 pub(crate) fn normalize_openai_usage(u: &Value) -> Value {
     let prompt = usage_i64(u, &["prompt_tokens", "input_tokens"]).unwrap_or(0);
     let completion = usage_i64(u, &["completion_tokens", "output_tokens"]).unwrap_or(0);
-    json!({
+    let mut out = json!({
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "total_tokens": prompt.saturating_add(completion),
         "prompt_tokens_details": { "cached_tokens": cached_tokens_of(u) },
-    })
+    });
+    let written = cache_write_tokens_of(u);
+    if written > 0 {
+        // 双键同发：OpenAI 系客户端常读 prompt_cache_write_tokens，
+        // Anthropic 语义键供 IDE 的 getCacheCreationTokens 命中
+        out["prompt_cache_write_tokens"] = json!(written);
+        out["cache_creation_input_tokens"] = json!(written);
+    }
+    // 真实计费字段：IDE 只认单数 `credit`，Qoder 上游给的是复数 `credits`，
+    // 由 merge_real_billing 归一（无真实值时不写任何键）
+    super::credit::merge_real_billing(&mut out, u);
+    out
 }
 
 fn anthropic_event(name: &str, data: &Value) -> String {
@@ -1008,6 +1032,7 @@ fn anthropic_event(name: &str, data: &Value) -> String {
 }
 
 /// 流式转换：SOLO SSE → Anthropic Messages SSE（/v1/messages）
+#[allow(dead_code)]
 pub fn stream_convert_anthropic_lines(
     lines: InterruptibleLines,
     sender: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
@@ -1230,6 +1255,11 @@ fn stream_convert_anthropic_src(
             }
             if write_tokens > 0 {
                 message_delta["usage"]["cache_creation_input_tokens"] = json!(write_tokens);
+            }
+            // 真实计费字段透传 + 归一化（Buddy 单数 credit / Qoder 复数 credits）；
+            // 上游无计费字段（Trae）时不下发该键，客户端显示为空而非 0
+            if let Some(u) = &usage {
+                super::credit::merge_real_billing(&mut message_delta["usage"], u);
             }
             send_event!("message_delta", message_delta);
             send_event!("message_stop", json!({ "type": "message_stop" }));
@@ -1485,7 +1515,20 @@ fn stream_convert_anthropic_src(
 /// → output_text.delta… → item.done → completed；工具调用在完成时统一输出
 /// （含 namespace 编码名还原）。零内容完成以 EMPTY 哨兵上抛，交调用方换号重试。
 #[allow(unused_assignments)]
+#[allow(dead_code)]
 pub fn stream_convert_responses_lines(
+    src: InterruptibleLines,
+    sender: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    response_id: &str,
+    model: &str,
+    encoded: &HashSet<String>,
+    tool_alias: Option<&ToolAliasReverse>,
+) -> (Option<(i64, String)>, bool, Option<Value>) {
+    stream_convert_responses_src(src, sender, response_id, model, encoded, tool_alias)
+}
+
+#[allow(unused_assignments)]
+fn stream_convert_responses_src(
     mut src: InterruptibleLines,
     sender: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
     response_id: &str,
@@ -1823,6 +1866,7 @@ pub fn stream_convert_responses_lines(
 }
 
 /// 非流式聚合：SOLO SSE → Anthropic message 对象（/v1/messages）
+#[allow(dead_code)]
 pub fn aggregate_anthropic<R: Read + Send>(
     reader: R,
     msg_id: &str,
@@ -2006,6 +2050,10 @@ pub fn aggregate_anthropic<R: Read + Send>(
         if written > 0 {
             usage_obj["cache_creation_input_tokens"] = json!(written);
         }
+    }
+    // 真实计费字段归一化下发（上游无值则该键不存在，不填 0）
+    if let Some(u) = &usage {
+        super::credit::merge_real_billing(&mut usage_obj, u);
     }
 
     // issue #148：content 含 tool_use 块时，误标/缺省的 stop 不得回落为
@@ -3155,6 +3203,65 @@ mod tests {
         assert_eq!(n["prompt_tokens"], serde_json::json!(101));
         assert_eq!(n["completion_tokens"], serde_json::json!(20));
         assert_eq!(n["total_tokens"], serde_json::json!(121));
+    }
+
+    /// 缓存写入键双发：IDE「缓存写入」柱与命中率分母读这两个键
+    #[test]
+    fn normalize_openai_usage_emits_cache_write_keys() {
+        let n = normalize_openai_usage(&serde_json::json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "cache_read_token": 60,
+            "cache_write_token": 25,
+        }));
+        assert_eq!(n["prompt_cache_write_tokens"], serde_json::json!(25));
+        assert_eq!(n["cache_creation_input_tokens"], serde_json::json!(25));
+        // 缓存全套 0 时不新增写侧键（保持旧响应形态）
+        let z = normalize_openai_usage(&serde_json::json!({"prompt_tokens": 5}));
+        assert!(z.get("prompt_cache_write_tokens").is_none());
+    }
+
+    /// 估算倍率开启 → usage 带 credit；关闭（None）→ 完全不出现该键
+    /// Trae 池形态（上游无任何计费字段）：不下发 credit，也不填 0
+    #[test]
+    fn trae_usage_has_no_credit_field() {
+        let u = serde_json::json!({
+            "prompt_tokens": 50_000,
+            "completion_tokens": 1_000,
+            "cache_read_token": 10_000,
+        });
+        let out = normalize_openai_usage(&u);
+        assert!(
+            out.get("credit").is_none(),
+            "无真实值时必须完全省略该字段（客户端显示空，不是 0）：{out}"
+        );
+        assert!(out.get("credits").is_none());
+    }
+
+    /// Qoder 真实积分：上游给复数 `credits`，出口必须归一为单数 `credit`
+    #[test]
+    fn real_plural_credits_exported_as_singular() {
+        let u = serde_json::json!({
+            "prompt_tokens": 1_000,
+            "completion_tokens": 100,
+            "credits": 3.75,
+            "original_credits": 5.0,
+        });
+        let out = normalize_openai_usage(&u);
+        assert_eq!(out["credit"], serde_json::json!(3.75), "必须补单数 credit");
+        assert_eq!(out["credits"], serde_json::json!(3.75));
+    }
+
+    /// Buddy 形态：上游自带单数 credit → 原样透传
+    #[test]
+    fn buddy_credit_passes_through() {
+        let u = serde_json::json!({
+            "prompt_tokens": 19,
+            "completion_tokens": 8,
+            "credit": 0.0009013568248638934,
+        });
+        let out = normalize_openai_usage(&u);
+        assert_eq!(out["credit"], serde_json::json!(0.0009013568248638934));
     }
 
     #[test]

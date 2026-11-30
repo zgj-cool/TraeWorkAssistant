@@ -110,7 +110,8 @@ export interface AccountView {
   /** JWT 解析出的 data.id（mismatch 时展示用） */
   jwt_uid?: string | null;
   /** 积分包明细（剩余 > 0 且未过期，按到期时间升序；来自 remaining_credits 缓存）：
-   *  到期日历与「7 天内到期」KPI 按包口径展示/计算；刷新过积分即有值（可为空数组），
+   *  到期日历与「N 天内到期」KPI（N = 设置项 credits_expiry_days）按包口径展示/计算；
+   *  刷新过积分即有值（可为空数组），
    *  缺省 undefined = 老缓存未刷新过 → 前端回退账号级汇总口径 */
   credit_packs?: CreditPackDetail[];
   /** 登录态快照最近一次保存时间（Unix ms；未保存过为 null，老后端缺省 undefined） */
@@ -431,6 +432,11 @@ export interface Settings {
   buddy_switch_migrate_chats: boolean;
   /** issue #82 T6.1：会话明细显示首条消息概述（默认开；关闭仅隐藏 UI 展示，不删存量缓存） */
   sessions_preview_enabled: boolean;
+  /**
+   * 积分到期提醒窗口（天，可选 3 / 5 / 7，默认 7）：影响全平台所有「N 天内到期」提示
+   * （总览卡片与到期明细、积分看板 KPI、各平台概述告警、账号页到期徽标、到期日历高亮）
+   */
+  credits_expiry_days: number;
   /** Qoder CN IDE 桌面版 exe 手动路径（环境配置页；默认 %LOCALAPPDATA%\Programs\Qoder CN\Qoder CN.exe） */
   qoder_ide_path: string | null;
   /** QoderWork 桌面版 exe 手动路径（R-1 布局裁决后接入；M1 仅持久化预留） */

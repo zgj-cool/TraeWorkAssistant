@@ -1,5 +1,6 @@
 import { StatCard } from '../../components/ui';
 import { fmtCredits } from '../../lib/format';
+import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../../lib/creditsExpiry';
 
 /**
  * 积分看板 KPI 统计面板（credits-dashboard-plan.md §2）。
@@ -34,6 +35,7 @@ export default function KpiRow({
   earnedHint,
   totalHint,
   consumedHint,
+  expiryDays = DEFAULT_CREDITS_EXPIRY_DAYS,
 }: {
   kpi: PlatformKpi;
   /** 页面所属平台（决定 hint 文案） */
@@ -48,7 +50,10 @@ export default function KpiRow({
   earnedHint?: string;
   /** 今日消耗卡时效标注（Buddy stale 缓存/快照差分推导均非当日数据）；缺省显示今日日期 */
   consumedHint?: string;
+  /** 到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days，缺省 7 天 */
+  expiryDays?: number;
 }) {
+  const days = normalizeCreditsExpiryDays(expiryDays);
   const label = platform === 'trae' ? 'Trae' : platform === 'buddy' ? 'Buddy' : 'Qoder';
   const avg = kpi.accounts > 0 ? kpi.totalCredits / kpi.accounts : 0;
   return (
@@ -92,7 +97,7 @@ export default function KpiRow({
         tone={(kpi.todayConsumed ?? 0) > 0 ? 'red' : 'green'}
       />
       <StatCard
-        label="7 天内到期"
+        label={`${days} 天内到期`}
         value={fmtCredits(kpi.expiring7d)}
         hint={
           platform === 'qoder'

@@ -32,6 +32,14 @@ pub struct QoderAccount {
     /// free | pro | pro+ | teams（只读提示）；userinfo 未提供时留空
     #[serde(default)]
     pub plan: String,
+    /// 上游账号套餐标识（`GET /api/v2/user/plan` 的 `user_type`，如
+    /// `personal_professional_trial`）。
+    ///
+    /// 用途：官方 IDE 把它原样放进 chat 信封的 `aliyun_user_type`。网关此前发空串，
+    /// 与官方形态不一致（上游可能按该字段区分免费/付费通道与计费口径）。
+    /// 随套餐刷新一起回填；未知时留空（不猜测）。
+    #[serde(default)]
+    pub user_type: String,
     /// 凭证来源：pat | ide_store | qoderwork_store | mitm | cli（M1 实装 pat）
     #[serde(default)]
     pub credential_source: String,

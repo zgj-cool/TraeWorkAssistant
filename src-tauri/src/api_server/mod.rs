@@ -3,6 +3,7 @@ pub mod api_logger;
 pub mod auth;
 pub mod config_cache;
 pub mod context_window;
+pub mod credit;
 pub mod cross_pool;
 pub mod custom_lb;
 pub mod custom_models;

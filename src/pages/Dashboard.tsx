@@ -21,6 +21,7 @@ import SetupGuide from '../components/SetupGuide';
 import CertManualGuide, { caCerExists } from '../components/CertManualGuide';
 import { StatCard } from '../components/ui';
 import { useAppStore } from '../store';
+import { useCreditsExpiryDays } from '../hooks/useCreditsExpiryDays';
 import { api } from '../lib/tauri';
 import { useIsDark } from '../lib/useIsDark';
 import type { CheckinTrendPoint } from '../types';
@@ -33,6 +34,8 @@ export default function Dashboard() {
   const refreshLocalEntitlement = useAppStore((s) => s.refreshLocalEntitlement);
   const toast = useAppStore((s) => s.pushToast);
   const isDark = useIsDark();
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   // 近 30 天签到结果趋势（堆叠柱状图数据，T8）
   const [trends, setTrends] = useState<CheckinTrendPoint[]>([]);
   // 证书一键安装失败后展开手动导入指引（issue #12/#79）
@@ -161,10 +164,10 @@ export default function Dashboard() {
 
   // 当前登录账号（账号池匹配名）：本机使用证据推导 uid → 反查账号池
   const login = localEntitlement?.account_name ?? null;
-  // 告警提醒：JWT 24h 内将过期 + 积分 7 日内将过期（含已过期）的账号数
+  // 告警提醒：JWT 24h 内将过期 + 积分在到期提醒窗口内将过期（含已过期）的账号数
   const nowSec = Math.floor(Date.now() / 1000);
   const creditWarned = accounts.filter(
-    (a) => a.credits_expire_at != null && a.credits_expire_at <= nowSec + 7 * 86400,
+    (a) => a.credits_expire_at != null && a.credits_expire_at <= nowSec + expiryDays * 86400,
   ).length;
   const alertCount = warned + creditWarned;
 
@@ -202,7 +205,7 @@ export default function Dashboard() {
         <StatCard
           label="告警提醒"
           value={alertCount}
-          hint={`JWT 24h 内过期 ${warned} · 积分 7 日内过期 ${creditWarned}`}
+          hint={`JWT 24h 内过期 ${warned} · 积分 ${expiryDays} 日内过期 ${creditWarned}`}
           tone={alertCount > 0 ? 'red' : 'slate'}
         />
       </div>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, MessagesSquare } from 'lucide-react';
-import { Badge, EmptyState, Spinner } from '../../components/ui';
+import { useEffect, useRef, useState } from 'react';
+import { MessagesSquare } from 'lucide-react';
+import { Badge, EmptyState } from '../../components/ui';
 import { api } from '../../lib/tauri';
 import { fmtCredits, fmtTokens } from '../../lib/format';
 import { useAppStore } from '../../store';
@@ -16,12 +16,12 @@ import type { PlatformScope } from './KpiRow';
  * Qoder 数据源优先官网采集行级明细（Webview 同源 fetch histories，逐请求、含会话说明；
  * 积分看板「官网采集」时随路落盘），未采集时回退 API 网关请求级本地流水
  *（record_usage_qoder 转发时逐请求落库）；两者均无费用/缓存 token 字段 → 相应列隐藏。
- * Qoder 行支持展开看各轮请求级明细（键口径 session_id ∪ preview，纯本地零网络；
- * 官网源下展开即该请求本身）。
+ * Qoder 侧一律逐请求一行，不做会话行聚合、也不提供「展开各轮」：一条转发即一次
+ * 上游调用，归并只会压掉逐次扣费的可读性，与官网采集源的逐请求粒度也不一致。
  *
  * 三平台均支持多选合计积分：点击整行或行首复选框即选中/取消（跨页保留，
  * 筛选变化即清空）。Trae / Buddy 经 API 网关转发时一个任务会拆成多条会话，
- * 逐行累加不便；Qoder 官网采集已把同任务流水合并成单行，选中即任务总消耗。
+ * 逐行累加不便；Qoder 侧逐请求一行，选中即所选请求的总消耗。
  * 另支持 Shift 连选：普通点击记锚点，按住 Shift 点击即选中（或取消，方向随锚点
  * 那次点击）两行之间的整段，语义同 Windows 资源管理器的 Shift 多选，
  * 再次 Shift 点击其它行可伸缩区间；锚点不在当前页时退化为普通点击。
@@ -40,8 +40,8 @@ function rowKeyOf(r: UsageSessionView, idx: number): string {
 }
 
 /**
- * 表格列数（基础列 + 勾选列 + 展开列 + 平台附加列）：
- * 空结果行与展开明细行的 colSpan 共用，避免两处手算漂移。
+ * 表格列数（基础列 + 勾选列 + 平台附加列）：
+ * 空结果行的 colSpan 与表头共用，避免两处手算漂移。
  */
 function columnCount(
   scope: PlatformScope,
@@ -54,8 +54,8 @@ function columnCount(
   return (
     base +
     (selCol ? 1 : 0) +
-    // Qoder：展开 chevron + 原价/折扣 + 费用
-    (scope === 'qoder' ? 3 : 0) +
+    // Qoder：原价/折扣 + 费用
+    (scope === 'qoder' ? 2 : 0) +
     (richColumns ? 1 : 0) +
     (showCacheCost ? 2 : 0)
   );
@@ -101,13 +101,6 @@ export default function SessionsTab({
   // 选中某模型后下拉只剩该模型，无法直接切回其它模型（需先清筛选）。
   // 改为跨查询累计并集（切换平台时重置），下拉始终可选全部出现过的模型
   const [modelsUnion, setModelsUnion] = useState<string[]>([]);
-  // 会话展开明细（Qoder 专属）：expandedKey = 当前展开行 key；查询失败保留上次结果
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const [detail, setDetail] = useState<UsageSessionView[] | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  // 明细请求序号守卫：快速切换展开行时旧响应可能后到，仅最新一次请求可写明细态
-  const detailSeqRef = useRef(0);
   // 多会话积分合计：rowKey → 行数据（勾选态跨页留存，故存快照）
   const [selected, setSelected] = useState<Record<string, UsageSessionView>>({});
   // 表头「全选本页」复选框的三态（部分选中显示 indeterminate）
@@ -123,47 +116,10 @@ export default function SessionsTab({
   // 因此反向再 shift 点击会把上一次多选的段自动还原（区间可伸缩）。
   const baseRef = useRef<Record<string, UsageSessionView>>({});
 
-  const toggleDetail = (key: string, r: UsageSessionView) => {
-    if (expandedKey === key) {
-      setExpandedKey(null);
-      setDetail(null);
-      return;
-    }
-    const seq = ++detailSeqRef.current;
-    setExpandedKey(key);
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
-    api.qoder
-      .sessionDetail({ date: r.date, uid: r.user_id, sessionId: r.session_id, preview: r.preview })
-      .then((rows) => {
-        if (seq !== detailSeqRef.current) return;
-        setDetail(rows);
-        setDetailError(null);
-      })
-      .catch((err) => {
-        if (seq !== detailSeqRef.current) return;
-        setDetailError(String(err));
-      })
-      .finally(() => {
-        if (seq === detailSeqRef.current) setDetailLoading(false);
-      });
-  };
-
-  // 展开/明细随主查询重置：筛选或翻页后行键可能恰好重合，陈旧明细不得残留
-  const resetExpanded = useCallback(() => {
-    detailSeqRef.current++;
-    setExpandedKey(null);
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(false);
-  }, []);
-
   useEffect(() => {
     setModelsUnion([]);
     setModel('');
-    resetExpanded();
-  }, [scope, resetExpanded]);
+  }, [scope]);
 
   // 筛选条件变化（含看板刷新）即清空勾选：行键带页内序号，结果集一变就可能
   // 指向另一行，留着会让合计变成「看不见的积分」。翻页不在依赖内——跨页累加是主要用法。
@@ -185,7 +141,6 @@ export default function SessionsTab({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    resetExpanded();
     const fetchFn =
       scope === 'buddy'
         ? api.workbuddy.usageSessions
@@ -381,56 +336,46 @@ export default function SessionsTab({
         {loading && <span className="text-xs text-slate-400">加载中…</span>}
       </div>
 
-      {/* 多会话积分合计条：未选时作功能引导，已选时实时汇总。
-          两态共用同一套「已选中」外观（不再有虚线灰框的未选态），空结果页不渲染
-          （勾选列此时根本不存在）。
+      {/* 多会话积分合计条：仅在已选时渲染（未选时不再显示功能引导文案）。
           高度固定为 h-9 且不换行：选中后多出来的 Token / 清空按钮只能横向挤占空间，
           超长尾巴（右侧说明）省略号收尾，避免条高变化把下方表格顶得跳一下。 */}
-      {selCol && (selectedCount > 0 || pageRows.length > 0) && (
+      {selCol && selectedCount > 0 && (
         <div className="flex h-9 flex-nowrap items-center gap-x-3 overflow-hidden rounded-lg border border-brand-200 bg-brand-50/70 px-4 text-xs text-slate-600 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-zinc-300">
-          {selectedCount > 0 ? (
-            <>
-              <span className="shrink-0 whitespace-nowrap font-medium text-slate-700 dark:text-zinc-100">
-                已选 {selectedCount} 条会话
-              </span>
-              <span
-                aria-hidden
-                className="h-3 w-px shrink-0 bg-brand-200 dark:bg-brand-500/30"
-              />
-              <span className="shrink-0 whitespace-nowrap">
-                合计消耗{' '}
-                <b className="tabular-nums text-brand-600 dark:text-brand-400">
-                  {fmtCredits(selectedCredits)}
-                </b>{' '}
-                积分
-              </span>
-              {(selectedInputTokens > 0 || selectedOutputTokens > 0) && (
-                <span
-                  className="shrink-0 whitespace-nowrap tabular-nums text-slate-500 dark:text-zinc-400"
-                  title={`输入 ${selectedInputTokens.toLocaleString()} / 输出 ${selectedOutputTokens.toLocaleString()}`}
-                >
-                  Token 入/出 {fmtTokens(selectedInputTokens)} / {fmtTokens(selectedOutputTokens)}
-                </span>
-              )}
-              <button
-                className="btn-ghost shrink-0 !px-1.5 !py-0.5 !text-[11px] text-slate-500"
-                onClick={() => {
-                  anchorRef.current = null;
-                  baseRef.current = {};
-                  setSelected({});
-                }}
-              >
-                清空选择
-              </button>
-              <span className="ml-auto min-w-0 truncate text-[11px] text-slate-400">
-                按住 Shift 点击可连选区间 · 翻页保留选择；改筛选或刷新会清空
-              </span>
-            </>
-          ) : (
-            <span className="min-w-0 truncate text-slate-500 dark:text-zinc-400">
-              点击任意行即可选中/取消，按住 Shift 点击可连选区间（同 Windows 文件选择）
+          <span className="shrink-0 whitespace-nowrap font-medium text-slate-700 dark:text-zinc-100">
+            已选 {selectedCount} 条会话
+          </span>
+          <span
+            aria-hidden
+            className="h-3 w-px shrink-0 bg-brand-200 dark:bg-brand-500/30"
+          />
+          <span className="shrink-0 whitespace-nowrap">
+            合计消耗{' '}
+            <b className="tabular-nums text-brand-600 dark:text-brand-400">
+              {fmtCredits(selectedCredits)}
+            </b>{' '}
+            积分
+          </span>
+          {(selectedInputTokens > 0 || selectedOutputTokens > 0) && (
+            <span
+              className="shrink-0 whitespace-nowrap tabular-nums text-slate-500 dark:text-zinc-400"
+              title={`输入 ${selectedInputTokens.toLocaleString()} / 输出 ${selectedOutputTokens.toLocaleString()}`}
+            >
+              Token 入/出 {fmtTokens(selectedInputTokens)} / {fmtTokens(selectedOutputTokens)}
             </span>
           )}
+          <button
+            className="btn-ghost shrink-0 !px-1.5 !py-0.5 !text-[11px] text-slate-500"
+            onClick={() => {
+              anchorRef.current = null;
+              baseRef.current = {};
+              setSelected({});
+            }}
+          >
+            清空选择
+          </button>
+          <span className="ml-auto min-w-0 truncate text-[11px] text-slate-400">
+            按住 Shift 点击可连选区间 · 翻页保留选择；改筛选或刷新会清空
+          </span>
         </div>
       )}
 
@@ -485,7 +430,6 @@ export default function SessionsTab({
                       />
                     </th>
                   )}
-                  {scope === 'qoder' && <th className="w-8" />}
                   <th className="px-4 py-2 text-left">时间</th>
                   <th className="px-4 py-2 text-left">账号</th>
                   {/* Qoder 官网无会话说明字段（name 为空）→ 该页隐藏此列，不展示空列 */}
@@ -530,11 +474,10 @@ export default function SessionsTab({
                 {(data?.rows ?? []).map((r, idx) => {
                   const rowKey = rowKeyOf(r, idx);
                   return (
-                    <RowWithDetail
+                    <SessionRow
                       key={rowKey}
                       rowKey={rowKey}
                       r={r}
-                      idx={idx}
                       scope={scope}
                       selCol={selCol}
                       selected={Boolean(selected[rowKey])}
@@ -542,11 +485,6 @@ export default function SessionsTab({
                       richColumns={richColumns}
                       showCacheCost={showCacheCost}
                       showPreview={showPreview}
-                      expanded={expandedKey === rowKey}
-                      detail={detail}
-                      detailLoading={detailLoading}
-                      detailError={detailError}
-                      onToggle={() => toggleDetail(rowKey, r)}
                     />
                   );
                 })}
@@ -609,16 +547,12 @@ export default function SessionsTab({
 }
 
 /**
- * 单会话行 + Qoder 展开子行（「展开会话看各轮明细」）：
- * 主行与原实现同列结构；三平台行首均有勾选列，点击整行与勾选复选框同效
- * （选中/取消）；qoder 作用域另有展开 chevron，展开后请求级行以子表渲染
- * （时间 / 模型 / 积分 / Token / 轮 id）；Trae/Buddy 上游缓存无逐请求明细，
- * 展开能力仍仅 Qoder 有。
+ * 单会话行：三平台行首均有勾选列，点击整行与勾选复选框同效（选中/取消）。
+ * 所有平台均为一行一条记录，不再有展开子行（Qoder 侧已改为逐请求一行）。
  */
-function RowWithDetail({
+function SessionRow({
   rowKey,
   r,
-  idx,
   scope,
   selCol,
   selected,
@@ -626,17 +560,11 @@ function RowWithDetail({
   richColumns,
   showCacheCost,
   showPreview,
-  expanded,
-  detail,
-  detailLoading,
-  detailError,
-  onToggle,
 }: {
   rowKey: string;
   r: UsageSessionView;
-  idx: number;
   scope: PlatformScope;
-  /** 行首勾选列（仅 Trae / Buddy） */
+  /** 行首勾选列 */
   selCol: boolean;
   selected: boolean;
   /** shift=true 表示按住 Shift 点击（连选区间，语义由父级决定） */
@@ -644,194 +572,116 @@ function RowWithDetail({
   richColumns: boolean;
   showCacheCost: boolean;
   showPreview: boolean;
-  expanded: boolean;
-  detail: UsageSessionView[] | null;
-  detailLoading: boolean;
-  detailError: string | null;
-  onToggle: () => void;
 }) {
-  const expandable = scope === 'qoder';
-  const span = columnCount(scope, selCol, richColumns, showCacheCost);
   return (
-    <>
-      <tr
-        className={`row-hover cursor-pointer border-t border-slate-200/70 dark:border-zinc-800${
-          selected ? ' bg-brand-500/10 dark:bg-brand-500/10' : ''
-        }`}
-        onClick={(e) => onToggleSelected(e.shiftKey)}
-        // Shift + 点击在浏览器里会顺带扩展文本选区，这里压掉，避免连选时整表文字被刷蓝
-        // （复选框/按钮自身不走这条：拦 mousedown 会影响其激活行为）
-        onMouseDown={(e) => {
-          const t = e.target as HTMLElement | null;
-          if (e.shiftKey && !t?.closest('input,button')) e.preventDefault();
-        }}
-        title={selected ? '点击取消选中（按住 Shift 连选区间）' : '点击选中加入合计（按住 Shift 连选区间）'}
-      >
-        {selCol && (
-          <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
-            <input
-              type="checkbox"
-              className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500"
-              checked={selected}
-              // 切换统一走 onClick（click 事件稳定携带 shiftKey）；onChange 留空只为受控态闭嘴
-              onChange={() => {}}
-              onClick={(e) => onToggleSelected(e.shiftKey)}
-              title={selected ? '移出已选合计（按住 Shift 连选区间）' : '加入已选合计（按住 Shift 连选区间）'}
-            />
-          </td>
-        )}
-        {expandable && (
-          <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="btn-ghost !p-1 text-slate-400"
-              title={expanded ? '收起各轮明细' : '展开各轮请求明细'}
-              onClick={onToggle}
-            >
-              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </button>
-          </td>
-        )}
-        <td className="whitespace-nowrap px-4 py-2 text-xs tabular-nums text-slate-500">
-          {fmtTime(r.ts)}
+    <tr
+      className={`row-hover cursor-pointer border-t border-slate-200/70 dark:border-zinc-800${
+        selected ? ' bg-brand-500/10 dark:bg-brand-500/10' : ''
+      }`}
+      onClick={(e) => onToggleSelected(e.shiftKey)}
+      // Shift + 点击在浏览器里会顺带扩展文本选区，这里压掉，避免连选时整表文字被刷蓝
+      // （复选框/按钮自身不走这条：拦 mousedown 会影响其激活行为）
+      onMouseDown={(e) => {
+        const t = e.target as HTMLElement | null;
+        if (e.shiftKey && !t?.closest('input,button')) e.preventDefault();
+      }}
+      title={selected ? '点击取消选中（按住 Shift 连选区间）' : '点击选中加入合计（按住 Shift 连选区间）'}
+    >
+      {selCol && (
+        <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+            checked={selected}
+            // 切换统一走 onClick（click 事件稳定携带 shiftKey）；onChange 留空只为受控态闭嘴
+            onChange={() => {}}
+            onClick={(e) => onToggleSelected(e.shiftKey)}
+            title={selected ? '移出已选合计（按住 Shift 连选区间）' : '加入已选合计（按住 Shift 连选区间）'}
+          />
         </td>
-        <td className="whitespace-nowrap px-4 py-2 text-xs">
-          {r.account_name || r.user_id}
+      )}
+      <td className="whitespace-nowrap px-4 py-2 text-xs tabular-nums text-slate-500">
+        {fmtTime(r.ts)}
+      </td>
+      <td className="whitespace-nowrap px-4 py-2 text-xs">
+        {r.account_name || r.user_id}
+      </td>
+      {/* Qoder 官网无会话说明字段 → 该页不渲染说明列 */}
+      {scope !== 'qoder' && (
+        <td
+          className="max-w-[260px] truncate px-4 py-2 text-xs"
+          title={showPreview ? r.preview : undefined}
+        >
+          {showPreview ? r.preview || '—' : '—'}
         </td>
-        {/* Qoder 官网无会话说明字段 → 该页不渲染说明列 */}
-        {scope !== 'qoder' && (
+      )}
+      <td className="whitespace-nowrap px-4 py-2 text-xs">
+        <div className="flex items-center gap-1.5">
+          <span>{r.model}</span>
+          {r.mode && (
+            <Badge tone="slate" title="会话模式">
+              {r.mode}
+            </Badge>
+          )}
+        </div>
+      </td>
+      <td className="px-4 py-2 text-right text-xs tabular-nums">
+        {fmtCredits(r.credits)}
+      </td>
+      {richColumns && (
+        <td
+          className="px-4 py-2 text-right text-xs tabular-nums text-slate-500"
+          title={
+            r.input_tokens || r.output_tokens
+              ? `输入 ${r.input_tokens.toLocaleString()} / 输出 ${r.output_tokens.toLocaleString()}`
+              : undefined
+          }
+        >
+          {r.input_tokens || r.output_tokens
+            ? `${fmtTokens(r.input_tokens)} / ${fmtTokens(r.output_tokens)}`
+            : '—'}
+        </td>
+      )}
+      {showCacheCost && (
+        <>
           <td
-            className="max-w-[260px] truncate px-4 py-2 text-xs"
-            title={showPreview ? r.preview : undefined}
-          >
-            {showPreview ? r.preview || '—' : '—'}
-          </td>
-        )}
-        <td className="whitespace-nowrap px-4 py-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <span>{r.model}</span>
-            {r.mode && (
-              <Badge tone="slate" title="会话模式">
-                {r.mode}
-              </Badge>
-            )}
-          </div>
-        </td>
-        <td className="px-4 py-2 text-right text-xs tabular-nums">
-          {fmtCredits(r.credits)}
-        </td>
-        {richColumns && (
-          <td
-            className="px-4 py-2 text-right text-xs tabular-nums text-slate-500"
+            className="px-4 py-2 text-right text-xs tabular-nums text-slate-400"
             title={
-              r.input_tokens || r.output_tokens
-                ? `输入 ${r.input_tokens.toLocaleString()} / 输出 ${r.output_tokens.toLocaleString()}`
+              r.cache_read_tokens || r.cache_write_tokens
+                ? `缓存读 ${r.cache_read_tokens.toLocaleString()} / 缓存写 ${r.cache_write_tokens.toLocaleString()}`
                 : undefined
             }
           >
-            {r.input_tokens || r.output_tokens
-              ? `${fmtTokens(r.input_tokens)} / ${fmtTokens(r.output_tokens)}`
+            {r.cache_read_tokens || r.cache_write_tokens
+              ? `${fmtTokens(r.cache_read_tokens)} / ${fmtTokens(r.cache_write_tokens)}`
               : '—'}
           </td>
-        )}
-        {showCacheCost && (
-          <>
-            <td
-              className="px-4 py-2 text-right text-xs tabular-nums text-slate-400"
-              title={
-                r.cache_read_tokens || r.cache_write_tokens
-                  ? `缓存读 ${r.cache_read_tokens.toLocaleString()} / 缓存写 ${r.cache_write_tokens.toLocaleString()}`
-                  : undefined
-              }
-            >
-              {r.cache_read_tokens || r.cache_write_tokens
-                ? `${fmtTokens(r.cache_read_tokens)} / ${fmtTokens(r.cache_write_tokens)}`
-                : '—'}
-            </td>
-            <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
-              {r.cost_money > 0 ? `$${r.cost_money.toFixed(4)}` : '—'}
-            </td>
-          </>
-        )}
-        {scope === 'qoder' && (
-          <>
-            <td
-              className="whitespace-nowrap px-4 py-2 text-right text-xs tabular-nums text-slate-500"
-              title={
-                r.original_cost != null ? `原价费用 ${r.original_cost.toFixed(4)}` : undefined
-              }
-            >
-              {r.original_credits != null
-                ? `${fmtCredits(r.original_credits)}${
-                    r.discount_factor != null && r.discount_factor > 0 && r.discount_factor < 1
-                      ? ` · ${(r.discount_factor * 10).toFixed(1).replace(/\.0$/, '')} 折`
-                      : ''
-                  }`
-                : '—'}
-            </td>
-            <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
-              {r.cost_money > 0 ? r.cost_money.toFixed(4) : '—'}
-            </td>
-          </>
-        )}
-      </tr>
-      {expandable && expanded && (
-        <tr key={`${rowKey}-detail`} className="border-t border-slate-100 bg-slate-50/60 dark:border-zinc-800 dark:bg-zinc-900/60">
-          <td colSpan={span} className="px-6 py-2">
-            {detailLoading && (
-              <div className="flex items-center gap-2 py-1 text-xs text-slate-400">
-                <Spinner /> 加载各轮明细…
-              </div>
-            )}
-            {detailError && (
-              <div className="py-1 text-xs text-rose-500">各轮明细查询失败：{detailError}</div>
-            )}
-            {!detailLoading && !detailError && (
-              <div className="space-y-1">
-                <div className="text-xs text-slate-400">
-                  共 {detail?.length ?? 0} 条请求（键口径：会话 ∪ 同说明）
-                </div>
-                {(detail ?? []).map((d, i) => (
-                  <div
-                    key={`${rowKey}-d-${i}`}
-                    className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs tabular-nums"
-                  >
-                    <span className="text-slate-500">{fmtTime(d.ts)}</span>
-                    <span>{d.model}</span>
-                    <span className="text-slate-500">
-                      {fmtCredits(d.credits)} 积分 ·{' '}
-                      {d.input_tokens || d.output_tokens
-                        ? `${fmtTokens(d.input_tokens)} / ${fmtTokens(d.output_tokens)}`
-                        : '—'}{' '}
-                      token
-                    </span>
-                    {d.preview && (
-                      <span className="max-w-[240px] truncate text-slate-400" title={d.preview}>
-                        {d.preview}
-                      </span>
-                    )}
-                    {d.original_credits != null && (
-                      <span className="text-slate-400">
-                        原价 {fmtCredits(d.original_credits)}
-                        {d.discount_factor != null && d.discount_factor > 0 && d.discount_factor < 1
-                          ? ` · ${(d.discount_factor * 10).toFixed(1).replace(/\.0$/, '')} 折`
-                          : ''}
-                      </span>
-                    )}
-                    {d.cost_money > 0 && (
-                      <span className="text-slate-400">费用 {d.cost_money.toFixed(4)}</span>
-                    )}
-                    {d.record_id && (
-                      <span className="font-mono text-slate-300 dark:text-zinc-600" title={`轮键 ${d.record_id}`}>
-                        轮 {d.record_id.slice(0, 8)}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+          <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
+            {r.cost_money > 0 ? `$${r.cost_money.toFixed(4)}` : '—'}
           </td>
-        </tr>
+        </>
       )}
-    </>
+      {scope === 'qoder' && (
+        <>
+          <td
+            className="whitespace-nowrap px-4 py-2 text-right text-xs tabular-nums text-slate-500"
+            title={
+              r.original_cost != null ? `原价费用 ${r.original_cost.toFixed(4)}` : undefined
+            }
+          >
+            {r.original_credits != null
+              ? `${fmtCredits(r.original_credits)}${
+                  r.discount_factor != null && r.discount_factor > 0 && r.discount_factor < 1
+                    ? ` · ${(r.discount_factor * 10).toFixed(1).replace(/\.0$/, '')} 折`
+                    : ''
+                }`
+              : '—'}
+          </td>
+          <td className="px-4 py-2 text-right text-xs tabular-nums text-slate-500">
+            {r.cost_money > 0 ? r.cost_money.toFixed(4) : '—'}
+          </td>
+        </>
+      )}
+    </tr>
   );
 }

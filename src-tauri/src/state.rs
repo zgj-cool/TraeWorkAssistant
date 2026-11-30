@@ -413,6 +413,9 @@ impl AppState {
                 .unwrap_or(1);
             s.buddy_ai_credits_sync_days = v.to_string();
         }
+        // 积分到期提醒窗口归一（可选 3 / 5 / 7，默认 7）：旧配置缺字段时 serde 已回退
+        // 默认值，脏值（0/负数/其它天数）统一收敛，避免各处提示窗口分叉
+        s.credits_expiry_days = crate::models::normalize_credits_expiry_days(s.credits_expiry_days);
         // 侧边栏应用显示：固定应用零值回填（kv 全缺失走 Settings::default() 时 String=""）
         if s.pinned_app.trim().is_empty() || s.pinned_app == "buddy-ai" {
             // buddy-ai（国际版）默认隐藏、不参与固定应用（GeneralSettingsPanel 同口径）；

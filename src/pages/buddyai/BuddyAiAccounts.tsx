@@ -26,6 +26,7 @@ import { Badge, EmptyState, Modal, Spinner } from '../../components/ui';
 import PageHeader from '../../components/PageHeader';
 import { api } from '../../lib/tauri';
 import { useAppStore } from '../../store';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import { withMinDelay } from '../../lib/delay';
 import { GroupsModal } from '../accounts/GroupsModal';
 import { TagChips } from '../accounts/TagSelect';
@@ -53,6 +54,8 @@ type ConfirmTarget =
 
 export default function BuddyAiAccounts() {
   const pushToast = useAppStore((s) => s.pushToast);
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   // 运行期限流/冷却徽标（issue #178）：429 软冷却/积分耗尽硬冷却只在网关内存池，联表注入
   const poolStatus = usePoolStatus('buddyai');
   const [accounts, setAccounts] = useState<BuddyAiAccountView[] | null>(null);
@@ -776,11 +779,11 @@ export default function BuddyAiAccounts() {
             </thead>
             <tbody>
               {pagedAccounts.map((a) => {
-                // 7 日内将过期（仍有剩余）的积分包 → 列表标记提示（对齐国内口径）
+                // 到期提醒窗口内将过期（仍有剩余）的积分包 → 列表标记提示（对齐国内口径）
                 const nowSecRow = Math.floor(Date.now() / 1000);
                 const soonestExpire = (a.credits_packages ?? []).reduce<number | null>((min, p) => {
                   if (p.expire_secs == null || p.expire_secs <= nowSecRow) return min;
-                  if (p.expire_secs > nowSecRow + 7 * 86400) return min;
+                  if (p.expire_secs > nowSecRow + expiryDays * 86400) return min;
                   return min == null ? p.expire_secs : Math.min(min, p.expire_secs);
                 }, null);
                 return (
@@ -864,7 +867,7 @@ export default function BuddyAiAccounts() {
                         </button>
                         {soonestExpire != null && (
                           <Badge tone="amber" title={`有积分包将于 ${new Date(soonestExpire * 1000).toLocaleDateString('zh-CN')} 过期，明细见积分包弹窗`}>
-                            7 日内到期
+                            {expiryDays} 日内到期
                           </Badge>
                         )}
                       </div>
@@ -1195,16 +1198,16 @@ export default function BuddyAiAccounts() {
                 <tbody>
                   {(pkgTarget.credits_packages ?? []).map((p, i) => {
                     /* 审查修复（U8）：补「未过期」判断——原实现已过期包（expire_secs
-                       <= now）也命中 soon 被标「7 日内到期」，语义失真；对齐列表行
-                       soonestExpire（L727 附近）口径：仅「未过期且 7 日内到期」标记 */
+                       <= now）也命中 soon 被标「N 日内到期」，语义失真；对齐列表行
+                       soonestExpire 口径：仅「未过期且在窗口内到期」标记 */
                     const nowSecs = Math.floor(Date.now() / 1000);
                     const soon =
-                      p.expire_secs != null && p.expire_secs > nowSecs && p.expire_secs <= nowSecs + 7 * 86400;
+                      p.expire_secs != null && p.expire_secs > nowSecs && p.expire_secs <= nowSecs + expiryDays * 86400;
                     return (
                       <tr key={i} className="border-b border-slate-50 last:border-0 dark:border-zinc-800/50">
                         <td className="py-1.5 pr-2">
                           {p.name || p.code}
-                          {soon && p.remain > 0 ? <Badge tone="amber">7 日内到期</Badge> : null}
+                          {soon && p.remain > 0 ? <Badge tone="amber">{expiryDays} 日内到期</Badge> : null}
                         </td>
                         <td className="py-1.5 pr-2 text-right tabular-nums">
                           {p.remain.toFixed(2)} / {p.size.toFixed(2)}

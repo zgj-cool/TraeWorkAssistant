@@ -22,6 +22,8 @@ mod accounts;
 pub(crate) mod checkin;
 mod cli_status;
 mod common;
+// 账号池写入口（`user_type` 等字段的顺带回填需要跨模块调用，如 tasks/qoder_credits）
+pub(crate) use common::with_pool_mut;
 mod credits;
 mod data_io;
 mod env_reset;

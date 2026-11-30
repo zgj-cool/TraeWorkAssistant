@@ -19,6 +19,7 @@ import { StatCard, Badge, SegmentedTabs } from '../../components/ui';
 import PageHeader from '../../components/PageHeader';
 import { api } from '../../lib/tauri';
 import { useAppStore } from '../../store';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import { withMinDelay } from '../../lib/delay';
 import type {
   BuddyAiAccountView,
@@ -158,6 +159,8 @@ function sessDate(daysAgo: number): string {
 
 export default function BuddyAiCredits() {
   const pushToast = useAppStore((s) => s.pushToast);
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   const [accounts, setAccounts] = useState<BuddyAiAccountView[] | null>(null);
   const [records, setRecords] = useState<WbCheckinRecord[]>([]);
   const [usage, setUsage] = useState<UsageDayView[]>([]);
@@ -323,10 +326,10 @@ export default function BuddyAiCredits() {
         .reduce((s, r) => s + (r.reward ?? 0), 0),
     [records, today, listF],
   );
-  // 7 日内积分到期账号数（credits_expire_at 落在未来 7 天窗口）
+  // 到期提醒窗口内积分到期账号数（credits_expire_at 落在未来窗口）
   const expiringSoon = withBalance.filter((a) => {
     const e = a.credits_expire_at;
-    return e != null && e > nowSec && e <= nowSec + 7 * 86400;
+    return e != null && e > nowSec && e <= nowSec + expiryDays * 86400;
   }).length;
   // 模型消耗排行（积分口径，对齐国内；Top8 + 其余合计由渲染层切分）
   const modelRank = useMemo(() => {
@@ -344,7 +347,7 @@ export default function BuddyAiCredits() {
       .sort((a, b) => b.credits - a.credits);
   }, [usage]);
   const rankMax = modelRank[0]?.credits ?? 0;
-  // 积分包明细聚合（P9：各账号 credits_packages 拍平；按到期升序——对齐国内「积分到期」Tab 逐包到期口径，7 日内到期徽标）
+  // 积分包明细聚合（P9：各账号 credits_packages 拍平；按到期升序——对齐国内「积分到期」Tab 逐包到期口径，窗口内到期徽标）
   const pkgList = useMemo(
     () =>
       listF
@@ -358,7 +361,7 @@ export default function BuddyAiCredits() {
     [listF],
   );
   const pkgSoon = (expire: number | null | undefined) =>
-    expire != null && expire > nowSec && expire <= nowSec + 7 * 86400;
+    expire != null && expire > nowSec && expire <= nowSec + expiryDays * 86400;
   // 积分到期 Tab（对齐国内 ExpiryTab 结构）：账号积分明细行 + 到期日历 items
   // 包计数与国内口径对齐：只计剩余 > 0 的包（已用完不计）
   const acctExpiryRows = useMemo(
@@ -722,7 +725,7 @@ export default function BuddyAiCredits() {
         <StatCard label="积分包总数" value={pkgList.length} hint={`${new Set(pkgList.map((p) => p.acct)).size} 个账号持有积分包`} tone="brand" />
         <StatCard label="今日新增积分" value={todayEarned > 0 ? todayEarned.toFixed(0) : '0'} hint="今日打卡入账合计（服务端按套餐 30/50 定档）" tone="green" />
         <StatCard label="今日消耗积分" value={todayCreditsSpent > 0 ? todayCreditsSpent.toFixed(2) : '0'} hint="今日网关用量记账积分合计" tone="amber" />
-        <StatCard label="7 日内到期" value={expiringSoon} hint="积分包到期账号数" tone={expiringSoon > 0 ? 'amber' : 'slate'} />
+        <StatCard label={`${expiryDays} 日内到期`} value={expiringSoon} hint="积分包到期账号数" tone={expiringSoon > 0 ? 'amber' : 'slate'} />
       </div>
 
       {/* 第一层分类：Tab 切换（左，胶囊分组样式对齐国内 Dashboard）+ 筛选/刷新（右） */}
@@ -971,7 +974,7 @@ export default function BuddyAiCredits() {
                       {nearest != null ? (
                         <span className={nearest <= nowSec ? 'text-rose-500' : pkgSoon(nearest) ? 'text-amber-500' : 'text-slate-500'}>
                           {new Date(nearest * 1000).toLocaleDateString()}
-                          {nearest <= nowSec ? '（已过期）' : pkgSoon(nearest) ? '（7 日内）' : ''}
+                          {nearest <= nowSec ? '（已过期）' : pkgSoon(nearest) ? `（${expiryDays} 日内）` : ''}
                         </span>
                       ) : (
                         <span className="text-slate-400">—</span>
@@ -990,6 +993,7 @@ export default function BuddyAiCredits() {
           <h3 className="mb-3 text-sm font-medium">积分到期日历</h3>
           <ExpiryCalendar
             items={expiryItems}
+            urgentDays={expiryDays}
             emptyHint="暂无到期项：先「刷新数据」完成积分同步，取得积分包明细后展示。"
           />
         </div>

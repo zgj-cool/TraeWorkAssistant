@@ -1883,15 +1883,17 @@ pub(crate) fn run_wb_stream(
                     let win_lines = super::wb_upstream::InterruptibleLines::from_iterator(
                         Box::new(win.lines) as Box<dyn Iterator<Item = String> + Send>,
                     );
-                    let (error_info, sent_any, failed_inline, usage) = wb_sse::stream_forward_ex(
-                        win_lines,
-                        tx,
-                        proto,
-                        chat_id,
-                        model,
-                        encoded,
-                        tool_alias.as_ref(),
-                    );
+                    // Buddy 上游 usage 自带真实 credit，原样透传（不估算）
+                    let (error_info, sent_any, failed_inline, usage) =
+                        wb_sse::stream_forward_ex(
+                            win_lines,
+                            tx,
+                            proto,
+                            chat_id,
+                            model,
+                            encoded,
+                            tool_alias.as_ref(),
+                        );
                     // P2-2：竞速桥接行源的读错误在共享槽（wb_sse 只见桥 EOF）——
                     // 合并为传输掐断哨兵，按账号无关故障处置
                     let error_info = merge_transport_cut_info(error_info, &win.read_slot);
@@ -2173,7 +2175,10 @@ pub(crate) fn run_wb_stream(
                             // 绑定粘性会话（Mutex 内 re-check 防 TOCTOU）
                             state.sticky_bind(&sticky_key, win_uid, &conv_id, now_ts());
                             state.route_sticky().save(&state.data_dir);
-                            state.logger.log_request_ttfb(
+                            // 真实积分入日志：Buddy 上游 usage 自带 credit，日志与
+                            // IDE 显示的「积分消耗」同源，便于与官方账单对账
+                            let (cr, ocred) = super::credit::extract_billing(usage.as_ref());
+                            state.logger.log_request_billing(
                                 state.pool_label(),
                                 "POST",
                                 "/v2/chat/completions",
@@ -2186,6 +2191,8 @@ pub(crate) fn run_wb_stream(
                                 &key_name,
                                 &state.route_pool().name_of(win_uid),
                                 None,
+                                cr,
+                                ocred,
                             );
                             return;
                         }
@@ -2892,7 +2899,10 @@ pub(crate) fn run_wb_aggregate_inner(
                             clear_account_model_cooldown(&state, win_uid, &model);
                             state.sticky_bind(&sticky_key, win_uid, &conv_id, now_ts());
                             state.route_sticky().save(&state.data_dir);
-                            state.logger.log_request_ttfb(
+                            // 真实积分入日志（Buddy 上游自带 credit/original_credits）
+                            let (cr, ocred) =
+                                super::credit::extract_billing(r.get("usage"));
+                            state.logger.log_request_billing(
                                 state.pool_label(),
                                 "POST",
                                 "/v2/chat/completions",
@@ -2905,6 +2915,8 @@ pub(crate) fn run_wb_aggregate_inner(
                                 &key_name,
                                 &state.route_pool().name_of(win_uid),
                                 None,
+                                cr,
+                                ocred,
                             );
                             // 成功出口（S3）：Json sink 原样带出 completion（薄壳投影，
                             // tool_alias 与原路径一致在此丢弃——流式收集阶段已回改原名，

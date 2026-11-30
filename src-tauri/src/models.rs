@@ -372,6 +372,11 @@ pub struct Settings {
     /// 会话明细概述显示开关（issue #82 T6.1，默认开；关闭仅隐藏 UI 展示，不删存量缓存）
     #[serde(default = "default_true")]
     pub sessions_preview_enabled: bool,
+    /// 积分到期提醒窗口（天，可选 3 / 5 / 7，默认 7）：影响全平台所有「N 天内到期」
+    /// 提示（总览卡片与到期明细、积分看板 KPI、各平台概述告警、账号页到期徽标、
+    /// 到期日历高亮）；Buddy `expire_soon` 与前端展示均以 state 归一后的值为准
+    #[serde(default = "default_credits_expiry_days")]
+    pub credits_expiry_days: i64,
     /// WorkBuddy 桌面版 exe 手动路径（切换桥 workbuddy 档案 settings_key；环境配置页持久化）
     #[serde(default)]
     pub workbuddy_path: Option<String>,
@@ -585,6 +590,23 @@ fn default_notify() -> String {
 }
 fn default_retention() -> i32 {
     30
+}
+
+/// 积分到期提醒窗口默认值（天；与前端 lib/creditsExpiry.DEFAULT 一致）
+fn default_credits_expiry_days() -> i64 {
+    7
+}
+
+/// 积分到期提醒窗口合法取值（天）：前端下拉三档，其余值归一为默认 7 天
+pub const CREDITS_EXPIRY_DAY_OPTIONS: [i64; 3] = [7, 5, 3];
+
+/// 归一化积分到期提醒窗口：仅接受 3 / 5 / 7，其它（脏值/旧配置）回退 7 天
+pub fn normalize_credits_expiry_days(days: i64) -> i64 {
+    if CREDITS_EXPIRY_DAY_OPTIONS.contains(&days) {
+        days
+    } else {
+        default_credits_expiry_days()
+    }
 }
 
 /// 池开关「默认开」的 serde 兜底（Trae 主池历史行为恒可用，字段缺省视为开启）

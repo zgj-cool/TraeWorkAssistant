@@ -296,10 +296,14 @@ impl ProxyServer {
         // p3-2e：直连白名单域（命中域跳过上游 VPN 直连目标，qoder 国内域经 VPN 实测全挂）
         log.log(&format!("上游直连白名单域: {}", direct_domains.join(", ")));
         // CA 安装状态如实探测输出（原为无条件提示，已安装也提示安装，误导用户）
-        if ca::installed_in_windows_root() {
+        //
+        // 按当前 CA 的指纹精确比对（2026-11-30）：只按 CN 探测时，系统里残留的
+        // 同名旧 CA 会让这里误报「已安装」，而代理实际用新 CA 签发叶子，客户端
+        // 链校验失败（Electron/Chromium: net_error -202），且日志显示一切正常。
+        if ca::installed_in_windows_root_for(ca.ca_der()) {
             log.log("CA 证书已安装到 Windows 受信任根（TraeDeviceProxyCA）✅");
         } else {
-            log.log("⚠ CA 证书未安装：请在顶部「证书未信任」徽标或引导页一键安装（certs/ca.cer → Windows 受信任根），否则被代理的客户端会因证书不受信而无法加载页面");
+            log.log("⚠ CA 证书未安装（或已过期/被替换）：请在顶部「证书未信任」徽标或引导页一键安装（certs/ca.cer → Windows 受信任根），否则被代理的客户端会因证书不受信而无法加载页面");
         }
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -527,11 +531,36 @@ async fn handle_conn(
             }
             Ok(Err(e)) => {
                 // 客户端主动中止（10053/eof）= 证书锁定或连接池竞争；节流记录防刷屏
-                let aborted = e.to_string().contains("10053")
-                    || e.to_string().contains("handshake eof")
-                    || e.to_string().contains("close_notify")
-                    || e.to_string().contains("unexpected EOF");
-                if aborted && ctx.note_handshake_fail(&host) {
+                let msg = e.to_string();
+                let aborted = msg.contains("10053")
+                    || msg.contains("handshake eof")
+                    || msg.contains("close_notify")
+                    || msg.contains("unexpected EOF");
+                // 客户端明确拒绝我们的叶子证书（rustls 侧表现为收到 TLS 告警）：
+                //   CertificateUnknown / BadCertificate / UnknownCA / AccessDenied 等。
+                // 典型场景（2026-11-30 实测）：Qoder IDE 的 Node/Electron 网络栈不读
+                // Windows 根存储、未注入 NODE_EXTRA_CA_CERTS，于是每个 CONNECT 都在
+                // 握手阶段回 fatal alert。原实现只把它当普通失败记日志、不计数，
+                // 导致自适应降级永不触发，该域持续重试 MITM 并全部失败（日志刷屏
+                // 且抓不到任何包）。归类为「客户端拒绝证书」参与降级统计后，
+                // 达到阈值即透明直通，客户端功能不受影响。
+                let cert_rejected = msg.contains("received fatal alert")
+                    || msg.contains("CertificateUnknown")
+                    || msg.contains("BadCertificate")
+                    || msg.contains("UnknownCA")
+                    || msg.contains("AccessDenied")
+                    || msg.contains("decrypt error");
+                if cert_rejected {
+                    if ctx.note_handshake_fail(&host) {
+                        ctx.log.log(&format!(
+                            "  [MITM] {host} 持续拒绝代理证书（{PIN_MIN_FAILS}+ 次），已自动降级为透明直通（如需抓包请为其进程设置 NODE_EXTRA_CA_CERTS 指向 data/certs/ca.crt）"
+                        ));
+                    } else {
+                        ctx.log.log(&format!(
+                            "  [MITM] 客户端拒绝代理证书 {host}:{port}（证书未受信，累计失败将自动降级直通）"
+                        ));
+                    }
+                } else if aborted && ctx.note_handshake_fail(&host) {
                     // 自适应降级：失败样本 ≥ PIN_MIN_FAILS 且失败率 > 75% → 判定
                     // 证书锁定，后续该域 CONNECT 透明直通（进程内生效，重启复位）
                     ctx.log.log(&format!(

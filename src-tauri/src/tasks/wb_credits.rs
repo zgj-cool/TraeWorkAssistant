@@ -814,9 +814,10 @@ fn apply_monthly_quota_expire(pkgs: &mut [Value], now: i64) {
 }
 
 /// 明细收尾（顺序即语义）：先纠正体验版到期，再按到期升序排（最先到期最前，F-56；
-/// 无到期时间排最后），最后按纠正后的到期判 `expire_soon`（7 日内）。三步顺序颠倒会让
-/// 体验版继续排在 2035 的位置、「即将到期」也永不触发，故收在一处并由单测锁定。
-fn finalize_packages(pkgs: &mut [Value], now: i64) {
+/// 无到期时间排最后），最后按纠正后的到期判 `expire_soon`（设置项 `credits_expiry_days`
+/// 天内，默认 7 天）。三步顺序颠倒会让体验版继续排在 2035 的位置、「即将到期」也永不
+/// 触发，故收在一处并由单测锁定。
+fn finalize_packages(pkgs: &mut [Value], now: i64, expiry_days: i64) {
     apply_monthly_quota_expire(pkgs, now);
     pkgs.sort_by(|a, b| {
         let ta = a.get("expire_ts").and_then(Value::as_i64);
@@ -828,7 +829,7 @@ fn finalize_packages(pkgs: &mut [Value], now: i64) {
             (None, None) => std::cmp::Ordering::Equal,
         }
     });
-    let soon_cut = now + 7 * 86400;
+    let soon_cut = now + expiry_days.clamp(1, 365) * 86400;
     for p in pkgs.iter_mut() {
         let exp = p.get("expire_ts").and_then(Value::as_i64);
         p["expire_soon"] = json!(exp.map(|e| e < soon_cut).unwrap_or(false));
@@ -836,7 +837,9 @@ fn finalize_packages(pkgs: &mut [Value], now: i64) {
 }
 
 /// 单账号取数 → 输出行（字段契约与 python fetch_account 一致）。
-fn fetch_account(state: &AppState, agent: &ureq::Agent, acct: &Value) -> Value {
+/// `expiry_days` = 积分到期提醒窗口（设置项 credits_expiry_days，3 / 5 / 7），
+/// 由调用方一次性读取后透传，避免每账号重复读设置。
+fn fetch_account(state: &AppState, agent: &ureq::Agent, acct: &Value, expiry_days: i64) -> Value {
     let aid = acct
         .get("id")
         .and_then(Value::as_str)
@@ -896,7 +899,8 @@ fn fetch_account(state: &AppState, agent: &ureq::Agent, acct: &Value) -> Value {
             .sum()
     });
     // 明细收尾：体验版到期按自然月重算 → 按到期升序 → expire_soon（顺序即语义）
-    finalize_packages(&mut pkgs, now_secs() as i64);
+    // 窗口取设置项 credits_expiry_days（3 / 5 / 7，默认 7），与前端各到期提示同口径
+    finalize_packages(&mut pkgs, now_secs() as i64, expiry_days);
     json!({
         "user_id": aid, "name": name, "ok": true, "balance": balance,
         "message": empty_msg, // 正常账号 null；包明细空时诚实标注（issue #179）
@@ -969,9 +973,10 @@ fn fetch_accounts_parallel(
     state: &AppState,
     agent: &ureq::Agent,
     accounts: &[Value],
+    expiry_days: i64,
 ) -> (Vec<Value>, Vec<u128>) {
     let (slots, durations) = parallel_ordered(accounts, MAX_FETCH_WORKERS, |acct| {
-        fetch_account(state, agent, acct)
+        fetch_account(state, agent, acct, expiry_days)
     });
     let rows = slots
         .into_iter()
@@ -1029,7 +1034,9 @@ pub fn fetch_credits(
     }
 
     let t_all = std::time::Instant::now();
-    let (results, durations) = fetch_accounts_parallel(state, &agent, &accounts);
+    // 积分到期提醒窗口（设置项 credits_expiry_days，3 / 5 / 7）：整轮读一次透传给各账号
+    let expiry_days = state.settings().credits_expiry_days;
+    let (results, durations) = fetch_accounts_parallel(state, &agent, &accounts, expiry_days);
     if !accounts.is_empty() {
         fs_utils::app_log(
             &state.data_dir,
@@ -1432,7 +1439,7 @@ mod wb_credits_tests {
             json!({"name": "个人版国内运营裂变包", "remaining": 100.0,
                    "expire_ts": to_ts(Some(&json!("2026-11-05 00:00:00"))), "expire_soon": false}),
         ];
-        finalize_packages(&mut pkgs, now);
+        finalize_packages(&mut pkgs, now, 7);
         assert_eq!(
             pkgs[0]["name"],
             json!("个人版国内运营裂变包"),
@@ -1445,6 +1452,29 @@ mod wb_credits_tests {
         );
         assert_eq!(pkgs[1]["expire_soon"], json!(false), "次月到期不算 7 日内");
         assert_eq!(pkgs[0]["expire_soon"], json!(true));
+    }
+
+    #[test]
+    fn expire_soon_follows_configured_window() {
+        let now = to_ts(Some(&json!("2026-11-01 10:00:00"))).unwrap();
+        let mut pkgs = vec![
+            json!({"name": "4 天后到期", "remaining": 10.0,
+                   "expire_ts": now + 4 * 86400, "expire_soon": false}),
+            json!({"name": "6 天后到期", "remaining": 10.0,
+                   "expire_ts": now + 6 * 86400, "expire_soon": false}),
+        ];
+        // 3 天窗口：4/6 天后到期都不算即将到期
+        finalize_packages(&mut pkgs, now, 3);
+        assert_eq!(pkgs[0]["expire_soon"], json!(false));
+        assert_eq!(pkgs[1]["expire_soon"], json!(false));
+        // 5 天窗口：4 天后到期命中
+        finalize_packages(&mut pkgs, now, 5);
+        assert_eq!(pkgs[0]["expire_soon"], json!(true));
+        assert_eq!(pkgs[1]["expire_soon"], json!(false));
+        // 7 天窗口：两者都命中
+        finalize_packages(&mut pkgs, now, 7);
+        assert_eq!(pkgs[0]["expire_soon"], json!(true));
+        assert_eq!(pkgs[1]["expire_soon"], json!(true));
     }
 
     #[test]

@@ -72,7 +72,12 @@ pub(crate) fn mask_body(text: &str) -> String {
         .to_string()
 }
 
-/// 按 Content-Encoding 解压响应体用于日志展示（gzip/deflate；br/zstd 与 Python 版同样跳过）
+/// 按 Content-Encoding 解压请求/响应体用于日志展示。
+///
+/// 支持 gzip / deflate / zstd / br。zstd 与 br 是后补的（2026-11-30）：Qoder IDE 的
+/// `agent_chat_generation` 请求体固定 `Content-Encoding: zstd`，此前直接跳过解压，
+/// 抓包里全是二进制乱码，导致无法比对官方请求体——这正是排查「Auto 归类」时
+/// 一直卡住的原因。解压失败一律原样返回（不阻断日志写入）。
 pub(crate) fn decompress_body(body: &[u8], resp_headers: &[(String, String)]) -> Vec<u8> {
     let encoding = resp_headers
         .iter()
@@ -104,6 +109,17 @@ pub(crate) fn decompress_body(body: &[u8], resp_headers: &[(String, String)]) ->
                 {
                     return body.to_vec();
                 }
+            }
+        }
+        "zstd" => match zstd::stream::decode_all(body) {
+            Ok(v) => out = v,
+            Err(_) => return body.to_vec(),
+        },
+        "br" => {
+            // brotli 需按解压器逐步喂入；失败原样返回
+            let mut dec = brotli::Decompressor::new(body, 4096);
+            if dec.read_to_end(&mut out).is_err() {
+                return body.to_vec();
             }
         }
         _ => return body.to_vec(),
@@ -399,12 +415,31 @@ impl RequestLogger {
             out.push_str(&format!("  {k}: {}\n", mask_header_value(k, v)));
         }
         if !req_body.is_empty() {
-            let preview = String::from_utf8_lossy(&req_body[..req_body.len().min(4096)]);
+            // 请求体同样按 Content-Encoding 解压（2026-11-30）：Qoder IDE 的
+            // agent_chat_generation 请求体固定 zstd 压缩，不解析则日志全是乱码。
+            // 预览上限 256KB（与响应体一致）：此前请求体只留 4096 字节，而 Qoder
+            // 的 Encode=1 编码体是「base64 重排」形态，**截断后无法解码**——
+            // 排查 Auto 归类时正因拿不到完整请求体而卡住。
+            let plain = decompress_body(req_body, req_headers);
+            let preview_max: usize = 256 * 1024;
+            let shown = &plain[..plain.len().min(preview_max)];
+            // Qoder `Encode=1` 请求体是重排 base64 编码体：直接打印是乱码，
+            // 能还原就打印明文 JSON（抓包比对官方与网关信封时必需）
+            let display = match crate::tasks::qoder_sign::decode_body_for_log(shown) {
+                Some(text) => format!("{text}\n(以上为 Encode=1 解码后的明文)"),
+                None => String::from_utf8_lossy(shown).to_string(),
+            };
+            let preview = display.as_str();
             out.push_str(&format!(
-                "--- Request Body ({} bytes) ---\n",
-                req_body.len()
+                "--- Request Body ({} bytes, decoded {} bytes{}) ---\n",
+                req_body.len(),
+                plain.len(),
+                if plain.len() > preview_max { "，已截断" } else { "" }
             ));
-            out.push_str(&mask_body(&preview));
+            out.push_str(&mask_body(preview));
+            if plain.len() > preview_max {
+                out.push_str("\n...(请求体超过 256KB，以上为前段)");
+            }
             out.push('\n');
         }
         out.push_str(&format!("--- Response: {resp_status} {resp_reason} ---\n"));
@@ -507,6 +542,37 @@ pub(crate) fn ws_extract_strings(data: &[u8], min_len: usize, max_strings: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// zstd 请求体解压（2026-11-30 修复回归）：Qoder IDE 的 chat 请求体固定
+    /// `Content-Encoding: zstd`，此前不解压导致抓包日志全是二进制乱码。
+    #[test]
+    fn decompress_zstd_body_roundtrip() {
+        let original = br#"{"model_config":{"key":"dfmodel"},"session_id":"s-1"}"#;
+        let compressed = zstd::stream::encode_all(&original[..], 3).expect("zstd 压缩");
+        let headers = vec![("Content-Encoding".to_string(), "zstd".to_string())];
+        let got = decompress_body(&compressed, &headers);
+        assert_eq!(got, original.to_vec(), "zstd 请求体必须能解回原文");
+
+        // 无 Content-Encoding → 原样返回
+        assert_eq!(decompress_body(original, &[]), original.to_vec());
+        // 非法 zstd 数据 → 原样返回（不 panic、不阻断日志）
+        assert_eq!(
+            decompress_body(&[0xde, 0xad, 0xbe, 0xef], &headers),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
+    }
+
+    /// gzip 回归：原有能力不能因新增分支退化
+    #[test]
+    fn decompress_gzip_still_works() {
+        use flate2::write::GzEncoder;
+        use std::io::Write as _;
+        let mut enc = GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(b"hello gzip").unwrap();
+        let gz = enc.finish().unwrap();
+        let headers = vec![("content-encoding".to_string(), "gzip".to_string())];
+        assert_eq!(decompress_body(&gz, &headers), b"hello gzip".to_vec());
+    }
 
     #[test]
     fn masks_credentials_in_bodies() {

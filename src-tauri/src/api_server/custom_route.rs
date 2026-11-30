@@ -465,9 +465,10 @@ pub fn custom_stream_chat(
                         // B1：迁 stream_forward_ex 四元组——failed_inline = 流内失败
                         // （response.failed / error 帧）已就地透传客户端，此时 error_info
                         // 恒 None，旧三元组仅凭 is_none() 会把流内失败误判成功
-                        let (error_info, sent_any, failed_inline, up_usage) = wb_sse::stream_forward_ex(
-                            lines, &tx, proto, &chat_id, &model, &encoded, None,
-                        );
+                        let (error_info, sent_any, failed_inline, up_usage) =
+                            wb_sse::stream_forward_ex(
+                                lines, &tx, proto, &chat_id, &model, &encoded, None,
+                            );
                         let duration_ms = start_ts.elapsed().as_millis() as u64;
                         // 记账成功口径（对齐 wb_route）：无流内错误且未流内失败
                         let ok = error_info.is_none() && !failed_inline;
@@ -733,8 +734,11 @@ pub async fn custom_aggregate_chat(
                         continue;
                     }
                 };
-                let (resp, error_info) =
-                    wb_sse::aggregate(lines, &format!("chatcmpl-{}", now_ts()), None);
+                let (resp, error_info) = wb_sse::aggregate(
+                    lines,
+                    &format!("chatcmpl-{}", now_ts()),
+                    None,
+                );
                 // P2-2：读错误槽合并——掐断丢弃部分响应，换组内下一上游。空完成
                 // 哨兵同样覆盖（审查修复，与 wb_route::aggregate_with_transport_cut
                 // 同口径：零内容掐断不得计入空完成指纹，否则轮换耗尽可误判

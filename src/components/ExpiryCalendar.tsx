@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { CalendarClock } from 'lucide-react';
 import { Badge } from './ui';
+import { DEFAULT_CREDITS_EXPIRY_DAYS, normalizeCreditsExpiryDays } from '../lib/creditsExpiry';
 
 /**
  * F-13 到期日历（跨应用通用组件，批次1）：token / 积分包 / 会员三类到期统一展示。
@@ -29,16 +30,29 @@ function fmtDate(ts: number): string {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function toneOf(days: number): 'red' | 'amber' | 'slate' {
+function toneOf(days: number, urgentDays: number): 'red' | 'amber' | 'slate' {
   if (days <= 0) return 'red';
-  if (days <= 7) return 'amber';
+  if (days <= urgentDays) return 'amber';
   return 'slate';
 }
 
 /** 长期有效哨兵时间戳（2100-01-01，与后端 pack_to_detail / CreditCell 口径一致） */
 const PERPETUAL_TS = 4102444800;
 
-export default function ExpiryCalendar({ items, emptyHint }: { items: ExpiryItem[]; emptyHint?: string }) {
+/**
+ * @param urgentDays 「即将到期」高亮窗口（天，3 / 5 / 7）：与设置项 credits_expiry_days
+ *   同源，缺省 7 天；只影响高亮与徽标文案，不过滤条目本身。
+ */
+export default function ExpiryCalendar({
+  items,
+  emptyHint,
+  urgentDays = DEFAULT_CREDITS_EXPIRY_DAYS,
+}: {
+  items: ExpiryItem[];
+  emptyHint?: string;
+  urgentDays?: number;
+}) {
+  const windowDays = normalizeCreditsExpiryDays(urgentDays);
   const sorted = useMemo(
     () =>
       items
@@ -72,7 +86,7 @@ export default function ExpiryCalendar({ items, emptyHint }: { items: ExpiryItem
               className={
                 expired
                   ? 'shrink-0 text-rose-500'
-                  : !perpetual && days <= 7
+                  : !perpetual && days <= windowDays
                     ? 'shrink-0 text-amber-500'
                     : 'shrink-0 text-slate-400'
               }
@@ -85,8 +99,8 @@ export default function ExpiryCalendar({ items, emptyHint }: { items: ExpiryItem
             <span className={expired ? 'text-xs font-medium text-rose-500' : 'text-xs text-slate-500'}>
               {perpetual ? '长期' : fmtDate(it.expire_ts!)}
             </span>
-            <Badge tone={perpetual ? 'slate' : toneOf(days)}>
-              {perpetual ? '长期有效' : expired ? '已过期' : days <= 7 ? `即将到期 ${days} 天` : `剩 ${days} 天`}
+            <Badge tone={perpetual ? 'slate' : toneOf(days, windowDays)}>
+              {perpetual ? '长期有效' : expired ? '已过期' : days <= windowDays ? `即将到期 ${days} 天` : `剩 ${days} 天`}
             </Badge>
           </div>
         );

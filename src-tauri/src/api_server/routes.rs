@@ -2920,15 +2920,18 @@ fn stream_chat(
                             Box::new(lines) as Box<dyn Iterator<Item = String> + Send>,
                         );
                         // 连接成功 → 开始流式转换，mid-stream error 只冷却不轮换
+                        // Trae 池上游无计费字段：出口不下发 credit（不估算、不填 0）
                         let (error_info, sent_any, up_usage) = match proto {
                             Protocol::OpenAi => {
-                                let (e, s, u) =
-                                    sse::stream_convert_lines(lines, tx.clone(), &chat_id, tool_alias.as_ref());
+                                let (e, s, u) = sse::stream_convert_lines(
+                                    lines, tx.clone(), &chat_id, tool_alias.as_ref(),
+                                );
                                 (e, s, u)
                             }
                             Protocol::OpenAiText => {
-                                let (e, s, u) =
-                                    sse::stream_convert_text_lines(lines, tx.clone(), &chat_id, &model);
+                                let (e, s, u) = sse::stream_convert_text_lines(
+                                    lines, tx.clone(), &chat_id, &model,
+                                );
                                 (e, s, u)
                             }
                             Protocol::Anthropic => {
@@ -3093,6 +3096,7 @@ fn stream_chat(
                                 state.trae_sticky.bind(&sticky_key, &win_uid, &sticky_conv, now_ts() as i64);
                                 state.trae_sticky.save(&state.data_dir);
                             }
+                            // Trae 池上游无计费字段：日志不带积分列（不估算、不填 0）
                             state.logger.log_request_ttfb(
                                 "trae", "POST", proto.log_path(), &model, stream,
                                 200, &win_uid, duration_ms, ttfb_ms, &key_name,
@@ -3544,14 +3548,19 @@ async fn aggregate_chat(
                             Protocol::Anthropic => format!("msg_{}", now_ts()),
                             Protocol::Responses => format!("resp_{}", now_ts()),
                         };
+                        // Trae 池上游无计费字段：非流式同样不补 credit
                         let (resp, error_info) = match proto {
-                            Protocol::OpenAi => sse::aggregate(reader, &chat_id, tool_alias.as_ref()),
+                            Protocol::OpenAi => {
+                                sse::aggregate(reader, &chat_id, tool_alias.as_ref())
+                            }
                             Protocol::OpenAiText => sse::aggregate_text(reader, &chat_id, &model),
                             Protocol::Anthropic => {
                                 sse::aggregate_anthropic(reader, &chat_id, &model, tool_alias.as_ref())
                             }
                             // Responses 仅走 WB 上游；solo 管线兜底按 OpenAI 聚合
-                            Protocol::Responses => sse::aggregate(reader, &chat_id, tool_alias.as_ref()),
+                            Protocol::Responses => {
+                                sse::aggregate(reader, &chat_id, tool_alias.as_ref())
+                            }
                         };
                         let duration_ms = start_ts.elapsed().as_millis() as u64;
                         match (resp, error_info) {

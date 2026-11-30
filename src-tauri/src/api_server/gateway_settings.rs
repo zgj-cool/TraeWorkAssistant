@@ -245,4 +245,5 @@ mod tests {
         assert_eq!(s.port, 8000);
         assert_eq!(s.host, "127.0.0.1");
     }
+
 }

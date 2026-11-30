@@ -8,6 +8,7 @@ import { APP_TABS } from './Sidebar';
 import { ICON_CHOICES, resolveAppIcon } from '../lib/appIcons';
 import { APP_LOGOS } from '../lib/appLogos';
 import { getOrderedApps } from '../lib/appVisibility';
+import { CREDITS_EXPIRY_DAYS_OPTIONS, normalizeCreditsExpiryDays } from '../lib/creditsExpiry';
 import { cn } from '../lib/cn';
 import type { AppKey, Settings as SettingsType } from '../types';
 import { listen } from '@tauri-apps/api/event';
@@ -481,6 +482,25 @@ export default function GeneralSettingsPanel() {
                   />
                   <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
                     应用启动时自动清理超过保留天数的运行日志（代理 / 签到 / 切换日志）。
+                  </p>
+                </div>
+                <div>
+                  <label className="label">积分到期提醒</label>
+                  <select
+                    value={String(form.credits_expiry_days)}
+                    onChange={(e) =>
+                      update('credits_expiry_days', normalizeCreditsExpiryDays(Number(e.target.value)))
+                    }
+                    className="input w-28"
+                  >
+                    {CREDITS_EXPIRY_DAYS_OPTIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {d} 天内
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
+                    影响全平台所有积分到期提示（总览到期明细、积分看板 KPI、各平台概述告警、账号页到期徽标、到期日历高亮）。
                   </p>
                 </div>
               </div>

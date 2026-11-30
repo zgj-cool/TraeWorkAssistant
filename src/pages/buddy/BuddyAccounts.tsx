@@ -41,6 +41,7 @@ import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { api } from '../../lib/tauri';
 import { useAppStore } from '../../store';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import { withMinDelay } from '../../lib/delay';
 import { copyText } from '../../lib/clipboard';
 import type {
@@ -107,6 +108,8 @@ type ChatMetaEntry = [string, { backed: boolean; files?: number; backed_at?: str
 
 export default function BuddyAccounts() {
   const pushToast = useAppStore((s) => s.pushToast);
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   // 运行期限流/冷却徽标（issue #178）：429 软冷却/积分耗尽硬冷却只在网关内存池，联表注入
   const poolStatus = usePoolStatus('wb');
   const clearSwitchLocks = useAppStore((s) => s.clearSwitchLocks);
@@ -945,11 +948,11 @@ export default function BuddyAccounts() {
             <tbody>
               {filtered.map((a) => {
                 const pkgs = credits.get(a.id) ?? [];
-                // 7 日内将过期（仍有剩余）的积分包 → 列表标记提示
+                // 到期提醒窗口内将过期（仍有剩余）的积分包 → 列表标记提示
                 const nowSec = Math.floor(Date.now() / 1000);
                 const soonestExpire = pkgs.reduce<number | null>((min, p) => {
                   if (p.expire_ts == null || p.remaining <= 0 || p.expire_ts <= nowSec) return min;
-                  if (p.expire_ts > nowSec + 7 * 86400) return min;
+                  if (p.expire_ts > nowSec + expiryDays * 86400) return min;
                   return min == null ? p.expire_ts : Math.min(min, p.expire_ts);
                 }, null);
                 const switching = switchingTo === a.id || savingLogin === a.id;
@@ -1023,7 +1026,7 @@ export default function BuddyAccounts() {
                               tone="amber"
                               title={`有积分包将于 ${new Date(soonestExpire * 1000).toLocaleDateString('zh-CN')} 过期，明细见积分包弹窗`}
                             >
-                              7 日内到期
+                              {expiryDays} 日内到期
                             </Badge>
                           )}
                         </div>

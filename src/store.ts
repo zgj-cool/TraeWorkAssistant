@@ -24,6 +24,7 @@ import type {
   AppKey,
 } from './types';
 import { resolveAppSwitchView } from './lib/appNav';
+import { normalizeCreditsExpiryDays } from './lib/creditsExpiry';
 
 export type ToastKind = 'info' | 'success' | 'error' | 'warn';
 export interface Toast {
@@ -219,6 +220,8 @@ function defaultSettings(): Settings {
     silent_checkin: false,
     /** issue #82 T6.1：会话明细概述显示开关（默认开） */
     sessions_preview_enabled: true,
+    /** 积分到期提醒窗口（默认 7 天，可选 3 / 5 / 7） */
+    credits_expiry_days: 7,
     auto_start_proxy: true,
     auto_start_api: false,
     tray: true,
@@ -917,6 +920,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       settings.buddy_ai_catalog_sync_enabled = settings.buddy_ai_catalog_sync_enabled !== false;
       if (!settings.buddy_ai_catalog_sync_hhmm?.trim()) settings.buddy_ai_catalog_sync_hhmm = '05:55';
+      // 积分到期提醒窗口白名单归一（3/5/7）：历史/脏值回退默认 7 天，
+      // 与后端 state.rs 归一及 lib/creditsExpiry 判定同口径
+      settings.credits_expiry_days = normalizeCreditsExpiryDays(settings.credits_expiry_days);
       // 自定义图标兜底：非法应用 key / 空图标名丢弃（非法图标名由渲染层 resolveAppIcon 回退默认）
       // 审查 #7 修复：图标白名单对齐后端 state.rs 口径含 buddy-ai（应用显示面板行首
       // 入口放行自定义图标；原沿用 hidden_apps 的 validApps 缺 buddy-ai，每次刷新

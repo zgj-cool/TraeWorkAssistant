@@ -1,4 +1,4 @@
-# AGENT.md — AI Work 助手 (ai-work-assistant) v3.9.7
+# AGENTS.md — AI Work 助手 (ai-work-assistant) v3.9.7
 
 > 项目级别速查手册。给后续会话（人或 AI）秒接上下文用。任何会改契约的提交请同步更新本文档。
 > 注：品牌已由 Trae Work Assistant 迁移为 **AI Work 助手（ai-work-assistant）**，本机仓库目录暂为 `trae-work-assistant`，后续可整体重命名。
@@ -79,6 +79,7 @@ ai-work-assistant/
 │       │   ├── sse.rs            # SSE 协议转换（SOLO → OpenAI chunk / Anthropic 事件流）
 │       │   ├── auth.rs           # API Key 鉴权（Bearer + x-api-key 双风格）
 │       │   ├── models_sync.rs    # 模型列表配置化（api_models.json）+ 官网 batch_get_detail_param 同步
+│       │   ├── credit.rs         # 积分字段归一化（Qoder 复数 credits → 单数 credit；Buddy 单数 credit 透传；Trae 无值则不下发，不估算）
 │       │   └── api_logger.rs     # API 请求日志
 │       └── commands/             # env / cert / proxy / accounts / checkin / switch / misc / profile / api_server / oauth / trae_apps(本机 Trae 账号发现) / process(三级关闭) / wb_config(wb 手工配置读写)；workbuddy/ 为目录模块（common/accounts/checkin/credits/cli/chatdata/oauth/env_reset，mod.rs pub use 保持命令路径不变）
 │       └── tasks/                # 后台业务直调模块（trae_checkin / wb_checkin / wb_common / wb_credits / qoder_web_usage（官网会话今日消耗；Webview 采集见 commands/qoder/web_collect.rs） / doubao_session / doubao_quota / doubao_chats / ui_click）
@@ -168,7 +169,7 @@ ai-work-assistant/
 | API | `api_wb_usage_stats(days?)` / `api_custom_usage_stats(days?)` / `api_qoder_usage_stats(days?)` | WB 池 / 自定义池 / Qoder 池用量按日统计（四桶分库查询，days 默认 14 clamp 1~90；Qoder 桶上游接入后产生数据） |
 | 日志 | `logs_query({ opts: { log_type, date, keyword, limit } })` → `LogLine[]` | `split_time` 会 strip BOM 前缀 |
 | 日志 | `logs_clear(log_type)` → `u32` | 按类型删除日志文件（all/proxy/checkin/switch，T6，幂等） |
-| 设置 | `settings_get()` / `settings_set(patch: Settings)` | Settings 全部 snake_case |
+| 设置 | `settings_get()` / `settings_set(patch: Settings)` | Settings 全部 snake_case。**`credits_expiry_days`（3 / 5 / 7，默认 7）**：积分到期提醒窗口，影响总览到期卡片/明细、积分看板 KPI、各平台概述告警、账号页到期徽标、到期日历高亮与 Buddy `expire_soon`；state 读取侧归一（非法值回退 7），前端单一口径 `src/lib/creditsExpiry.ts` + `useCreditsExpiryDays()` |
 | 设置 | `autostart_status()` / `autostart_set(enabled)` | 开机自启查询 / 开关（T11，即时生效）；配套 `settings.silent_checkin` 启动静默签到 |
 | 计划 | `task_register(time)` / `task_status()` / `task_unregister()` | `schtasks` 注册每日签到 |
 | WorkBuddy | `workbuddy_env_check()` → `WorkBuddyEnvCheck` | 客户端安装/运行/版本 + auth 文件存在性 + `~/.workbuddy` 快照解析（uid/昵称/editionType）；复用 app_locate 四级探测 |
@@ -433,6 +434,10 @@ ai-work-assistant/
 - **导出路径白名单（2026-09-12）**：`write_text_file` 拒绝系统目录（Windows/Program Files）与用户/公共启动文件夹，数据目录外拒绝可执行/脚本类扩展名（.exe/.bat/.ps1 等 16 类），仅放行常规数据导出（.json/.txt/.csv 等）——前端「账号导出」功能不受影响。
 - **API 网关**：v2.0 已实现本地 API 网关（axum + ureq），上游 `trae-api-cn.mchost.guru`。端点：`GET /health`（免鉴权）、`GET /status`、`GET /v1/models`（与 `data/api_models.json` 同源，官网同步后无需重启即可见最新列表）、`POST /v1/chat/completions`（OpenAI 协议）、`POST /v1/messages`（Anthropic Messages 协议，F-39）、`POST /v1/responses`（Codex Responses API，F-40 批次4，仅 WB 上游模型）。请求侧统一转 OpenAI 内部格式复用池调度链路，响应侧按协议分别输出；Anthropic 流式事件序列 message_start → content_block_* → message_delta → message_stop，reasoning_content 暂不输出（thinking 块需签名）。账号池 app 无关：Trae 账号入池即被同一网关服务，扣通用积分（product_id 208）。
 - **Codex Responses 投影（F-40，批次4）**：`api_server/wb_responses.rs`（7 单测）——请求投影 instructions→system、input items（message/function_call/function_call_output/reasoning 跳过）→ messages、tools 平铺→function 包裹、max_output_tokens→max_tokens、reasoning.effort→reasoning_effort；流式投影在 `wb_sse.rs` `Protocol::Responses` 分支（response.created → output_item.added → output_text.delta → output_item.done → response.completed，错误→response.failed，无 [DONE] 帧）。Codex CLI `~/.codex/config.toml` 直配：`model_provider` 的 `base_url = "http://127.0.0.1:<port>/v1"`、`wire_api = "responses"`。脱敏沿用全局 wb_sanitize 开关与既有审核退回管线。
+- **积分下发（`credit.rs`，2026-11-30）**：CodeBuddy IDE 每轮对话下方的「缓存命中率」与「积分消耗」只读响应 usage（`genie` 扩展 `parseUsageStepFields` → `rawUsage`；命中率 = 命中/(命中+写入+未命中)，积分 = `firstNonNegativeNumber(raw.credit)` —— **只认单数 `credit`**）。
+  **数据源事实（2026-11-30 实测校正，勿再搞错）**：只有 Qoder 上游 usage 是**复数** `credits`（单数 `credit` 是旧字段恒 0，两值同现取较大者）；Buddy 上游 `/v2/chat/completions` 的 usage **自带单数 `credit`**（非流式原样透传可验证，与官网逐条一致）；Trae 上游 `token_usage` **无任何计费字段**。缓存方面：Trae 只有 prompt/completion/total（2026-10-28 起 `cached_tokens` 恒 0，issue #169）；WB 带 `cache_read_input_tokens`，故命中率只有 Buddy/Qoder 有真实值。
+  **实现**：① `normalize_openai_usage` 补 `prompt_cache_write_tokens` + `cache_creation_input_tokens`（双键，IDE 读两者；仅正值下发），并调 `credit::merge_real_billing` 归一化下发；② `merge_real_billing` 把复数 `credits` 归一为单数 `credit`（IDE 读不到复数是 Qoder 显示 0 的根因），无真实值时**不写任何键**；③ **不做估算**（2026-11-30 决策：Trae 估算误差 3~4 倍、开关已移除），Trae 响应因此不含 `credit`（不是 0）；④ 日志：Buddy/Qoder 成功行走 `log_request_billing` 带 ` credits=`/` orig_credits=`，Trae 行不带。
+
 - **区域路由（F-36，批次4）**：token domain 含 `.workbuddy.ai` → Global 账号，chat 全走 `www.workbuddy.ai`（wb_upstream 双域名常量 + 单测）；billing/积分（credits 三件套）、签到/成长中心（checkin 脚本 `_urls()`）、活动接口（activity_info）、官方用量（usage_official）均按账号区域切换域名；plugin 网关（token refresh）固定 codebuddy.cn 不随区域。
 - **批次5 网关增强（T5.2~T5.6/T5.8）**：
   - **四段模型路由（F-61，`wb_model_route.rs`）**：`data/wb_model_route.json`（aliases/rules/suffixes，可手工维护）→ 四端点统一经 `resolve_wb_target` 解析（别名→自定义通配 `*`/`?` →内置系列 claude-*→glm-5.3/gpt-*→deepseek-v4-pro/o1*→hy4→后缀 `-thinking` 注入 effort=high）；映射目标必须目录命中，全未命中回落原名走 SOLO。

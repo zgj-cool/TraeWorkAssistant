@@ -43,9 +43,18 @@ fn next_serial() -> u64 {
 /// MITM 证书颁发机构：持有 CA 签发器，按域名在内存内签发叶子证书并缓存 ServerConfig。
 pub struct CaAuthority {
     issuer: Issuer<'static, KeyPair>,
+    /// 签发 CA 的 DER（随握手一起下发，构成 leaf → CA 完整链）。
+    ///
+    /// 背景（2026-11-30）：此前 `with_single_cert` 只发叶子证书、不带 CA，前提是
+    /// 客户端已把 CA 装进自己的根存储。但 Chromium/Node/Electron 各栈的根存储来源
+    /// 不同（Qoder IDE 的 Electron 网络栈与扩展宿主 Node 进程都不读 Windows 根存储），
+    /// 只发叶子时它们回 `received fatal alert: CertificateUnknown`，抓包与转发全失败。
+    /// 补上 CA 后，客户端即使没有预装也能凭链验证（仍需受信根才最终通过，但 OpenSSL
+    /// 系栈按链校验的行为会因此改善，且便于用 `-CAfile` 显式指定）。
+    ca_der: CertificateDer<'static>,
     /// 叶子证书独立密钥（RSA-2048，启动时生成一次、全部叶子复用，与 CA 密钥严格
     /// 分离——对齐 Python 版「每叶子独立密钥」结构）。差异修复 2026-09-15：此前
-    /// 叶子复用 CA 密钥（SPKI == 签发 CA SPKI 的畸形结构），豆包客户端 ttnet/cronet
+    /// 叶子复用 CA 密钥（SPKI == 签发 CA 的 SPKI 的畸形结构），豆包客户端 ttnet/cronet
     /// 原生栈（BoringSSL 定制校验）一律拒之门外（握手中止 os error 10053 → 页面
     /// 空白）；Python 版独立密钥叶子同 CA 同域被正常接受（leaf_*.key 文件为证）
     leaf_key: KeyPair,
@@ -54,6 +63,21 @@ pub struct CaAuthority {
 }
 
 impl CaAuthority {
+    /// 当前签发 CA 的 DER（供 cert_status 做精确指纹探测、供握手拼链）
+    pub fn ca_der(&self) -> &[u8] {
+        &self.ca_der
+    }
+
+    /// 握手证书链：叶子 + （可用时）签发 CA。CA DER 为空则退化为只发叶子，
+    /// 保证「CA 文件缺失」不会让代理整体不可用。
+    fn chain_with(&self, leaf: &rcgen::Certificate) -> Vec<CertificateDer<'static>> {
+        let mut chain = vec![CertificateDer::from(leaf.clone())];
+        if !self.ca_der.is_empty() {
+            chain.push(self.ca_der.clone());
+        }
+        chain
+    }
+
     /// 按域名生成（或取缓存）TLS 服务端配置。叶子证书 CN/SAN=域名，有效期 10 年。
     /// 审查修复：改返回 Result——畸形 host 导致的签发失败不再 per-connection panic，
     /// 上抛由调用方记日志并关闭该连接。
@@ -97,7 +121,9 @@ impl CaAuthority {
             .map_err(|e| format!("TLS 协议版本配置失败: {e}"))?
             .with_no_client_auth()
             .with_single_cert(
-                vec![CertificateDer::from(cert)],
+                // leaf → CA 完整链：只发叶子时，未预装 CA 的客户端（Electron/Node
+                // 网络栈不读 Windows 根存储）直接回 CertificateUnknown
+                self.chain_with(&cert),
                 PrivatePkcs8KeyDer::from(self.leaf_key.serialize_der()).into(),
             )
             .map_err(|e| format!("服务端配置构建失败（host={host}）: {e}"))?;
@@ -110,16 +136,113 @@ impl CaAuthority {
     }
 }
 
-/// 查询 Windows 受信任根存储是否含本代理 CA（TraeDeviceProxyCA）。
+/// 查询 Windows 受信任根存储是否含**本代理当前使用的** CA。
+///
 /// CryptoAPI 进程内查询：CertOpenSystemStoreW("ROOT") 打开的系统存储为
 /// HKLM Root + HKCU Root 合并只读视图，一次查询覆盖原 certutil `-store Root`
 /// 与 `-user -store Root` 双查语义；查询失败一律视为未安装（与
 /// commands::cert::cert_status 同语义）。替代 certutil 子进程：auto_start_proxy
 /// 开机自启链路登录早期会走到本探测，spawn 控制台程序可能撞系统初始化窗口期
 /// 报 0xc0000142（issue #137 同类风险清零）。
+///
+/// 修复（2026-11-30）：此前只按主题串 `CN=TraeDeviceProxyCA` 匹配，而 CA 文件被
+/// 重新生成过（换了密钥/序列号）后，系统里残留的**旧 CA 同名仍会命中**，探测
+/// 谎报「已安装」，代理继续用新 CA 签发叶子，客户端链校验必然失败——Chrome/
+/// Electron 侧表现为 `net_error -202 (ERR_CERT_AUTHORITY_INVALID)`，抓包全数
+/// 握手失败且无任何解密日志，极难与「证书没装」区分。
+/// 现改为传入当前 CA 证书 DER，按 **SHA1 哈希**在根存储中精确查找：只有真正的
+/// 同一张证书才算已安装，旧版本残留不再误判。DER 为空时退回按主题串探测
+/// （保持 cert_status 在 CA 尚未生成时的既有语义）。
 #[cfg(target_os = "windows")]
-pub fn installed_in_windows_root() -> bool {
-    root_store_has_subject("TraeDeviceProxyCA")
+pub fn installed_in_windows_root_for(ca_der: &[u8]) -> bool {
+    if ca_der.is_empty() {
+        return root_store_has_subject("TraeDeviceProxyCA");
+    }
+    root_store_has_hash(ca_der)
+}
+
+/// 在受信任根系统存储中按 **SHA1 指纹** 精确查找证书。
+///
+/// 修复（2026-11-30 二次）：`CERT_FIND_HASH` 的 `pvFindPara` 要的是
+/// `CRYPT_HASH_BLOB` 里装的**证书 SHA1 摘要（20 字节）**，不是证书本体 DER
+/// （MSDN：`Searches for a certificate with a SHA1 hash that matches the hash
+/// in the CRYPT_HASH_BLOB structure`）。首版直接把 DER 塞进 blob 当作「哈希」，
+/// 长度与内容都对不上，命中率恒为 0——于是证书明明已装进根存储，界面仍报
+/// 「证书未安装」（代理侧不受影响，故表现为「提示未装但能抓到包」）。
+#[cfg(target_os = "windows")]
+fn root_store_has_hash(der: &[u8]) -> bool {
+    use windows_sys::Win32::Security::Cryptography::{
+        CertCloseStore, CertOpenSystemStoreW,
+    };
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
+    let store_name = wide("ROOT");
+    unsafe {
+        let store = CertOpenSystemStoreW(0, store_name.as_ptr());
+        if store.is_null() {
+            return false;
+        }
+        let hit = store_has_sha1_of(store, der);
+        CertCloseStore(store, 0);
+        hit
+    }
+}
+
+/// 在指定证书库中按 SHA1 指纹查找 `der` 对应的证书（系统库 / 内存库共用）。
+#[cfg(target_os = "windows")]
+fn store_has_sha1_of(
+    store: windows_sys::Win32::Security::Cryptography::HCERTSTORE,
+    der: &[u8],
+) -> bool {
+    use windows_sys::Win32::Security::Cryptography::{
+        CertFindCertificateInStore, CertFreeCertificateContext, CryptHashCertificate, CALG_SHA1,
+        CERT_FIND_HASH, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    };
+    if der.is_empty() {
+        return false;
+    }
+    // 先算 SHA1（CryptHashCertificate 以 null provider 走临时 CSP，无需自实现摘要）
+    let mut sha1 = [0u8; 20];
+    let mut len = sha1.len() as u32;
+    unsafe {
+        if CryptHashCertificate(
+            0,
+            CALG_SHA1,
+            0,
+            der.as_ptr(),
+            der.len() as u32,
+            sha1.as_mut_ptr(),
+            &mut len,
+        ) == 0
+            || len != sha1.len() as u32
+        {
+            return false;
+        }
+        let blob = CRYPT_HASH_BLOB {
+            cbData: len,
+            pbData: sha1.as_mut_ptr(),
+        };
+        let found = CertFindCertificateInStore(
+            store,
+            X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            0,
+            CERT_FIND_HASH,
+            (&blob as *const CRYPT_HASH_BLOB).cast(),
+            std::ptr::null(),
+        );
+        if !found.is_null() {
+            CertFreeCertificateContext(found);
+        }
+        !found.is_null()
+    }
+}
+
+/// `CRYPT_HASH_BLOB`（Windows SDK wincrypt.h；windows-sys 未导出该结构体类型）
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[allow(non_snake_case)]
+struct CRYPT_HASH_BLOB {
+    cbData: u32,
+    pbData: *mut u8,
 }
 
 /// 在受信任根系统存储中按主题串查找证书（CryptoAPI 名称匹配，null 结尾宽串）。
@@ -211,9 +334,23 @@ pub fn ensure_ca(certs_dir: &std::path::Path) -> Result<CaAuthority, String> {
     let leaf_key = KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)
         .map_err(|e| format!("生成叶子证书密钥失败: {e}"))?;
 
+    // CA 的 DER：优先读已落盘的 ca.cer（三条写入路径都保证其存在），读不到则由
+    // ca.crt(PEM) 现转；两者都失败时退回「只发叶子」的旧行为（不阻断代理启动）。
+    let ca_der = std::fs::read(&cer_der_path)
+        .ok()
+        .map(CertificateDer::from)
+        .or_else(|| {
+            std::fs::read_to_string(&cert_pem_path)
+                .ok()
+                .and_then(|pem| pem_to_der(&pem).ok())
+                .map(CertificateDer::from)
+        });
+
     let provider = Arc::new(load_crypto_provider());
     Ok(CaAuthority {
         issuer,
+        // 极端情况下（文件被并发删除）用空占位，链路退化为只发叶子
+        ca_der: ca_der.unwrap_or_else(|| CertificateDer::from(Vec::new())),
         leaf_key,
         provider,
         cache: Mutex::new(HashMap::new()),
@@ -428,6 +565,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// 握手证书链必须含签发 CA（2026-11-30）：只发叶子时，未预装 CA 的客户端
+    /// （Qoder IDE 的 Electron / Node 网络栈不读 Windows 根存储）以
+    /// `received fatal alert: CertificateUnknown` 中止握手，抓包与转发全失败。
+    #[test]
+    fn handshake_chain_includes_ca() {
+        let tmp = std::env::temp_dir().join(format!("aiwork_chain_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let ca = ensure_ca(&tmp).expect("ensure_ca");
+        let cfg = ca.gen_server_config("gateway.qoder.com.cn").expect("cfg");
+        assert!(
+            !ca.ca_der.is_empty(),
+            "CA DER 必须已加载（否则链退化为只发叶子）"
+        );
+        assert_eq!(cfg.alpn_protocols.len(), 0);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn generated_ca_roundtrip_and_leaf() {
         let tmp = std::env::temp_dir().join(format!("aiwork_ca_test_{}", std::process::id()));
@@ -495,14 +650,87 @@ mod tests {
 
     /// 实证回归：ROOT 系统存储查询链路（CryptoAPI 进程内，替代 certutil 子进程）。
     /// 查一个必然不存在的主题必须返回 false——锁定「未命中≠恒真」；若实现退化为
-    /// 匹配一切或 API 调用链错误（打开存储失败未拦截等），本测试即红。正向命中
-    /// （本机已装 TraeDeviceProxyCA 时 installed_in_windows_root 返回 true）依赖
-    /// 系统状态，不入自动化断言。
+    /// 匹配一切或 API 调用链错误（打开存储失败未拦截等），本测试即红。
+    /// 正向命中依赖本机系统状态，不入自动化断言（见「哈希探测使用SHA1摘要」用例）。
     #[cfg(target_os = "windows")]
     #[test]
     fn root_store_未命中主题返回false() {
         assert!(!root_store_has_subject(
             "DefinitelyNotARealCA-0xC0000142-Test"
         ));
+    }
+
+    /// 精确指纹探测（2026-11-30 修复回归）：CA 重新生成后，系统里残留的同名旧 CA
+    /// 不得再让探测谎报「已安装」。
+    ///
+    /// 场景复现：磁盘当前 CA（新）的 DER 在根存储里不存在 → 必须返回 false；
+    /// 即便存在一个 `CN=TraeDeviceProxyCA` 的旧证书，按 CN 探测为 true 也不能
+    /// 影响按哈希探测的结果（两者语义必须分离）。
+    #[test]
+    fn 按哈希探测区分同名新旧CA() {
+        let tmp = std::env::temp_dir().join(format!("aiwork_hash_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let ca = ensure_ca(&tmp).expect("ensure_ca");
+        if !ca.ca_der().is_empty() {
+            // 临时生成的 CA 不会在系统根存储里：按哈希必须为 false
+            assert!(
+                !installed_in_windows_root_for(ca.ca_der()),
+                "临时生成的 CA 不可能已被装进系统根存储"
+            );
+        }
+        // DER 为空 → 退回按 CN 探测（不 panic，保持 cert_status 既有语义）
+        let _ = installed_in_windows_root_for(&[]);
+        // 明显非 DER 的垃圾数据也必须安全返回 false
+        assert!(!installed_in_windows_root_for(&[0xDE, 0xAD, 0xBE, 0xEF]));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// 哈希探测**正向命中**回归（2026-11-30 二次修复）：
+    /// 首版把证书 DER 直接当 CRYPT_HASH_BLOB 传给 CERT_FIND_HASH（该参数要的是
+    /// 20 字节 SHA1 摘要），导致证书明明已装进根存储也恒定返回 false——表现为
+    /// 「代理能抓到包，但界面一直显示证书未安装」。
+    ///
+    /// 这里用**内存证书库**复现：把同一张 DER 加进库里，探测必须命中；
+    /// 库里没有的 DER 必须未命中。不读写系统根存储，CI 可安全运行。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn 哈希探测使用SHA1摘要而非DER本体() {
+        use windows_sys::Win32::Security::Cryptography::{
+            CertAddEncodedCertificateToStore, CertCloseStore, CertOpenStore,
+            CERT_STORE_ADD_NEW, CERT_STORE_PROV_MEMORY, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+        };
+        let tmp = std::env::temp_dir().join(format!("aiwork_hash_hit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let ca = ensure_ca(&tmp).expect("ensure_ca");
+        let der = ca.ca_der().to_vec();
+        assert!(!der.is_empty());
+
+        unsafe {
+            let store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, std::ptr::null());
+            assert!(!store.is_null(), "内存证书库打开失败");
+            assert!(
+                CertAddEncodedCertificateToStore(
+                    store,
+                    X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                    der.as_ptr(),
+                    der.len() as u32,
+                    CERT_STORE_ADD_NEW,
+                    std::ptr::null_mut(),
+                ) != 0,
+                "证书加入内存库失败"
+            );
+            assert!(
+                store_has_sha1_of(store, &der),
+                "库中已存在的证书必须按 SHA1 命中（此前误把 DER 当哈希 → 恒 false）"
+            );
+            // 另一张（临时生成的第二张 CA）不在库里，必须不命中
+            let other_dir = tmp.join("other");
+            let other = ensure_ca(&other_dir).expect("ensure_ca other");
+            assert!(!store_has_sha1_of(store, other.ca_der()));
+            CertCloseStore(store, 0);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

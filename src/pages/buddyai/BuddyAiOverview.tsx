@@ -16,6 +16,7 @@ import PageHeader from '../../components/PageHeader';
 import { api } from '../../lib/tauri';
 import { useAppStore } from '../../store';
 import { useIsDark } from '../../lib/useIsDark';
+import { useCreditsExpiryDays } from '../../hooks/useCreditsExpiryDays';
 import type { AppLocate, BuddyAiAccountView, ViewKey, WbCheckinRecord } from '../../types';
 
 /**
@@ -44,6 +45,8 @@ export default function BuddyAiOverview() {
   const setView = useAppStore((s) => s.setView);
   const settings = useAppStore((s) => s.settings);
   const proxy = useAppStore((s) => s.proxy);
+  // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days
+  const expiryDays = useCreditsExpiryDays();
   const isDark = useIsDark();
   const [accounts, setAccounts] = useState<BuddyAiAccountView[]>([]);
   const [records, setRecords] = useState<WbCheckinRecord[]>([]);
@@ -103,7 +106,7 @@ export default function BuddyAiOverview() {
   const usable = accounts.filter((a) => a.has_credential && !a.needs_relogin).length;
   const withBalance = accounts.filter((a) => a.credits_balance != null);
   const totalBalance = withBalance.reduce((s, a) => s + (a.credits_balance ?? 0), 0);
-  // 凭证告警：需重新登录 / 无凭证 / token 24h 内将过期（含已过期）+ 积分包 7 日内将过期包数（仍有剩余，镜像国内口径）
+  // 凭证告警：需重新登录 / 无凭证 / token 24h 内将过期（含已过期）+ 到期提醒窗口内将过期包数（仍有剩余，镜像国内口径）
   const nowSec = Math.floor(Date.now() / 1000);
   const tokenSoon = accounts.filter(
     (a) => a.has_credential && a.access_token_expires_at != null && a.access_token_expires_at <= nowSec + 86400,
@@ -112,10 +115,10 @@ export default function BuddyAiOverview() {
     (n, a) =>
       n +
       (a.credits_packages ?? []).filter(
-        // 与积分看板 pkgSoon 同口径：未来 7 天窗口（补 > nowSec 下界——
+        // 与积分看板 pkgSoon 同口径：未来到期窗口（补 > nowSec 下界——
         // 原判定把已过期包也计入告警，会持续挂在提醒卡上）
         (p) =>
-          p.expire_secs != null && p.expire_secs > nowSec && p.expire_secs <= nowSec + 7 * 86400 && p.remain > 0,
+          p.expire_secs != null && p.expire_secs > nowSec && p.expire_secs <= nowSec + expiryDays * 86400 && p.remain > 0,
       ).length,
     0,
   );
@@ -272,7 +275,7 @@ export default function BuddyAiOverview() {
         <StatCard
           label="凭证告警"
           value={alertCount}
-          hint={`需重登/无凭证 ${accounts.filter((a) => !a.has_credential || a.needs_relogin).length} · token 24h 内过期 ${tokenSoon} · 积分包 7 日内过期 ${pkgSoon}`}
+          hint={`需重登/无凭证 ${accounts.filter((a) => !a.has_credential || a.needs_relogin).length} · token 24h 内过期 ${tokenSoon} · 积分包 ${expiryDays} 日内过期 ${pkgSoon}`}
           tone={alertCount > 0 ? 'red' : 'slate'}
         />
       </div>
