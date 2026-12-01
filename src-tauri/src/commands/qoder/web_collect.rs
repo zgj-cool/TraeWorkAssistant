@@ -56,7 +56,7 @@ const SCRIPT_TEMPLATE: &str = r##"
   var PORT = __PORT__, TOKEN = "__TOKEN__";
   var ENDPOINT = "http://127.0.0.1:" + PORT + "/ingest?token=" + TOKEN;
   var PAGE_SIZE = 500, MAX_PAGES = 20, DAYS = 31;
-  var done = false, tries = 0;
+  var done = false, tries = 0, emptyTries = 0;
 
   // 模型字段宽容解析：上游字段名不固定（字符串或 {name/code} 对象均兼容）。
   // 2026-11-26 字段探针实测 Qoder histories 无 model 字段，模型在 model_category。
@@ -175,12 +175,34 @@ const SCRIPT_TEMPLATE: &str = r##"
     try {
       var res = await collect();
       if (res.error) {
+        emptyTries = 0;
         if ((res.error === 401 || res.error === 403) && tries === 1) {
           toast("请先在本窗口登录 Qoder，登录后自动获取（无需其他操作）", false);
         }
         return;
       }
-      if (!res.records || !res.records.length) return;
+      if (!res.records || !res.records.length) {
+        // 接口 200 但 0 条：企业成员（org_member）常见——登录成功但组织额度
+        // 还没产生个人消耗。旧版在这里直接 return，于是窗口一直挂到超时、
+        // 用户手动关闭只会得到「未完成采集」。现在用 meInfo 确认真实登录后
+        // 立即回传空结果并关窗；访客态若也回 200 空表则靠连续次数兜底。
+        emptyTries++;
+        if (emptyTries < 2) return; // 连续两次空表才收尾（防登录跳转瞬间的临时空响应误判）
+        var me0 = null;
+        try { me0 = await meInfo(); } catch (e) {}
+        var loggedIn = !!(me0 && (me0.uid || me0.email));
+        // 未登录时接口回 401（不会走到这里）；若某版本对访客也回 200 空表，
+        // 则最多等 10 轮（约 40s）再收尾，避免登录途中被误关
+        if (!loggedIn && emptyTries < 10) return;
+        done = true;
+        clearInterval(timer);
+        var emptyBody = JSON.stringify({ records: [], me: me0, empty: true, grabbed_at_ms: Date.now(), href: location.href });
+        try {
+          await fetch(ENDPOINT, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain" }, body: emptyBody });
+        } catch (e) {}
+        toast("已登录；近 31 天无用量记录，窗口即将关闭", true);
+        return;
+      }
       done = true;
       clearInterval(timer);
       var me = null;
@@ -413,6 +435,27 @@ fn aggregate(records: &[Value]) -> Value {
         "daily": daily_out,
         "models": models_out,
     })
+}
+
+/// 空结果占位桶：「已登录但近 31 天 0 条」也要进 accounts，否则前端一直显示
+/// 「未采集」，而「刷新数据」只遍历 accounts（静默重采候选集）→ 该账号永远
+/// 不会被重采。数据为 31 天零填充（records_total=0），不改动任何用量口径。
+fn empty_account_payload(account_id: &str, acct_name: &str, me: &Value, verified: bool) -> Value {
+    let mut out = aggregate(&[]);
+    out["status"] = json!("empty");
+    out["account_id"] = json!(account_id);
+    out["account_name"] = json!(acct_name);
+    out["account_hint"] = if me.is_null() {
+        Value::Null
+    } else {
+        json!({
+            "uid": me.get("uid").cloned().unwrap_or(json!("")),
+            "email": me.get("email").cloned().unwrap_or(json!("")),
+            "name": me.get("name").cloned().unwrap_or(json!("")),
+        })
+    };
+    out["verified"] = json!(verified);
+    out
 }
 
 // ── 多账号存储（accounts 桶 + 全池汇总）──────────────────────────────────
@@ -712,6 +755,13 @@ pub fn qoder_web_collect_start(
     // 已存登录态（上次采集导出的 cookie）：有则先注入，页面直接处于登录态
     let saved_cookies = super::web_cookies::load(&state.data_dir, &account_id);
     let has_saved = saved_cookies.as_ref().is_some_and(|c| !c.is_empty());
+    // 静默刷新必须有已存登录态：否则隐藏窗口只会空等 90s 且用户看不到任何反馈
+    if silent && !has_saved {
+        COLLECT_RUNNING.store(false, Ordering::SeqCst);
+        return Err(format!(
+            "账号「{acct_name}」尚无官网登录态，请点「官网采集」登录一次"
+        ));
+    }
     // 残留窗口（上次异常退出）先关掉，避免 label 冲突
     if let Some(w) = app.get_webview_window(COLLECT_LABEL) {
         let _ = w.close();
@@ -813,7 +863,20 @@ pub fn qoder_web_collect_start(
         let deadline = Instant::now() + budget;
         let mut payload: Option<Value> = None;
         let mut saw_bad_token = false;
-        while Instant::now() < deadline && !COLLECT_CANCEL.load(Ordering::SeqCst) {
+        // 用户关闭窗口后留 1.5s 缓冲：脚本可能刚 POST 完、接收线程还没 accept，
+        // 立刻退出会丢掉已取到的数据（表现为「手动关闭也没采集到」）
+        let mut cancel_since: Option<Instant> = None;
+        loop {
+            if Instant::now() >= deadline {
+                break;
+            }
+            if COLLECT_CANCEL.load(Ordering::SeqCst) {
+                match cancel_since {
+                    None => cancel_since = Some(Instant::now()),
+                    Some(t) if t.elapsed() >= Duration::from_millis(1500) => break,
+                    _ => {}
+                }
+            }
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -847,66 +910,107 @@ pub fn qoder_web_collect_start(
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                if records.is_empty() {
-                    Err("采集到 0 条记录（近 31 天无用量或尚未登录）".to_string())
-                } else {
-                    let me = v.get("me").cloned().unwrap_or(Value::Null);
-                    let me_uid = me
-                        .get("uid")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    if !expect_uid.is_empty() && !me_uid.is_empty() && me_uid != expect_uid {
-                        let hint = me.get("email").and_then(Value::as_str).unwrap_or("");
-                        Err(format!(
-                            "当前登录的不是账号「{acct_name}」（登录 uid {me_uid}{} 与池内不一致），\
-                             已放弃本次采集；请在该窗口退出登录后重新登录目标账号",
-                            if hint.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" / {hint}")
-                            }
-                        ))
-                    } else {
-                        let mut out = aggregate(&records);
-                        out["account_id"] = json!(account_id);
-                        out["account_name"] = json!(acct_name);
-                        out["account_hint"] = if me.is_null() {
-                            Value::Null
+                let me = v.get("me").cloned().unwrap_or(Value::Null);
+                let me_uid = me
+                    .get("uid")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                // 页面已确认「登录成功但接口 0 条」（企业成员常见）：不算失败，
+                // 否则窗口永不自动关闭、手关后只报「未完成采集」。空结果不写桶，
+                // 避免把该账号既有采集数据清空。
+                let empty_ok = v.get("empty").and_then(Value::as_bool).unwrap_or(false);
+                if !expect_uid.is_empty() && !me_uid.is_empty() && me_uid != expect_uid {
+                    let hint = me.get("email").and_then(Value::as_str).unwrap_or("");
+                    Err(format!(
+                        "当前登录的不是账号「{acct_name}」（登录 uid {me_uid}{} 与池内不一致），\
+                         已放弃本次采集；请在该窗口退出登录后重新登录目标账号",
+                        if hint.is_empty() {
+                            String::new()
                         } else {
-                            json!({
-                                "uid": me.get("uid").cloned().unwrap_or(json!("")),
-                                "email": me.get("email").cloned().unwrap_or(json!("")),
-                                "name": me.get("name").cloned().unwrap_or(json!("")),
-                            })
-                        };
-                        // verified = 页面能给出 uid 且与池内一致；无法判定时 fail-open（保留结果但标未校验）
-                        out["verified"] = json!(!expect_uid.is_empty() && !me_uid.is_empty());
-                        upsert_account(&data_dir, &account_id, &out);
-                        // 行级会话明细另桶落盘（SessionsTab Qoder 页优先数据源）
-                        let sessions = session_rows_of(&records);
-                        upsert_account_sessions(&data_dir, &account_id, &acct_name, &sessions);
+                            format!(" / {hint}")
+                        }
+                    ))
+                } else if records.is_empty() {
+                    if !empty_ok {
+                        Err("采集到 0 条记录（近 31 天无用量或尚未登录）".to_string())
+                    } else {
+                        // 「已登录但 0 条」也要在 accounts 注册一个占位桶，否则前端
+                        // 永远显示「未采集」，而「刷新数据」只遍历 accounts（= 静默
+                        // 重采候选集）→ 该账号永远不会被重采，只能手动进 Webview。
+                        // 已有桶（曾采到过数据）不覆盖，避免临时空表把历史清零。
+                        let verified = !expect_uid.is_empty() && !me_uid.is_empty();
+                        let out = empty_account_payload(&account_id, &acct_name, &me, verified);
+                        let has_bucket = load_store(&data_dir)
+                            .get("accounts")
+                            .and_then(Value::as_object)
+                            .map(|m| m.contains_key(&account_id))
+                            .unwrap_or(false);
+                        if !has_bucket {
+                            upsert_account(&data_dir, &account_id, &out);
+                        }
                         fs_utils::app_log(
                             &data_dir,
                             &format!(
-                                "qoder: 官网用量采集成功（账号 {}，{} 条，近 31 天，verified={}）",
-                                acct_name,
-                                records.len(),
-                                !expect_uid.is_empty() && !me_uid.is_empty()
+                                "qoder: 官网采集已登录但近 31 天无用量（账号 {acct_name}，uid={me_uid}，已注册采集账号）"
                             ),
                         );
                         Ok(out)
                     }
+                } else {
+                    let mut out = aggregate(&records);
+                    out["account_id"] = json!(account_id);
+                    out["account_name"] = json!(acct_name);
+                    out["account_hint"] = if me.is_null() {
+                        Value::Null
+                    } else {
+                        json!({
+                            "uid": me.get("uid").cloned().unwrap_or(json!("")),
+                            "email": me.get("email").cloned().unwrap_or(json!("")),
+                            "name": me.get("name").cloned().unwrap_or(json!("")),
+                        })
+                    };
+                    // verified = 页面能给出 uid 且与池内一致；无法判定时 fail-open（保留结果但标未校验）
+                    out["verified"] = json!(!expect_uid.is_empty() && !me_uid.is_empty());
+                    upsert_account(&data_dir, &account_id, &out);
+                    // 行级会话明细另桶落盘（SessionsTab Qoder 页优先数据源）
+                    let sessions = session_rows_of(&records);
+                    upsert_account_sessions(&data_dir, &account_id, &acct_name, &sessions);
+                    fs_utils::app_log(
+                        &data_dir,
+                        &format!(
+                            "qoder: 官网用量采集成功（账号 {}，{} 条，近 31 天，verified={}）",
+                            acct_name,
+                            records.len(),
+                            !expect_uid.is_empty() && !me_uid.is_empty()
+                        ),
+                    );
+                    Ok(out)
                 }
             }
             None => {
                 if saw_bad_token {
                     fs_utils::app_log(&data_dir, "qoder: 官网采集回传 token 校验失败（已丢弃）");
                 }
+                let cancelled = COLLECT_CANCEL.load(Ordering::SeqCst);
+                fs_utils::app_log(
+                    &data_dir,
+                    &format!(
+                        "qoder: 官网采集未收到回传（账号 {}，{}）",
+                        acct_name,
+                        if cancelled {
+                            "窗口已被手动关闭"
+                        } else {
+                            "等待超时"
+                        }
+                    ),
+                );
                 let hint = if silent {
                     "登录态已过期或官网未取到数据，请手动点「官网采集」重新登录"
+                } else if cancelled {
+                    "采集窗口已关闭且未回传数据（尚未登录或页面未取到用量），请重新点「官网采集」"
                 } else {
-                    "未完成采集（窗口已关闭或 240s 内未登录/未取到数据）"
+                    "未完成采集（240s 内未登录/未取到数据）"
                 };
                 Err(hint.to_string())
             }
@@ -936,14 +1040,29 @@ pub fn qoder_web_collect_start(
             let _ = w.close();
         }
         let ev = match &result {
-            Ok(p) => json!({
-                "ok": true,
-                "silent": silent,
-                "account_id": p.get("account_id"),
-                "account_name": p.get("account_name"),
-                "records_total": p.get("records_total"),
-                "summary": p.get("summary"),
-            }),
+            Ok(p) => {
+                let empty = p
+                    .get("records_total")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    == 0;
+                json!({
+                    "ok": true,
+                    "silent": silent,
+                    "account_id": p.get("account_id"),
+                    "account_name": p.get("account_name"),
+                    "records_total": p.get("records_total"),
+                    // 0 条时前端按此文案展示「已登录但无用量」，而不是「已采集（0 条）」
+                    "message": if empty {
+                        json!(format!(
+                            "账号「{acct_name}」已登录，但近 31 天官网无用量记录"
+                        ))
+                    } else {
+                        Value::Null
+                    },
+                    "summary": p.get("summary"),
+                })
+            }
             Err(e) => json!({
                 "ok": false,
                 "silent": silent,
@@ -1416,6 +1535,29 @@ mod tests {
         let accounts = view["accounts"].as_array().unwrap();
         assert!(accounts.iter().all(|a| a["verified"] == json!(true)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 空结果占位桶：账号要进 accounts（前端不再显示「未采集」），否则「刷新数据」
+    /// 因候选集为空而永不静默重采（用户只能再进 Webview 登录一次）
+    #[test]
+    fn empty_payload_registers_account_for_silent_refresh() {
+        let me = json!({"uid": "u1", "email": "a@b.c", "name": "企业号"});
+        let p = empty_account_payload("qd-x", "企业号", &me, true);
+        assert_eq!(p["status"], json!("empty"));
+        assert_eq!(p["records_total"], json!(0));
+        assert_eq!(p["billed_total"], json!(0.0));
+        assert_eq!(p["daily"].as_array().unwrap().len(), 31, "31 天零填充");
+        assert_eq!(p["account_hint"]["uid"], json!("u1"));
+        assert_eq!(p["verified"], json!(true));
+
+        let view = aggregate_store(&json!({"accounts": {"qd-x": p}}));
+        assert_eq!(view["accounts_total"], json!(1));
+        assert_eq!(view["records_total"], json!(0));
+        assert_eq!(view["summary"]["usage_today"], json!(0.0));
+        let a = &view["accounts"][0];
+        assert_eq!(a["account_id"], json!("qd-x"));
+        assert_eq!(a["account_name"], json!("企业号"));
+        assert_eq!(a["records_total"], json!(0));
     }
 
     /// 官网行级明细 → 会话查询：区间/uid/model 过滤、分页夹取、models 清单、未采集 → None

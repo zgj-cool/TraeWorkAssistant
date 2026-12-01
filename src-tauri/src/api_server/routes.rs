@@ -2619,7 +2619,10 @@ fn stream_chat(
                         // 对冲计数落定 + guard 重绑（接管时生效账号 = 对冲账号）；
                         // 后续记账/日志/粘性绑定均以生效账号 win_uid 为准
                         guard = settle_trae_hedge(&state, &mut win, guard, &picked.uid);
-                        let TraeRaceWin { lines: win_lines, uid: win_uid, upstream_hdr, .. } = win;
+                        let TraeRaceWin {
+                            lines: win_lines, uid: win_uid, upstream_hdr,
+                            billing_session_id, ..
+                        } = win;
                         // 首行打点包装：首次成功读到上游行即记录 ttfb（0 哨兵防重复
                         // 覆盖；叠加首字超时包装，语义为「请求发起 → 首行到达」）
                         let lines = {
@@ -2634,13 +2637,65 @@ fn stream_chat(
                                 l
                             })
                         };
+                        // Trae 轮末积分结算（官方客户端同款 `get_session_usage`）：
+                        // 上游 SSE 没有计费字段，官方客户端是每轮结束后轮询账单接口；
+                        // 结算器只在**轮末**（无 tool_calls 的最终答复）查询一次该轮累计
+                        // 总消耗并注入最后一个 usage chunk。只有 OpenAI 出口需要，
+                        // 查不到则原流不变。请求日志不记录 Trae 积分。
+                        let credit_settle: Option<Box<dyn Fn() -> Option<f64> + Send>> =
+                            if matches!(proto, Protocol::OpenAi | Protocol::OpenAiText) {
+                                // 账单键必须与生效请求一致：主请求胜出用主请求
+                                // converted 的 session_id；对冲接管用对冲请求体带出的
+                                // billing_session_id（两者按各自账号 uid 派生，不可混用）
+                                let sid = if win_uid == picked.uid {
+                                    super::credit::session_id_from_body(&converted)
+                                } else {
+                                    billing_session_id.clone()
+                                };
+                                // 对冲接管时生效账号是 win_uid，取它的最新 JWT
+                                let jwt = if win_uid == picked.uid {
+                                    Some(picked.jwt.clone())
+                                } else {
+                                    state.pool.pick_by_uid(&win_uid, true).map(|a| a.jwt)
+                                };
+                                match (sid, jwt) {
+                                    (Some(sid), Some(jwt)) => {
+                                        let state_log = state.clone();
+                                        Some(Box::new(move || {
+                                            let credit = super::credit::fetch_trae_session_credit(
+                                                &jwt, &sid,
+                                            );
+                                            if state_log
+                                                .debug_enabled
+                                                .load(std::sync::atomic::Ordering::Relaxed)
+                                            {
+                                                state_log.logger.log_debug_line(format!(
+                                                    "[DEBUG] trae credit settle sid={sid} \
+                                                     credit={credit:?}"
+                                                ));
+                                            }
+                                            credit
+                                        }))
+                                    }
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
                         // ttfb 包装产物为普通迭代器 → 桥接回可中断行源
                         // （转发线程复用；转换循环的停滞期断连轮询语义不变）
-                        let lines = super::wb_upstream::InterruptibleLines::from_iterator(
-                            Box::new(lines) as Box<dyn Iterator<Item = String> + Send>,
-                        );
+                        let lines: Box<dyn Iterator<Item = String> + Send> =
+                            match credit_settle {
+                                Some(settle) => super::sse::lines_with_credit_settle(
+                                    Box::new(lines),
+                                    settle,
+                                ),
+                                None => Box::new(lines),
+                            };
+                        let lines = super::wb_upstream::InterruptibleLines::from_iterator(lines);
                         // 连接成功 → 开始流式转换，mid-stream error 只冷却不轮换
-                        // Trae 池上游无计费字段：出口不下发 credit（不估算、不填 0）
+                        // 积分：上游 SSE 无计费字段，由上方 credit_settle 在完成事件前
+                        // 查询真实账单并注入最后一个 usage（查不到则不下发，不填 0）
                         let (error_info, sent_any, up_usage) = match proto {
                             Protocol::OpenAi => {
                                 let (e, s, u) = sse::stream_convert_lines(
@@ -2816,7 +2871,8 @@ fn stream_chat(
                                 state.trae_sticky.bind(&sticky_key, &win_uid, &sticky_conv, now_ts() as i64);
                                 state.trae_sticky.save(&state.data_dir);
                             }
-                            // Trae 池上游无计费字段：日志不带积分列（不估算、不填 0）
+                            // Trae 积分不落请求日志：一轮多次请求无法按行统计，
+                            // 客户端只取轮末那一次 usage.credit
                             state.logger.log_request_ttfb(
                                 "trae", "POST", proto.log_path(), &model, stream,
                                 200, &win_uid, duration_ms, ttfb_ms, &key_name,
@@ -3304,6 +3360,29 @@ async fn aggregate_chat(
                                     );
                                     break; // 换号
                                 }
+                                // 非流式轮末结算：仅当本轮已结束（最终答复无 tool_calls）
+                                // 才查询该轮总消耗并注入 usage.credit；中间工具调用步跳过。
+                                let mut r = r;
+                                if matches!(proto, Protocol::OpenAi | Protocol::OpenAiText)
+                                    && !response_has_tool_calls(&r)
+                                {
+                                    if let Some(sid) =
+                                        super::credit::session_id_from_body(&converted)
+                                    {
+                                        if let Some(credit) =
+                                            super::credit::fetch_trae_session_credit(
+                                                &picked.jwt, &sid,
+                                            )
+                                        {
+                                            if let Some(usage) =
+                                                r.get_mut("usage").and_then(Value::as_object_mut)
+                                            {
+                                                usage.insert("credit".into(), json!(credit));
+                                                usage.insert("credits".into(), json!(credit));
+                                            }
+                                        }
+                                    }
+                                }
                                 // 用量记账（成功：token 数从聚合响应 usage 提取）
                                 let (pt, ct) = r.get("usage").map(extract_tokens).unwrap_or((0, 0));
                                 // M4 审查修复：缓存读 tokens 旁路入账（未下发得 0 不入账）
@@ -3321,6 +3400,7 @@ async fn aggregate_chat(
                                     state.trae_sticky.bind(&sticky_key, &picked.uid, &sticky_conv, now_ts() as i64);
                                     state.trae_sticky.save(&state.data_dir);
                                 }
+                                // Trae 积分不落请求日志（一轮多次请求无法按行统计）
                                 state.logger.log_request(
                                     "trae", "POST", proto.log_path(), &model, stream,
                                     200, &picked.uid, duration_ms, &key_name,
@@ -3664,6 +3744,9 @@ struct TraeHedgeLease {
     counter: Arc<std::sync::atomic::AtomicU32>,
     /// 对冲请求的上游响应头摘要（空 = 建连后未捕获）；对冲接管时用于空完成取证
     upstream_hdr: String,
+    /// 对冲请求体的 `session_id`（按对冲账号 uid 派生，与主请求不同）；
+    /// 对冲接管时积分结算必须用它查账单，不能用主请求的 session_id
+    billing_session_id: Option<String>,
 }
 
 impl TraeHedgeLease {
@@ -3674,6 +3757,7 @@ impl TraeHedgeLease {
             uid: uid.to_string(),
             counter,
             upstream_hdr: String::new(),
+            billing_session_id: None,
         }
     }
 }
@@ -3697,6 +3781,9 @@ struct TraeRaceWin {
     /// 生效请求的上游响应头摘要：主请求胜出 → 主请求摘要；对冲接管 → 对冲侧
     /// 摘要（未捕获时降级保留主请求摘要）。空完成日志取证用
     upstream_hdr: String,
+    /// 生效请求的账单 `session_id`：仅对冲接管时由对冲请求体带出；
+    /// None = 主请求胜出，沿用主请求 converted 里的 session_id
+    billing_session_id: Option<String>,
 }
 
 /// 首字竞速（Trae 池，镜像 wb_route::race_first_byte）：对冲关闭（阈值 0）
@@ -3736,6 +3823,7 @@ fn race_trae_first_byte(
             hedge: None,
             takeover: false,
             upstream_hdr: primary_hdr,
+            billing_session_id: None,
         });
     }
     let state2 = state.clone();
@@ -3780,6 +3868,8 @@ fn race_trae_first_byte(
         if sanitize {
             let _ = super::wb_payload::apply_tool_alias_forward(&mut converted2, tool_alias_rules);
         }
+        // 积分结算用对冲请求自己的 session_id（按对冲账号 uid 派生）
+        lease.billing_session_id = super::credit::session_id_from_body(&converted2);
         let (reader2, hdr2) = make_upstream_request(
             &picked2.jwt,
             &picked2.uid,
@@ -3811,12 +3901,21 @@ fn race_trae_first_byte(
                     }
                 }
             }
+            // 对冲接管时账单键必须取对冲请求的 session_id（主/对冲按各自 uid 派生）
+            let billing_session_id = if out.takeover {
+                out.hedge
+                    .as_ref()
+                    .and_then(|l| l.billing_session_id.clone())
+            } else {
+                None
+            };
             Ok(TraeRaceWin {
                 lines: out.lines,
                 uid,
                 hedge: out.hedge,
                 takeover: out.takeover,
                 upstream_hdr,
+                billing_session_id,
             })
         }
         Err(()) => Err(()),
@@ -4126,6 +4225,29 @@ fn uuid_like_id() -> String {
     buf[0..8].copy_from_slice(&seed.to_le_bytes());
     buf[8..16].copy_from_slice(&(seed.wrapping_add(0x9e3779b97f4a7c15)).to_le_bytes());
     buf.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// 聚合响应是否包含工具调用（= 本轮尚未结束，客户端还会继续请求）。
+///
+/// 非流式轮末结算用：只有最终答复（无 tool_calls）才查询并下发该轮总消耗。
+fn response_has_tool_calls(r: &Value) -> bool {
+    // OpenAI chat：message.tool_calls / function_call
+    let chat = r
+        .pointer("/choices/0/message/tool_calls")
+        .and_then(Value::as_array)
+        .map_or(false, |a| !a.is_empty())
+        || r.pointer("/choices/0/message/function_call")
+            .map_or(false, |v| !v.is_null());
+    // Anthropic：content 块中的 tool_use
+    let anthropic = r
+        .get("content")
+        .and_then(Value::as_array)
+        .map_or(false, |blocks| {
+            blocks
+                .iter()
+                .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+        });
+    chat || anthropic
 }
 
 fn safe_slice(s: &str, n: usize) -> &str {

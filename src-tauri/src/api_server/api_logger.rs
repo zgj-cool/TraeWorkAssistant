@@ -227,7 +227,7 @@ impl ApiLogger {
         )
     }
 
-    /// 记录一条 API 请求日志（带上游积分双口径，Qoder 池用）：
+    /// 记录一条 API 请求日志（带上游积分双口径，Qoder / Trae 池用）：
     /// `credits` = 上游实扣积分；`original_credits` = 峰谷折扣前原价（均 Option，
     /// None 不输出该字段，旧格式兼容）。仅在实际拿到上游 usage 的终局行记录，
     /// 调度早退/上游未下发 usage 的行不带该字段（不伪造）。
@@ -306,7 +306,7 @@ impl ApiLogger {
             Some(e) => format!(" error={}", sanitize_log_value(e)),
             None => String::new(),
         };
-        // 积分双口径（Qoder 池终局行）：四位小数钳制防 f64 Display 长出
+        // 积分双口径（Qoder / Trae 终局行）：四位小数钳制防 f64 Display 长出
         // 浮点尾数（0.30000000000000004）撑长日志行；缺值不输出字段
         let credit_part = match credits {
             Some(c) => format!(" credits={}", round_credit(c)),

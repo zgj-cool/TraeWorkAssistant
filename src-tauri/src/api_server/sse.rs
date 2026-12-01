@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
@@ -12,6 +12,104 @@ use crate::api_server::routes::stream_msg_or_fallback;
 /// （sender.is_closed()），避免「断连 + 上游停滞」时死等下一行
 /// （最长 300s 读超时）才释放账号并发槽
 const LINE_POLL: Duration = Duration::from_millis(500);
+
+/// 给 SOLO 行源挂「轮末积分结算」：完成事件（done / turn_completion）到达时，
+/// 先同步查询本轮真实积分，再在完成事件前注入一条合成 `token_usage`
+/// （保留原 usage 字段，仅追加 `credit`/`credits`）。
+///
+/// 为什么放在行源层：四个协议转换器各自维护 `pending_usage`，改签名会牵连
+/// 大量调用点与测试；在行源上补一条 token_usage 事件，转换器无需感知，
+/// `normalize_openai_usage` 会经 `merge_real_billing` 原样透传 `credit`。
+///
+/// **只结算轮末**：本次流出现过 `tool_calls`（客户端还会继续发下一轮模型请求）
+/// 时不查询、不注入；只有最终答复那一步才返回 `get_session_usage` 的累计总消耗。
+/// 返回 None 时完全不影响原流。
+pub fn lines_with_credit_settle(
+    inner: Box<dyn Iterator<Item = String> + Send>,
+    settle: Box<dyn Fn() -> Option<f64> + Send>,
+) -> Box<dyn Iterator<Item = String> + Send> {
+    Box::new(CreditSettleLines {
+        inner,
+        pending: VecDeque::new(),
+        last_usage: None,
+        event: String::new(),
+        saw_tool_calls: false,
+        settled: false,
+        settle,
+    })
+}
+
+struct CreditSettleLines {
+    inner: Box<dyn Iterator<Item = String> + Send>,
+    /// 待吐出的行（合成 token_usage 三行 + 原完成事件行）
+    pending: VecDeque<String>,
+    /// 最近一条 token_usage 的原始 data
+    last_usage: Option<Value>,
+    /// 当前 SSE 事件名（用于把 data 行归到 token_usage）
+    event: String,
+    /// 本流是否下发过 tool_calls（= 不是本轮最后一步）
+    saw_tool_calls: bool,
+    /// 只结算一次（上游偶发 done + turn_completion 双完成）
+    settled: bool,
+    settle: Box<dyn Fn() -> Option<f64> + Send>,
+}
+
+impl Iterator for CreditSettleLines {
+    type Item = String;
+
+    fn next(&mut self) -> Option<String> {
+        if let Some(line) = self.pending.pop_front() {
+            return Some(line);
+        }
+        let line = self.inner.next()?;
+        if let Some(rest) = line.strip_prefix("event:") {
+            let ev = rest.trim();
+            if !self.settled && (ev == "done" || ev == "turn_completion") {
+                self.settled = true;
+                // 带 tool_calls = 一轮还没结束，不下发（等最后一步的总消耗）
+                if !self.saw_tool_calls {
+                    if let Some(mut usage) = self.last_usage.clone() {
+                        if let Some(credit) = (self.settle)() {
+                            if let Some(obj) = usage.as_object_mut() {
+                                obj.insert("credit".into(), json!(credit));
+                                obj.insert("credits".into(), json!(credit));
+                            }
+                            // 合成事件必须在完成事件之前（scan_line 以空行分帧）
+                            self.pending.push_back("event: token_usage".to_string());
+                            self.pending.push_back(format!("data: {}", usage));
+                            self.pending.push_back(String::new());
+                        }
+                    }
+                }
+            }
+            self.event = ev.to_string();
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            match self.event.as_str() {
+                "token_usage" => {
+                    if let Ok(v) = serde_json::from_str::<Value>(rest.trim()) {
+                        self.last_usage = Some(v);
+                    }
+                }
+                "output" | "thought" => {
+                    if let Ok(v) = serde_json::from_str::<Value>(rest.trim()) {
+                        let has_tool_calls = match v.get("tool_calls") {
+                            Some(Value::Array(a)) => !a.is_empty(),
+                            Some(Value::Null) | None => false,
+                            Some(_) => true,
+                        };
+                        if has_tool_calls {
+                            self.saw_tool_calls = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // 合成行先出，完成事件行随后
+        self.pending.push_back(line);
+        self.pending.pop_front()
+    }
+}
 
 /// SOLO SSE 单事件
 struct SoloEvent {
@@ -2114,6 +2212,95 @@ mod tests {
         }
         res.push_str(rest);
         res
+    }
+
+    /// Trae 轮末结算：合成 token_usage 必须在完成事件前注入，
+    /// 且最后一个 chunk 的 usage 带该轮总消耗（harness 覆盖语义）
+    #[test]
+    fn credit_settle_injects_round_total_before_done() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
+        let input = "event: output\ndata: {\"response\":\"hi\"}\n\n\
+                     event: token_usage\ndata: {\"prompt_tokens\":10,\"completion_tokens\":2}\n\n\
+                     event: done\ndata: {\"finish_reason\":\"stop\"}\n\n";
+        let raw = input
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .into_iter();
+        let lines = lines_with_credit_settle(Box::new(raw), Box::new(|| Some(0.2)));
+        let lines = InterruptibleLines::from_iterator(lines);
+        let (err, sent_any, usage) = stream_convert_lines(lines, tx, "chatcmpl-test", None);
+        assert!(err.is_none(), "{err:?}");
+        assert!(sent_any);
+        let usage = usage.expect("final usage");
+        assert_eq!(
+            usage["credit"],
+            json!(0.2),
+            "客户端必须收到该轮总数：{usage}"
+        );
+        assert_eq!(usage["prompt_tokens"], json!(10));
+        assert_eq!(usage["completion_tokens"], json!(2));
+        let joined = collect_events(rx).join("\n");
+        let usage_pos = joined.find("\"credit\"").expect("credit in stream");
+        let done_pos = joined.find("[DONE]").expect("[DONE]");
+        assert!(usage_pos < done_pos, "积分必须先于 [DONE] 下发：{joined}");
+    }
+
+    /// 中间步（出现过 tool_calls）不是轮末：不查询、不下发
+    #[test]
+    fn credit_settle_skips_intermediate_tool_call_step() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
+        let input =
+            "event: output\ndata: {\"tool_calls\":[{\"function_call\":{\"name\":\"bash\"}}]}\n\n\
+                     event: token_usage\ndata: {\"prompt_tokens\":10,\"completion_tokens\":2}\n\n\
+                     event: done\ndata: {\"finish_reason\":\"tool_calls\"}\n\n";
+        let raw = input
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .into_iter();
+        let settled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = settled.clone();
+        let lines = lines_with_credit_settle(
+            Box::new(raw),
+            Box::new(move || {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                Some(0.2)
+            }),
+        );
+        let lines = InterruptibleLines::from_iterator(lines);
+        let (err, _, usage) = stream_convert_lines(lines, tx, "chatcmpl-test", None);
+        assert!(err.is_none(), "{err:?}");
+        assert!(
+            !settled.load(std::sync::atomic::Ordering::Relaxed),
+            "中间步不应调用结算"
+        );
+        let usage = usage.expect("final usage");
+        assert!(usage.get("credit").is_none(), "{usage}");
+        let joined = collect_events(rx).join("\n");
+        assert!(!joined.contains("\"credit\""), "{joined}");
+    }
+
+    /// 结算失败（None）= 原流完全不变，不写任何积分键
+    #[test]
+    fn credit_settle_none_keeps_stream_unchanged() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
+        let input = "event: output\ndata: {\"response\":\"hi\"}\n\n\
+                     event: token_usage\ndata: {\"prompt_tokens\":10,\"completion_tokens\":2}\n\n\
+                     event: done\ndata: {\"finish_reason\":\"stop\"}\n\n";
+        let raw = input
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .into_iter();
+        let lines = lines_with_credit_settle(Box::new(raw), Box::new(|| None));
+        let lines = InterruptibleLines::from_iterator(lines);
+        let (err, _, usage) = stream_convert_lines(lines, tx, "chatcmpl-test", None);
+        assert!(err.is_none(), "{err:?}");
+        let usage = usage.expect("final usage");
+        assert!(usage.get("credit").is_none(), "{usage}");
+        let joined = collect_events(rx).join("\n");
+        assert!(!joined.contains("\"credit\""), "{joined}");
     }
 
     // ==================== Responses 投影（SOLO 池 /v1/responses） ====================

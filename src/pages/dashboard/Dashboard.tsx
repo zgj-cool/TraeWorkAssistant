@@ -642,10 +642,13 @@ export default function CreditsDashboard({
           const who = e.payload.account_name
             ? `账号「${e.payload.account_name}」`
             : "Qoder";
-          pushToast(
-            "success",
-            `${who}官网用量已采集（${e.payload.records_total ?? 0} 条）`,
-          );
+          const n = e.payload.records_total ?? 0;
+          // 登录成功但近 31 天无用量：后端会带回原因，避免「已采集（0 条）」像报错
+          if (n === 0 && e.payload.message) {
+            pushToast("info", e.payload.message);
+          } else {
+            pushToast("success", `${who}官网用量已采集（${n} 条）`);
+          }
         } else {
           pushToast("warn", e.payload.message ?? "Qoder 官网采集未完成");
         }

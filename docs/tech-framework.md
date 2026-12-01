@@ -284,6 +284,10 @@ event:error         流内错误（code:1005 → PlanLimit 等）
 
 转换要点：`output` → `delta.content/reasoning_content/tool_calls`（清理 namespace/partial_arguments 等 SOLO 专属字段）；`token_usage` 附到最后 chunk 的 `usage`；`done` → `finish_reason` + `[DONE]`；上游中断无 done 时幂等兜底仍写 `[DONE]`；`error` → 回调冷却 + 注入错误事件。
 
+**积分（2026-11-30 逆向官方客户端）**：SOLO 事件不含计费字段。官方 CN 客户端每轮结束后轮询 `POST {agent.domain}/api/v1/commercial/get_session_usage`（`agent.domain` = `https://trae-api-cn.mchost.guru`，body `{"session_id":"<本轮消息 id>"}`），读 `data.user_usage_group_by_session ?? data` 的 `credits_float`；首查在首个 token 后约 2s，说明账单异步出账。网关在轮末（最终答复的 `done`/`turn_completion` 前）用**上游请求体里的同一个 `session_id`** 调用该接口（`credit::fetch_trae_session_credit`，约 1~2s 有界重试），查到就以合成 `token_usage` 事件注入 `credit`；查不到则不下发（不估算、不填 0）。对冲接管时用对冲请求体的 `session_id`（按对冲账号 uid 派生，与主请求不同）。
+
+**只在轮末取一次总消耗（一轮多次请求）**：`get_session_usage` 返回的是一轮（一个 user message）**累计**积分，一轮内工具续写复用同一 `session_id`，累计值 0.09 → 0.15 → 0.20 递增。CodeBuddy harness 对该字段是**覆盖语义**（`TurnBilling.recordStep` 里用新值替换上一步值），最终 totals 等于最后一次收到的值。因此网关只在**轮末那一次请求**查询并下发该轮总消耗（`credit::fetch_trae_session_credit`）：本次流出现过 `tool_calls` 即视为中间步（客户端还会继续发下一轮模型请求），不查询、不注入；只有最终答复（无 `tool_calls`）才注入最后那个 usage chunk。请求日志**不记录** Trae 积分（多请求轮次无法按行统计）。对冲接管时用对冲请求体的 `session_id`。
+
 ## 7. 开发与运维
 
 ### 7.1 环境准备（一次性，仅 Windows）
