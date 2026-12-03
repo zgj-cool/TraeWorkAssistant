@@ -282,6 +282,9 @@ fn qoder_account_remove_impl(
         );
     }
     crate::api_server::org_index::invalidate(&state.data_dir);
+    // 官网采集联动清理：用量桶 / 行级会话桶 / 已存登录态。不清理则该账号仍留在
+    // 「已采集账号」列表，页面每次刷新都拿它去静默重采，后端以「账号不在池内」拒绝
+    super::web_collect::purge_account(&state.data_dir, &user_id);
     let rt = app.state::<std::sync::Mutex<Option<crate::commands::api_server::ApiServerRuntime>>>();
     // I14：清理失败上抛（原先静默吞掉，悬空凭证难排查且用户无感知）
     if let Err(e) = qoder_common::remove_token(state, &user_id) {

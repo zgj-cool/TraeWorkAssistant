@@ -1,10 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import TitleBar from "./components/TitleBar";
 import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import Toaster from "./components/Toaster";
 import SplashScreen from "./components/SplashScreen";
+import { CachedPage } from "./components/PageCache";
 import { useAppStore } from "./store";
+import type { ViewKey } from "./types";
 import { resolveTheme } from "./lib/themes";
 import Dashboard from "./pages/Dashboard";
 import Overview from "./pages/Overview";
@@ -29,7 +31,7 @@ import QoderSettings from "./pages/qoder/QoderSettings";
 import ApiManagerModal from "./components/api/ApiManagerModal";
 import TraeWorkMigrationGuide from "./components/TraeWorkMigrationGuide";
 
-function renderView(view: string) {
+function renderView(view: ViewKey) {
   switch (view) {
     case "overview":
       return <Overview />;
@@ -84,6 +86,13 @@ export default function App() {
   const init = useAppStore((s) => s.init);
   const ready = useAppStore((s) => s.ready);
   const settings = useAppStore((s) => s.settings);
+  // 页面状态缓存：记录访问过的视图（懒挂载 + 常驻），切走只隐藏不卸载。
+  // visit 顺序只增不减；应用重启后从空开始，各页面回到初始状态。
+  const [visitedViews, setVisitedViews] = useState<ViewKey[]>(() => [view]);
+
+  useEffect(() => {
+    setVisitedViews((prev) => (prev.includes(view) ? prev : [...prev, view]));
+  }, [view]);
 
   useEffect(() => {
     void init().catch((err) => {
@@ -114,6 +123,11 @@ export default function App() {
     return <SplashScreen />;
   }
 
+  // 首次进入的新视图在 state 落盘前也要立即渲染，避免切换时空白一帧
+  const panes = visitedViews.includes(view)
+    ? visitedViews
+    : [...visitedViews, view];
+
   return (
     // 不加淡入动画：启动页 → 主界面时 opacity 从 0 起跳会让窗口底色透出一帧
     // （深色主题下即黑闪）。两屏底色一致，直接硬切不可见。
@@ -125,8 +139,17 @@ export default function App() {
           <Sidebar view={view} onNav={setView} />
           <main className="relative flex min-w-0 flex-1 flex-col">
             <TopBar />
-            <div className="app-main relative min-h-0 flex-1 overflow-auto p-6">
-              {renderView(view)}
+            {/* 每个视图一层独立滚动容器（原 app-main 的 overflow-auto + p-6 下沉到 PageCache），
+                滚动位置随视图各自保留 */}
+            <div className="app-main relative min-h-0 flex-1">
+              {panes.map((v) => (
+                <CachedPage
+                  key={v}
+                  view={v}
+                  active={v === view}
+                  renderView={renderView}
+                />
+              ))}
             </div>
           </main>
         </div>

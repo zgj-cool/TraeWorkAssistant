@@ -20,6 +20,7 @@ import { useAppStore } from "../store";
 import { api } from "../lib/tauri";
 import { withMinDelay } from "../lib/delay";
 import { copyText } from "../lib/clipboard";
+import { usePageActive } from "../lib/pageVisibility";
 import type { ApiLogEntry, ProxyLogEntry } from "../types";
 
 const TYPES = [
@@ -42,6 +43,8 @@ const typeColor: Record<string, string> = {
 // ======================== 运行日志 Tab ========================
 
 function SystemLogsTab() {
+  // 宿主页被缓存隐藏时暂停 2s 自动刷新，切回前台恢复
+  const pageActive = usePageActive();
   const logs = useAppStore((s) => s.logs);
   const proxyLog = useAppStore((s) => s.proxyLog);
   const refreshLogs = useAppStore((s) => s.refreshLogs);
@@ -62,7 +65,7 @@ function SystemLogsTab() {
   }, [type, date, refreshLogs]);
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || !pageActive) return;
     const id = setInterval(() => {
       void refreshLogs({
         logType: type,
@@ -71,7 +74,7 @@ function SystemLogsTab() {
       });
     }, 2000);
     return () => clearInterval(id);
-  }, [autoRefresh, type, date, refreshLogs]);
+  }, [autoRefresh, pageActive, type, date, refreshLogs]);
 
   const onSearch = () => {
     kwRef.current = kw;
@@ -928,6 +931,8 @@ const PROXY_DETAIL_MAX_CHARS = 200_000;
 
 function ApiLogsTab() {
   const toast = useAppStore((s) => s.pushToast);
+  // 宿主页被缓存隐藏时暂停网关状态轮询，切回前台恢复
+  const pageActive = usePageActive();
 
   const [dates, setDates] = useState<string[]>([]);
   const [selected, setSelected] = useState("");
@@ -1053,11 +1058,12 @@ function ApiLogsTab() {
   }, []);
 
   useEffect(() => {
+    if (!pageActive) return;
     void loadDates();
     void checkStatus();
     const id = setInterval(() => void checkStatus(), 5000);
     return () => clearInterval(id);
-  }, [loadDates, checkStatus]);
+  }, [pageActive, loadDates, checkStatus]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

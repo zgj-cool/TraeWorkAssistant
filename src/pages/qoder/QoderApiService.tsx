@@ -14,6 +14,7 @@ import { PoolHealthBadges } from "../../components/api/PoolHealthBadges";
 import QoderContextLengthModal from "../../components/api/QoderContextLengthModal";
 import PoolModelMetaModal from "../../components/api/PoolModelMetaModal";
 import { api } from "../../lib/tauri";
+import { usePageActive } from "../../lib/pageVisibility";
 import { useAppStore } from "../../store";
 import { withMinDelay } from "../../lib/delay";
 import type {
@@ -43,6 +44,8 @@ import type {
 
 export default function QoderApiService() {
   const pushToast = useAppStore((s) => s.pushToast);
+  // 页面被缓存隐藏时暂停 3s 池状态轮询，切回前台自动恢复
+  const pageActive = usePageActive();
   const [status, setStatus] = useState<ApiServiceStatus | null>(null);
   const [pool, setPool] = useState<ApiPoolFile | null>(null);
   const [qoderEnabled, setQoderEnabled] = useState(false);
@@ -205,11 +208,12 @@ export default function QoderApiService() {
   }, [status?.running]);
 
   useEffect(() => {
+    if (!pageActive) return;
     void refreshPoolStatus();
     if (!status?.running) return;
     const id = setInterval(() => void refreshPoolStatus(), 3000);
     return () => clearInterval(id);
-  }, [refreshPoolStatus]);
+  }, [pageActive, refreshPoolStatus]);
 
   // 保存资源开关 + 账号池选择：uids/strategy/groups 原样回传（本页不改 Trae/WB 池配置）；
   // qoderEnabled/白名单/分组随本次保存提交（成员/分组变更服务运行中热重载即时生效）

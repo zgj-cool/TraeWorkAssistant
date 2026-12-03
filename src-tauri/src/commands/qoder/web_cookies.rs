@@ -67,6 +67,15 @@ pub fn has(data_dir: &Path, account_id: &str) -> bool {
     store_path(data_dir, account_id).exists()
 }
 
+/// 删除已存登录态（账号删除联动清理；不存在视为成功）
+pub fn remove(data_dir: &Path, account_id: &str) -> Result<(), String> {
+    match std::fs::remove_file(store_path(data_dir, account_id)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("删除失败: {e}")),
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::CookieRec;

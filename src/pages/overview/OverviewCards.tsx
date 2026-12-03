@@ -489,15 +489,19 @@ export function PlatformCard({
               <ListRow
                 key={d.id}
                 title={d.name || d.user_id}
-                /* 次级说明：最近到期日期 + 该账号窗口内到期积分（口径说明放悬停提示） */
+                /* 次级说明：最近到期日期 + 该日期到期的积分（窗口合计放右侧） */
                 sub={`最近到期 ${fmtNearestExpire(d.nearestExpire, d.nearestPrecise)} · ${
-                  d.credits == null
+                  d.nearestCredits == null
                     ? "金额未刷新"
-                    : `${fmtCredits(d.credits)} 积分`
+                    : `${fmtCredits(d.nearestCredits)} 积分`
                 }`}
                 right={d.credits == null ? "金额未刷新" : fmtCredits(d.credits)}
                 rightClass="text-amber-600 dark:text-amber-400"
-                hint={`${d.reason}；最近到期 ${fmtNearestExpire(d.nearestExpire, d.nearestPrecise)}，共 ${
+                hint={`${d.reason}；最近到期 ${fmtNearestExpire(d.nearestExpire, d.nearestPrecise)}，当日到期 ${
+                  d.nearestCredits == null
+                    ? "金额未刷新"
+                    : fmtCredits(d.nearestCredits)
+                } 积分；窗口内共 ${
                   d.credits == null ? "金额未刷新" : fmtCredits(d.credits)
                 } 积分。点击查看积分包明细`}
                 onClick={() => onGo(d.view, { tab: "expiry" })}

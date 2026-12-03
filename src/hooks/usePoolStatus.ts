@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/tauri";
+import { usePageActive } from "../lib/pageVisibility";
 import type { PoolStatus } from "../types";
 
 /** 池种类 → 对应 pool_status 命令（issue #178 账号列表限流徽标数据源） */
@@ -25,8 +26,11 @@ const FETCHERS: Record<PoolKind, () => Promise<PoolStatus[]>> = {
  */
 export function usePoolStatus(kind: PoolKind): Map<string, PoolStatus> {
   const [list, setList] = useState<PoolStatus[]>([]);
+  // 页面缓存后隐藏页仍挂载：暂停轮询，切回前台再恢复（数据即时重拉）
+  const active = usePageActive();
 
   useEffect(() => {
+    if (!active) return;
     // 无条件轮询，不以前端 running 门控：托盘启停网关在 Rust 侧直接生效、不经
     // 前端 store，running 快照滞后误判「未启动」会清空列表、丢运行期冷却徽标；
     // 查询失败（网关真未启动）走 catch 清空即为正确语义（冷却随网关重启清零）
@@ -46,7 +50,7 @@ export function usePoolStatus(kind: PoolKind): Map<string, PoolStatus> {
       alive = false;
       clearInterval(id);
     };
-  }, [kind]);
+  }, [kind, active]);
 
   return useMemo(() => new Map(list.map((s) => [s.uid, s])), [list]);
 }

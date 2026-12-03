@@ -14,6 +14,7 @@ import PageHeader from "../components/PageHeader";
 import { Badge, Modal, Spinner, StatCard } from "../components/ui";
 import { useAppStore } from "../store";
 import { api } from "../lib/tauri";
+import { usePageActive } from "../lib/pageVisibility";
 import { withMinDelay } from "../lib/delay";
 import { RefreshTokenBadge } from "./accounts/RefreshTokenBadge";
 import { PoolHealthBadges } from "../components/api/PoolHealthBadges";
@@ -54,6 +55,8 @@ export default function ApiService() {
   const accounts = useAppStore((s) => s.accounts);
   const refreshAccounts = useAppStore((s) => s.refreshAccounts);
   const toast = useAppStore((s) => s.pushToast);
+  // 页面被缓存隐藏时暂停 3s 状态轮询，切回前台自动恢复
+  const pageActive = usePageActive();
 
   // ---- 池指标 / 账号池 ----
   const [status, setStatus] = useState<ApiServiceStatus | null>(null);
@@ -254,10 +257,10 @@ export default function ApiService() {
   }, []);
 
   useEffect(() => {
-    if (!status?.running) return;
+    if (!pageActive || !status?.running) return;
     const id = setInterval(() => void refreshStatus(), 3000);
     return () => clearInterval(id);
-  }, [status?.running, refreshStatus]);
+  }, [pageActive, status?.running, refreshStatus]);
 
   const loadPool = async (manual = false) => {
     setRefreshingPool(true);

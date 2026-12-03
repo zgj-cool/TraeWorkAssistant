@@ -248,9 +248,50 @@ describe("到期提醒窗口（设置项 credits_expiry_days）", () => {
     expect(s5.expiringIn7d).toBe(30);
     expect(s5.expiringDetails[0].nearestExpire).toBe(NOW_SEC + 2 * DAY);
     expect(s5.expiringDetails[0].reason).toContain("5 天内到期");
+    // 最近到期行 = 当日到期积分，不是窗口内合计（30）
+    expect(s5.expiringDetails[0].nearestCredits).toBe(10);
 
     const s7 = summarizeTrae(accounts, null, NOW, 7);
     expect(s7.expiringIn7d).toBe(60);
+    expect(s7.expiringDetails[0].credits).toBe(60);
+    expect(s7.expiringDetails[0].nearestCredits).toBe(10);
+  });
+
+  it("最近到期当天多个积分包时按日合计，仍不同于窗口内合计", () => {
+    const sameDay = [
+      {
+        user_id: "u2",
+        name: "账号二",
+        remaining_credits: 90,
+        credit_packs: [
+          {
+            remaining: 10,
+            expire_time: NOW_SEC + 2 * DAY,
+            total: 10,
+            kind: "通用",
+            source: "签到",
+          },
+          {
+            remaining: 20,
+            // 同一自然日稍晚到期（+2 天 + 6 小时）
+            expire_time: NOW_SEC + 2 * DAY + 6 * 3600,
+            total: 20,
+            kind: "通用",
+            source: "签到",
+          },
+          {
+            remaining: 60,
+            expire_time: NOW_SEC + 5 * DAY,
+            total: 60,
+            kind: "通用",
+            source: "签到",
+          },
+        ],
+      },
+    ] as AccountView[];
+    const s = summarizeTrae(sameDay, null, NOW, 7);
+    expect(s.expiringDetails[0].credits).toBe(90);
+    expect(s.expiringDetails[0].nearestCredits).toBe(30);
   });
 
   it("非法窗口值（0 / 9 / undefined）回退默认 7 天", () => {

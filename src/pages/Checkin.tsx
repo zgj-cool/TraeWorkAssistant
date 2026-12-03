@@ -19,6 +19,7 @@ import {
 } from "../components/checkinCalendarModel";
 import { useAppStore } from "../store";
 import { api } from "../lib/tauri";
+import { usePageActive } from "../lib/pageVisibility";
 import { normZero } from "../lib/format";
 import type { AccountView, DeviceConflictGroup } from "../types";
 
@@ -103,15 +104,16 @@ export default function Checkin() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [skipChecked, setSkipChecked] = useState(true);
   const [skipExpired, setSkipExpired] = useState(true);
-  // 重试倒计时：每秒刷新一次本地时钟（仅重试等待期间启用定时器）
+  // 重试倒计时：每秒刷新一次本地时钟（仅重试等待期间启用定时器；页面被缓存隐藏时暂停）
   const [now, setNow] = useState(Date.now());
+  const pageActive = usePageActive();
   const retryActive = checkin.retry != null && checkin.active;
   useEffect(() => {
-    if (!retryActive) return;
+    if (!retryActive || !pageActive) return;
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [retryActive]);
+  }, [retryActive, pageActive]);
 
   useEffect(() => {
     if (settings) {

@@ -33,6 +33,7 @@ import type {
   QoderWebUsage,
   TraeExpiredEntsResult,
   UsageDayView,
+  ViewKey,
   UsageHistoryResult,
   WbCheckinRecord,
   WbCreditsResult,
@@ -96,6 +97,19 @@ export default function CreditsDashboard({
 
   const isTrae = platform === "trae";
   const isQoder = platform === "qoder";
+  /** 本实例所属视图（页面缓存后三平台实例常驻，需按视图归属区分跳转参数与事件） */
+  const platformView: ViewKey =
+    platform === "trae"
+      ? "credits"
+      : platform === "buddy"
+        ? "buddy-credits"
+        : "qoder-credits";
+  // 总览页直达指定 Tab（如 Token 消耗 → Token 统计）的一次性参数：
+  // 只有「当前正在本平台视图」的实例才取到值；其余时刻选择器恒返回 null，
+  // 视图切换不会让三个常驻实例跟着重渲染。
+  const navIntent = useAppStore((s) =>
+    s.view === platformView ? s.pendingBoardNav : null,
+  );
   // 积分到期提醒窗口（天，3 / 5 / 7）：设置项 credits_expiry_days，KPI 与到期日历同口径
   const expiryDays = useCreditsExpiryDays();
 
@@ -132,13 +146,13 @@ export default function CreditsDashboard({
   // 数据源口径已统一收敛：积分统计固定官网源（本地快照/网关与官网差异大）；
   // Token 统计固定 API 网关（本地会话扫描 / 官网 token 两个口径已下线）
 
-  // 总览页直达指定 Tab（如 Token 消耗 → Token 统计）：
-  // 挂载时一次性消费，避免下次进入看板仍停留在上次跳转的 Tab
+  // 一次性消费，避免下次进入仍停留旧 Tab；页面缓存后组件不再每次切回都重挂载，
+  // 因此改为监听参数到达（本平台视图在前台时才可能取到非 null）
   useEffect(() => {
-    const nav = consumePendingBoardNav();
-    if (!nav) return;
-    setTab(nav.tab);
-  }, [consumePendingBoardNav]);
+    if (!navIntent) return;
+    setTab(navIntent.tab);
+    consumePendingBoardNav();
+  }, [navIntent, consumePendingBoardNav]);
   // 会话明细 Tab 联动刷新键（refresh 完成后 +1 触发重查缓存，issue #82）
   const [sessionsRefreshKey, setSessionsRefreshKey] = useState(0);
 
@@ -585,8 +599,12 @@ export default function CreditsDashboard({
   );
   // 已采集账号逐个静默刷新（与总览页共用 lib/qoderWebSync，登录态已持久化无需重登）
   const syncOfficial = useCallback(async (): Promise<number> => {
-    const collected = qoderWeb?.accounts ?? [];
-    if (!isQoder || collected.length === 0) return 0;
+    if (!isQoder) return 0;
+    // 候选集取后端最新桶：池内已删账号的桶已被 Qoder 侧清理，而内存里的
+    // qoderWeb 可能还含刚删除的账号，直接拿去静默重采只会被后端拒绝并提示同步失败
+    const fresh = await api.qoder.webUsageGet().catch(() => undefined);
+    const collected = (fresh !== undefined ? fresh : qoderWeb)?.accounts ?? [];
+    if (collected.length === 0) return 0;
     setCollectingId(collected[0].account_id);
     try {
       const r = await syncQoderWebAccounts(collected);
@@ -625,6 +643,9 @@ export default function CreditsDashboard({
     setCollectOpen(true);
   }, [qoderCredits, accountFilter, startCollect, pushToast]);
   useEffect(() => {
+    // 三个平台实例在页面缓存后常驻：采集事件只归属 Qoder 实例，
+    // 不加守卫会被 Trae/Buddy 实例重复处理（重复 toast、重复重读聚合）
+    if (!isQoder) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     listen<{
@@ -666,7 +687,7 @@ export default function CreditsDashboard({
       cancelled = true;
       unlisten?.();
     };
-  }, [pushToast]);
+  }, [isQoder, pushToast]);
 
   const today = localDate(new Date());
 

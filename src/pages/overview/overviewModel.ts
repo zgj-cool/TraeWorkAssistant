@@ -108,6 +108,8 @@ export interface ExpiringDetail {
   credits: number | null;
   /** 窗口内最近一次到期时间（Unix 秒）；null = 无可靠到期时间 */
   nearestExpire: number | null;
+  /** 最近到期当天到期的积分（与 credits 的窗口合计口径区分）；null = 无包级金额 */
+  nearestCredits: number | null;
   /** 最近到期是否精确到时分秒（Qoder 官网毫秒时间戳） */
   nearestPrecise?: boolean;
   view: ViewKey;
@@ -196,6 +198,24 @@ function alert(
   });
 }
 
+/**
+ * 最近到期当天的积分合计：只累加与最近到期同一自然日的积分包，
+ * 与「窗口内合计」区分（列表行次级说明展示当日金额，右侧展示窗口合计）。
+ */
+function creditsOnNearestDay<T>(
+  items: T[],
+  expireOf: (item: T) => number,
+  amountOf: (item: T) => number,
+  nearest: number,
+): number {
+  const day = localDate(nearest * 1000);
+  return round(
+    items
+      .filter((x) => localDate(expireOf(x) * 1000) === day)
+      .reduce((s, x) => s + amountOf(x), 0),
+  );
+}
+
 function finish(
   key: PlatformKey,
   accounts: number,
@@ -256,6 +276,7 @@ export function summarizeTrae(
     );
     if (soon.length) {
       const amount = round(soon.reduce((s, p) => s + p.remaining, 0));
+      const nearest = Math.min(...soon.map((p) => p.expire_time));
       expiring += amount;
       expiringDetails.push({
         id: `trae-exp-${a.user_id}`,
@@ -263,7 +284,13 @@ export function summarizeTrae(
         name: a.name,
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
-        nearestExpire: Math.min(...soon.map((p) => p.expire_time)),
+        nearestExpire: nearest,
+        nearestCredits: creditsOnNearestDay(
+          soon,
+          (p) => p.expire_time,
+          (p) => p.remaining,
+          nearest,
+        ),
         nearestPrecise: true,
         view: "credits",
       });
@@ -280,6 +307,7 @@ export function summarizeTrae(
         reason: `积分 ${days} 天内到期（未刷新明细）`,
         credits: null,
         nearestExpire: a.credits_expire_at,
+        nearestCredits: null,
         nearestPrecise: true,
         view: "credits",
       });
@@ -355,6 +383,7 @@ export function summarizeBuddy(
     );
     if (soon.length) {
       const amount = round(soon.reduce((s, p) => s + p.remaining, 0));
+      const nearest = Math.min(...soon.map((p) => p.expire_ts as number));
       expiring += amount;
       expiringDetails.push({
         id: `buddy-exp-${a.user_id}`,
@@ -362,7 +391,13 @@ export function summarizeBuddy(
         name: a.name,
         reason: `${soon.length} 个积分包 ${days} 天内到期`,
         credits: amount,
-        nearestExpire: Math.min(...soon.map((p) => p.expire_ts as number)),
+        nearestExpire: nearest,
+        nearestCredits: creditsOnNearestDay(
+          soon,
+          (p) => p.expire_ts as number,
+          (p) => p.remaining,
+          nearest,
+        ),
         nearestPrecise: true,
         view: "buddy-credits",
       });
@@ -462,6 +497,12 @@ export function summarizeQoder(
         reason: `${soonWithTs.length} 个积分包 ${days} 天内到期`,
         credits: amount,
         nearestExpire: nearest.end,
+        nearestCredits: creditsOnNearestDay(
+          soonWithTs,
+          (x) => x.end,
+          (x) => x.p.amount ?? 0,
+          nearest.end,
+        ),
         nearestPrecise: hasPreciseExpire(nearest.p),
         view: "qoder-credits",
       });
@@ -486,6 +527,7 @@ export function summarizeQoder(
         reason: `订阅积分 ${days} 天内重置`,
         credits: amount,
         nearestExpire: planEnd,
+        nearestCredits: amount,
         nearestPrecise: a.plan_expires_ts != null && a.plan_expires_ts > 0,
         view: "qoder-credits",
       });

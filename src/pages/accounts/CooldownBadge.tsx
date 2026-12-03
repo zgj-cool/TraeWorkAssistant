@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Snowflake } from "lucide-react";
 import { Badge } from "../../components/ui";
+import { usePageActive } from "../../lib/pageVisibility";
 
 const COOLDOWN_LABELS: Record<string, string> = {
   PlanLimit: "套餐限额",
@@ -36,6 +37,8 @@ export function CooldownBadge({
   until: number | null;
 }) {
   const label = COOLDOWN_LABELS[type] ?? type;
+  // 页面缓存隐藏时暂停每秒跳字（切回前台按最新时间重算，不会丢准确度）
+  const pageActive = usePageActive();
   // SessionDead=JWT 吊销（永久）；AuthRejected=服务端拒绝认证（issue #128，永久，需重走 OAuth）
   const isPermanent = type === "SessionDead" || type === "AuthRejected";
   const guide =
@@ -51,10 +54,10 @@ export function CooldownBadge({
     !isPermanent && until ? until - Math.floor(Date.now() / 1000) : 0;
   const ticking = secs > 0;
   useEffect(() => {
-    if (!ticking) return;
+    if (!ticking || !pageActive) return;
     const t = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [ticking]);
+  }, [ticking, pageActive]);
   let remaining = "";
   if (ticking) {
     const h = Math.floor(secs / 3600);

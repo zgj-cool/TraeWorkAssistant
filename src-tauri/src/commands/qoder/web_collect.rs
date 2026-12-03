@@ -503,6 +503,67 @@ fn upsert_account(data_dir: &std::path::Path, account_id: &str, payload: &Value)
     let _ = crate::store::db(data_dir).kv_set(CACHE_KEY, &store);
 }
 
+/// 从某个 kv 键的 accounts 分桶里移除指定账号（返回是否命中；调用方持 store_lock）
+fn remove_bucket(data_dir: &std::path::Path, key: &str, account_id: &str) -> bool {
+    let mut store: Value = crate::store::db(data_dir).kv_get(key);
+    let Some(map) = store.get_mut("accounts").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    if map.remove(account_id).is_none() {
+        return false;
+    }
+    store["updated_at_ms"] = json!(chrono::Utc::now().timestamp_millis());
+    let _ = crate::store::db(data_dir).kv_set(key, &store);
+    true
+}
+
+/// 账号删除联动清理：用量桶 + 行级会话桶 + 已存登录态。
+/// 不清会怎样：账号管理里删掉的账号仍留在 kv `accounts` 桶里（=「已采集账号」），
+/// 页面每次刷新都拿它去静默重采，后端以「账号不在 Qoder 池内」拒绝 →
+/// 每次刷新都提示该账号同步失败，且汇总统计多算一份已删账号的消耗。
+pub(crate) fn purge_account(data_dir: &std::path::Path, account_id: &str) {
+    // default 桶是「未绑定账号」的旧单账号格式，不随池账号删除
+    if account_id == DEFAULT_ACCOUNT {
+        return;
+    }
+    {
+        let _guard = store_lock().lock().unwrap_or_else(|e| e.into_inner());
+        remove_bucket(data_dir, CACHE_KEY, account_id);
+        remove_bucket(data_dir, SESSIONS_KEY, account_id);
+    }
+    if let Err(e) = super::web_cookies::remove(data_dir, account_id) {
+        fs_utils::app_log(
+            data_dir,
+            &format!("qoder: 官网采集登录态清理失败（账号 {account_id}）: {e}"),
+        );
+    }
+}
+
+/// 兜底清理池内已不存在账号的采集桶（账号删除早于本联动清理才有的历史遗留），
+/// 返回清理的桶数。`default` 桶不参与；池读取失败时调用方不得调用本函数。
+fn prune_orphan_accounts(
+    data_dir: &std::path::Path,
+    pool_ids: &std::collections::HashSet<String>,
+) -> usize {
+    let _guard = store_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut removed = 0usize;
+    for key in [CACHE_KEY, SESSIONS_KEY] {
+        let mut store: Value = crate::store::db(data_dir).kv_get(key);
+        let Some(map) = store.get_mut("accounts").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let before = map.len();
+        map.retain(|id, _| id == DEFAULT_ACCOUNT || pool_ids.contains(id));
+        if map.len() == before {
+            continue;
+        }
+        removed += before - map.len();
+        store["updated_at_ms"] = json!(chrono::Utc::now().timestamp_millis());
+        let _ = crate::store::db(data_dir).kv_set(key, &store);
+    }
+    removed
+}
+
 /// 账号桶 → 看板视图：顶层为「已采集账号」的全池汇总（31 天零填充），
 /// `accounts[]` 保留逐账号摘要供前端按账号筛选/展示采集状态。
 fn aggregate_store(store: &Value) -> Value {
@@ -1080,6 +1141,31 @@ pub fn qoder_web_collect_start(
 /// 全量官网采集视图（已采集账号汇总 + 逐账号明细；未采集过返回 null）
 #[tauri::command]
 pub fn qoder_web_usage_get(state: State<AppState>) -> Result<Value, String> {
+    // 池为唯一口径：账号管理里删掉的账号不得再出现在「已采集账号」里，否则前端
+    // 刷新时会拿它去静默重采（后端拒绝「账号不在 Qoder 池内」）并提示同步失败。
+    // 池读取失败时跳过清理，避免库异常把采集数据当孤儿清空。
+    let pool_ids = crate::store::docs::qoder_pool_load_checked(&crate::store::db(&state.data_dir))
+        .ok()
+        .map(|pool| {
+            pool.get("accounts")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| a.get("id").and_then(Value::as_str))
+                        .map(str::to_string)
+                        .collect::<std::collections::HashSet<String>>()
+                })
+                .unwrap_or_default()
+        });
+    if let Some(ids) = pool_ids.as_ref() {
+        let pruned = prune_orphan_accounts(&state.data_dir, ids);
+        if pruned > 0 {
+            fs_utils::app_log(
+                &state.data_dir,
+                &format!("qoder: 已清理 {pruned} 个池外账号的官网采集缓存"),
+            );
+        }
+    }
     let store = load_store(&state.data_dir);
     let has_any = store
         .get("accounts")
@@ -1558,6 +1644,42 @@ mod tests {
         assert_eq!(a["account_id"], json!("qd-x"));
         assert_eq!(a["account_name"], json!("企业号"));
         assert_eq!(a["records_total"], json!(0));
+    }
+
+    /// 池外账号桶清理：账号管理删除后，已删账号不得再出现在采集视图/静默重采候选集
+    #[test]
+    fn prune_orphan_accounts_drops_removed_pool_account() {
+        let dir = std::env::temp_dir().join(format!("qoder_web_prune_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |name: &str| {
+            json!({
+                "status": "complete",
+                "account_name": name,
+                "records_total": 1,
+                "billed_total": 1.0,
+                "fetched_at_ms": 1,
+            })
+        };
+        upsert_account(&dir, "qd-a", &p("A"));
+        upsert_account(&dir, "qd-b", &p("B"));
+        let pool: std::collections::HashSet<String> = ["qd-a".to_string()].into_iter().collect();
+        assert_eq!(prune_orphan_accounts(&dir, &pool), 1);
+        let view = aggregate_store(&load_store(&dir));
+        let accounts = view["accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0]["account_id"], json!("qd-a"));
+
+        // 单账号联动清理：删除后桶不再保留，重采候选集随之消失
+        upsert_account(&dir, "qd-b", &p("B"));
+        purge_account(&dir, "qd-b");
+        assert!(load_store(&dir)["accounts"].get("qd-b").is_none());
+
+        // default（未绑定账号）桶不随池账号清理
+        upsert_account(&dir, DEFAULT_ACCOUNT, &p("未绑定"));
+        prune_orphan_accounts(&dir, &pool);
+        assert!(load_store(&dir)["accounts"].get(DEFAULT_ACCOUNT).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 官网行级明细 → 会话查询：区间/uid/model 过滤、分页夹取、models 清单、未采集 → None

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Play, Square } from "lucide-react";
 import { Badge } from "../ui";
 import { api } from "../../lib/tauri";
+import { usePageActive } from "../../lib/pageVisibility";
 import { withMinDelay } from "../../lib/delay";
 import { getVisiblePoolText } from "../../lib/appVisibility";
 import { useAppStore } from "../../store";
@@ -41,6 +42,8 @@ function Metric({
 export default function GatewayHeader() {
   const toast = useAppStore((s) => s.pushToast);
   const settings = useAppStore((s) => s.settings);
+  // 宿主页面被缓存隐藏时暂停 3s 轮询（本组件也可能在弹窗内独立使用，默认 true）
+  const pageActive = usePageActive();
   const [status, setStatus] = useState<ApiServiceStatus | null>(null);
   const [keyCount, setKeyCount] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -73,10 +76,11 @@ export default function GatewayHeader() {
   }, []);
 
   useEffect(() => {
+    if (!pageActive) return;
     void refresh();
     const id = setInterval(() => void refresh(), 3000);
     return () => clearInterval(id);
-  }, [refresh]);
+  }, [pageActive, refresh]);
 
   const start = async () => {
     setStarting(true);

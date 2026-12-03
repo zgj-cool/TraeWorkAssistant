@@ -261,9 +261,10 @@ export default function Overview() {
       // 侧边栏隐藏 Qoder 时不自动触发官网采集（写操作）
       if (!isAppVisible(settings, "qoder")) return;
       if (qoderSyncingRef.current) return;
-      // 页面数据未就绪时向本地缓存取一次，避免首次加载完前点刷新不相步。
-      const current =
-        data?.qoderWeb ?? (await api.qoder.webUsageGet().catch(() => null));
+      // 候选集取后端最新桶：账号管理里删掉的账号，其采集桶已由后端清掉；
+      // 内存里的 qoderWeb 可能还含它，拿去静默重采只会被拒绝并提示同步失败
+      const fresh = await api.qoder.webUsageGet().catch(() => undefined);
+      const current = (fresh !== undefined ? fresh : data?.qoderWeb) ?? null;
       const collected = current?.accounts ?? [];
       if (collected.length === 0) return;
       qoderSyncingRef.current = true;
